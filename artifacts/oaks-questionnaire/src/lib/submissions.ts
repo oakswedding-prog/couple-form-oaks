@@ -684,11 +684,15 @@ export async function parseNotifyApiResponse(res: {
   const errorsList: string[] = Array.isArray(parsed.errors) ? parsed.errors : [];
   // Only the studio alert decides success; a couple-receipt-only issue is not a studio failure.
   const studioFailed = Boolean(parsed.studio && parsed.studio.sent === false);
+  const coupleSkipped = parsed.couple?.skipped === true;
+  const coupleFailed =
+    parsed.coupleReceiptSent === false && !coupleSkipped;
   const failed =
     !res.ok ||
     parsed.success === false ||
     parsed.notified === false ||
     studioFailed ||
+    coupleFailed ||
     (errorsList.length > 0 && !parsed.studio);
 
   if (failed) {
@@ -697,7 +701,11 @@ export async function parseNotifyApiResponse(res: {
         ? errorsList.join(" | ")
         : parsed.error || `Notify endpoint returned HTTP ${res.status}`;
     const resendErr: any = new Error(`HTTP ${res.status}: ${detail}`.slice(0, 300));
-    resendErr.code = `email/http-${res.status}`;
+    const coupleStatus = Number(parsed.couple?.status);
+    resendErr.code =
+      coupleFailed && !studioFailed
+        ? `email/http-${Number.isFinite(coupleStatus) && coupleStatus > 0 ? coupleStatus : 502}`
+        : `email/http-${res.status}`;
     throw resendErr;
   }
 
@@ -742,12 +750,90 @@ export function sortSubmissionsNewestFirst(
 
 export interface CoreSubmitDeps {
   writeSubmissionDoc: (submissionId: string, payload: Record<string, unknown>) => Promise<void>;
+  verifySubmissionWrite?: (
+    submissionId: string,
+    expectedPayload: Record<string, unknown>
+  ) => Promise<boolean>;
   assignDisplayNumber?: (submissionId: string) => Promise<{ sequenceNumber: number; displayId: string } | null>;
   markDraftDone?: (resumeToken: string | undefined, submissionId: string, submittedAt: string) => Promise<void>;
   notifyStudioAndCouple?: (payload: Record<string, unknown>) => Promise<void>;
   updateEmailStatus?: (submissionId: string, status: "sent" | "failed") => Promise<void>;
+  finalizeSubmission?: (submissionId: string) => Promise<void>;
   logError?: (step: string, err: unknown, submissionId: string, photoCount: number) => Promise<void>;
   retryDelaysMs?: number[];
+  notificationRetryDelaysMs?: number[];
+}
+
+function isRetryableFirestoreReadError(error: unknown): boolean {
+  const code = String((error as { code?: unknown })?.code || "");
+  return (
+    error instanceof TypeError ||
+    ["unavailable", "deadline-exceeded", "aborted", "internal", "unknown"].includes(code)
+  );
+}
+
+export async function readExistingSubmissionWithRetry<T>(
+  read: () => Promise<T>,
+  retryDelaysMs: number[] = [350, 900],
+  wait: (delayMs: number) => Promise<void> = (delayMs) =>
+    new Promise((resolve) => setTimeout(resolve, delayMs))
+): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
+    try {
+      return await read();
+    } catch (error) {
+      lastError = error;
+      if (attempt >= retryDelaysMs.length || !isRetryableFirestoreReadError(error)) {
+        throw error;
+      }
+      await wait(retryDelaysMs[attempt]);
+    }
+  }
+  throw lastError;
+}
+
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(stableJson).join(",")}]`;
+  }
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, item]) => item !== undefined)
+      .sort(([left], [right]) => left.localeCompare(right));
+    return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${stableJson(item)}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+export function submissionWriteMatches(
+  expected: Record<string, unknown>,
+  actual: Record<string, unknown>
+): boolean {
+  const fieldsToVerify = [
+    "updatedAt",
+    "partner1",
+    "partner2",
+    "weddingDate",
+    "phone",
+    "email",
+    "answers",
+    "photoStatuses",
+    "pendingPhotoCount",
+    "submissionState",
+  ];
+  return fieldsToVerify.every(
+    (field) => stableJson(expected[field]) === stableJson(actual[field])
+  );
+}
+
+function isRetryableNotificationError(error: unknown): boolean {
+  const code = String((error as { code?: unknown })?.code || "");
+  const status = Number(code.match(/^email\/http-(\d{3})$/)?.[1]);
+  if (Number.isFinite(status) && status > 0) {
+    return status === 408 || status === 429 || status >= 500;
+  }
+  return error instanceof TypeError || code === "unavailable";
 }
 
 /**
@@ -765,6 +851,7 @@ export async function executeBulletproofSubmit(
     resumeToken?: string;
     ownerUid: string;
     answers: QuestionnaireAnswers;
+    notificationsAlreadySent?: boolean;
     existingDisplayId?: string;
     fillMode?: FillMode;
     partnerProgress?: PartnerProgressMap;
@@ -778,6 +865,7 @@ export async function executeBulletproofSubmit(
     resumeToken,
     ownerUid,
     answers,
+    notificationsAlreadySent = false,
     existingDisplayId,
     fillMode,
     partnerProgress,
@@ -862,8 +950,19 @@ export async function executeBulletproofSubmit(
   }
 
   if (lastError) {
-    await deps.logError?.("send_main_save", lastError, submissionId, sanitized.totalCount);
-    throw lastError;
+    if (deps.verifySubmissionWrite) {
+      try {
+        if (await deps.verifySubmissionWrite(submissionId, submissionData)) {
+          lastError = null;
+        }
+      } catch {
+        // A failed read cannot prove the write; keep the original write error.
+      }
+    }
+    if (lastError) {
+      await deps.logError?.("send_main_save", lastError, submissionId, sanitized.totalCount);
+      throw lastError;
+    }
   }
 
   // MAIN RECORD IS NOW CONFIRMED SAVED!
@@ -898,6 +997,7 @@ export async function executeBulletproofSubmit(
 
     const emailTask = (async () => {
       if (!deps.notifyStudioAndCouple) return;
+      if (notificationsAlreadySent) return;
       if (numberingFailed || (deps.assignDisplayNumber && !assignedDisplayId)) {
         const error = new Error(
           "Email was held because a submission number could not be assigned."
@@ -911,27 +1011,69 @@ export async function executeBulletproofSubmit(
         await deps.updateEmailStatus?.(submissionId, "failed").catch(() => {});
         return;
       }
-      try {
-        await deps.notifyStudioAndCouple({
+      const notifyPayload = {
+        submissionId,
+        displayId: assignedDisplayId,
+        partner1: submissionData.partner1,
+        partner2: submissionData.partner2,
+        weddingDate: submissionData.weddingDate,
+        phone: submissionData.phone,
+        email: submissionData.email,
+        submittedAt,
+        uploadedPhotoCount: photoReport.uploadedCount,
+        notAddedPhotoSlotCount: photoReport.notAddedCount,
+        failedPhotoCount: photoReport.failedCount,
+        uploadingPhotoCount: photoReport.uploadingCount,
+        totalPhotoCount: sanitized.totalCount,
+        pendingPhotoCount: photoReport.uploadingCount,
+      };
+      const notificationRetryDelays = deps.notificationRetryDelaysMs ?? [1000, 2200];
+      let notificationError: unknown;
+      for (let attempt = 0; attempt <= notificationRetryDelays.length; attempt++) {
+        try {
+          await deps.notifyStudioAndCouple(notifyPayload);
+          notificationError = null;
+          try {
+            await deps.updateEmailStatus?.(submissionId, "sent");
+          } catch (statusError) {
+            await deps.logError?.(
+              "post_save_notify_email",
+              statusError,
+              submissionId,
+              sanitized.totalCount
+            );
+          }
+          break;
+        } catch (err) {
+          notificationError = err;
+          if (
+            attempt >= notificationRetryDelays.length ||
+            !isRetryableNotificationError(err)
+          ) {
+            break;
+          }
+          await new Promise((resolve) =>
+            setTimeout(resolve, notificationRetryDelays[attempt])
+          );
+        }
+      }
+      if (notificationError) {
+        await deps.logError?.(
+          "post_save_notify_email",
+          notificationError,
           submissionId,
-          displayId: assignedDisplayId,
-          partner1: submissionData.partner1,
-          partner2: submissionData.partner2,
-          weddingDate: submissionData.weddingDate,
-          phone: submissionData.phone,
-          email: submissionData.email,
-          submittedAt,
-          uploadedPhotoCount: photoReport.uploadedCount,
-          notAddedPhotoSlotCount: photoReport.notAddedCount,
-          failedPhotoCount: photoReport.failedCount,
-          uploadingPhotoCount: photoReport.uploadingCount,
-          totalPhotoCount: sanitized.totalCount,
-          pendingPhotoCount: photoReport.uploadingCount,
-        });
-        await deps.updateEmailStatus?.(submissionId, "sent").catch(() => {});
-      } catch (err) {
-        await deps.logError?.("post_save_notify_email", err, submissionId, sanitized.totalCount);
-        await deps.updateEmailStatus?.(submissionId, "failed").catch(() => {});
+          sanitized.totalCount
+        );
+        try {
+          await deps.updateEmailStatus?.(submissionId, "failed");
+        } catch (statusError) {
+          await deps.logError?.(
+            "post_save_notify_email",
+            statusError,
+            submissionId,
+            sanitized.totalCount
+          );
+        }
       }
     })();
 
@@ -945,6 +1087,24 @@ export async function executeBulletproofSubmit(
     })();
 
     await Promise.allSettled([emailTask, draftTask]);
+    if (
+      deps.finalizeSubmission &&
+      !numberingFailed &&
+      sanitized.pendingCount === 0 &&
+      sanitized.failedCount === 0 &&
+      (!deps.assignDisplayNumber || Boolean(assignedDisplayId))
+    ) {
+      try {
+        await deps.finalizeSubmission(submissionId);
+      } catch (err) {
+        await deps.logError?.(
+          "post_save_finalize",
+          err,
+          submissionId,
+          sanitized.totalCount
+        );
+      }
+    }
   };
 
   void runPostSave();
@@ -1064,16 +1224,9 @@ export async function resumePostSubmitPhotoSync(
  * AFTER the main record has already been saved. Never falls back to a clock-based number.
  */
 async function assignSequentialDisplayNumber(
-  submissionId: string,
-  shouldFinalize: boolean
+  submissionId: string
 ): Promise<{ sequenceNumber: number; displayId: string } | null> {
-  const number = await assignNumberForSubmission(submissionId);
-  await updateDoc(doc(db, "submissions", submissionId), {
-    finalized: shouldFinalize,
-    updatedAt: new Date().toISOString(),
-  });
-
-  return number;
+  return assignNumberForSubmission(submissionId);
 }
 
 /**
@@ -1121,15 +1274,23 @@ export async function createSubmission(
 
   // Check if this submission already exists (e.g., couple reopened resume link OR partner just auto-sent at the same second)
   const docRef = doc(db, "submissions", session.submissionId);
-  let existingDocSnap: Awaited<ReturnType<typeof getDoc>> | null = null;
+  let existingSubmissionData: Partial<SubmissionRecord> | null;
   try {
-    existingDocSnap = await getDoc(docRef);
-  } catch {
-    existingDocSnap = null;
+    existingSubmissionData = await readExistingSubmissionWithRetry(async () => {
+      const existingDocSnap = await getDoc(docRef);
+      return existingDocSnap.exists()
+        ? (existingDocSnap.data() as Partial<SubmissionRecord>)
+        : null;
+    });
+  } catch (err) {
+    void logSubmissionError({
+      step: "send_existing_read",
+      error: err,
+      photoCount: countAllPhotosInAnswers(answers),
+      submissionId: session.submissionId,
+    });
+    throw err;
   }
-  const existingSubmissionData = existingDocSnap?.exists()
-    ? (existingDocSnap.data() as Partial<SubmissionRecord>)
-    : null;
   const mergedParticipants = Array.from(
     new Set([
       ...(existingSubmissionData?.participantUids || []),
@@ -1144,6 +1305,8 @@ export async function createSubmission(
       resumeToken: session.resumeToken,
       ownerUid: existingSubmissionData?.ownerUid || authRes.uid,
       answers,
+      notificationsAlreadySent:
+        existingSubmissionData?.emailNotificationStatus === "sent",
       existingDisplayId: existingSubmissionData?.displayId,
       fillMode: options?.fillMode || answers.fillMode,
       partnerProgress: options?.partnerProgress,
@@ -1168,19 +1331,29 @@ export async function createSubmission(
             ...(existingSubmissionData.resumeToken
               ? { resumeToken: existingSubmissionData.resumeToken }
               : {}),
-            finalized: !hasPendingOrFailed,
-            linkLocked: !hasPendingOrFailed,
+            // Keep the couple record readable until post-save notifications and status
+            // updates complete. The draft link is locked separately after the save.
+            finalized: false,
+            linkLocked: false,
           });
         } else {
           // Brand new document — full overwrite (NO { merge: true } that could inherit old photoStatuses)
           await setDoc(targetRef, payload);
         }
       },
+      verifySubmissionWrite: async (id, expectedPayload) => {
+        const saved = await getDoc(doc(db, "submissions", id));
+        return saved.exists() &&
+          submissionWriteMatches(
+            expectedPayload,
+            saved.data() as Record<string, unknown>
+          );
+      },
       assignDisplayNumber: async (id) => {
         // Read the current trusted number even on a partner's later submission:
         // another admin may have deleted and renumbered an earlier record.
         if (existingSubmissionData) return assignNumberForSubmission(id);
-        return assignSequentialDisplayNumber(id, !hasPendingOrFailed);
+        return assignSequentialDisplayNumber(id);
       },
       markDraftDone: async (token, id, submittedAt) => {
         await markDraftSubmitted(token, id, submittedAt);
@@ -1195,8 +1368,26 @@ export async function createSubmission(
         await parseNotifyApiResponse(res);
       },
       updateEmailStatus: async (id, emailNotificationStatus) => {
+        const statusRef = doc(db, "submissions", id);
+        await runTransaction(db, async (transaction) => {
+          const current = await transaction.get(statusRef);
+          if (!current.exists()) return;
+          if (
+            emailNotificationStatus === "failed" &&
+            current.data().emailNotificationStatus === "sent"
+          ) {
+            return;
+          }
+          transaction.update(statusRef, {
+            emailNotificationStatus,
+            updatedAt: new Date().toISOString(),
+          });
+        });
+      },
+      finalizeSubmission: async (id) => {
         await updateDoc(doc(db, "submissions", id), {
-          emailNotificationStatus,
+          finalized: true,
+          linkLocked: true,
           updatedAt: new Date().toISOString(),
         });
       },

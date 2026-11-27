@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { createHash } from "node:crypto";
+
 function escapeHtml(val: unknown): string {
   return String(val ?? "")
     .replace(/&/g, "&amp;")
@@ -29,6 +31,13 @@ export interface NotifyResponseBody {
 
 export const DEFAULT_FROM_EMAIL = "OAKS Wedding <hello@mail.oakswedding.com>";
 export const DEFAULT_REPLY_TO_EMAIL = "mywedding@oakswedding.com";
+
+function studioRecipientKey(recipient: string): string {
+  return createHash("sha256")
+    .update(recipient.trim().toLowerCase())
+    .digest("hex")
+    .slice(0, 24);
+}
 
 export default async function handler(req: any, res: any) {
   if (req.method !== "POST") {
@@ -57,6 +66,20 @@ export default async function handler(req: any, res: any) {
     uploadingPhotoCount,
     pendingPhotoCount,
   } = req.body || {};
+
+  if (
+    typeof submissionId !== "string" ||
+    !/^[A-Za-z0-9_-]{1,160}$/.test(submissionId)
+  ) {
+    return res.status(400).json({
+      success: false,
+      notified: false,
+      coupleReceiptSent: false,
+      studio: { sent: false, error: "A valid submission ID is required" },
+      couple: { sent: false, skipped: true },
+      errors: ["A valid submission ID is required"],
+    } satisfies NotifyResponseBody);
+  }
 
   const resendApiKey = process.env.RESEND_API_KEY?.trim();
   const notifyEmails = process.env.NOTIFY_EMAILS?.trim();
@@ -176,6 +199,7 @@ export default async function handler(req: any, res: any) {
               headers: {
                 Authorization: `Bearer ${resendApiKey}`,
                 "Content-Type": "application/json",
+                "Idempotency-Key": `oaks/studio/${submissionId}/${studioRecipientKey(recipient)}`,
               },
               body: JSON.stringify({
                 from: fromAddress,
@@ -268,6 +292,7 @@ export default async function handler(req: any, res: any) {
         headers: {
           Authorization: `Bearer ${resendApiKey}`,
           "Content-Type": "application/json",
+          "Idempotency-Key": `oaks/couple/${submissionId}`,
         },
         body: JSON.stringify({
           from: fromAddress,

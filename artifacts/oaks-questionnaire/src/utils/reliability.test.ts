@@ -43,10 +43,13 @@ import {
   getSubmissionAttentionReasons,
   getSubmissionDeliveryState,
   parseNotifyApiResponse,
+  readExistingSubmissionWithRetry,
   sortSubmissionsNewestFirst,
+  submissionWriteMatches,
 } from "../lib/submissions.ts";
 import { buildNormalizedPhotoReport } from "./photoStatusSummary.ts";
 import notifyHandler from "../../../api-server/src/routes/notify.ts";
+import vercelNotifyHandler from "../../../../api/notify.ts";
 
 function makeSampleAnswers(overrides: Partial<QuestionnaireAnswers> = {}): QuestionnaireAnswers {
   return {
@@ -106,9 +109,151 @@ function makeSampleAnswers(overrides: Partial<QuestionnaireAnswers> = {}): Quest
   };
 }
 
-describe("Bulletproof Couple Questionnaire Reliability Suite (11 Scenarios)", () => {
+describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
   beforeEach(() => {
     __clearPhotoEntriesForTest();
+  });
+
+  it("retries transient existing-record reads and never treats a failed read as a new submission", async () => {
+    let readAttempts = 0;
+    const existing = await readExistingSubmissionWithRetry(
+      async () => {
+        readAttempts += 1;
+        if (readAttempts === 1) {
+          throw Object.assign(new Error("temporary Firestore outage"), {
+            code: "unavailable",
+          });
+        }
+        return { displayId: "#018" };
+      },
+      [0]
+    );
+    assert.equal(readAttempts, 2);
+    assert.deepEqual(existing, { displayId: "#018" });
+
+    let deniedAttempts = 0;
+    await assert.rejects(
+      () =>
+        readExistingSubmissionWithRetry(
+          async () => {
+            deniedAttempts += 1;
+            throw Object.assign(new Error("read denied"), {
+              code: "permission-denied",
+            });
+          },
+          [0, 0]
+        ),
+      /read denied/
+    );
+    assert.equal(deniedAttempts, 1, "Permission errors fail closed without repeated writes");
+  });
+
+  it("recognizes an ambiguously acknowledged write only when the saved snapshot matches", () => {
+    const expected = {
+      updatedAt: "2026-11-27T00:00:00.000Z",
+      partner1: "Gloria",
+      partner2: "Tejas",
+      answers: makeSampleAnswers(),
+      photoStatuses: {},
+    };
+    assert.equal(
+      submissionWriteMatches(expected, { ...expected, createdAt: { seconds: 1 } }),
+      true
+    );
+    assert.equal(
+      submissionWriteMatches(expected, {
+        ...expected,
+        answers: makeSampleAnswers({ q3_firstMeet: "A different answer" }),
+      }),
+      false
+    );
+    assert.equal(
+      submissionWriteMatches(expected, { ...expected, updatedAt: "later" }),
+      false
+    );
+  });
+
+  it("treats a saved record as success after the write acknowledgement is lost", async () => {
+    const submissionId = generateStableSubmissionId();
+    let writeAttempts = 0;
+    let verifyAttempts = 0;
+    let notificationAttempts = 0;
+    let finalizeAttempts = 0;
+
+    const result = await executeBulletproofSubmit(
+      {
+        submissionId,
+        ownerUid: "anon_uid_ack",
+        answers: makeSampleAnswers(),
+      },
+      {
+        writeSubmissionDoc: async () => {
+          writeAttempts += 1;
+          throw Object.assign(new Error("write committed but acknowledgement was lost"), {
+            code: "unavailable",
+          });
+        },
+        verifySubmissionWrite: async (_id, expected) => {
+          verifyAttempts += 1;
+          return submissionWriteMatches(expected, expected);
+        },
+        assignDisplayNumber: async () => ({ sequenceNumber: 23, displayId: "#023" }),
+        notifyStudioAndCouple: async () => {
+          notificationAttempts += 1;
+        },
+        updateEmailStatus: async () => {},
+        markDraftDone: async () => {},
+        finalizeSubmission: async () => {
+          finalizeAttempts += 1;
+        },
+        retryDelaysMs: [0, 0],
+        notificationRetryDelaysMs: [0, 0],
+      }
+    );
+
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(result.id, submissionId);
+    assert.equal(writeAttempts, 3, "All writes reused the same submission document");
+    assert.equal(verifyAttempts, 1);
+    assert.equal(notificationAttempts, 1);
+    assert.equal(finalizeAttempts, 1);
+  });
+
+  it("retries transient notification failures using the same submission payload", async () => {
+    const attempts: string[] = [];
+    const statuses: string[] = [];
+    const submissionId = generateStableSubmissionId();
+
+    await executeBulletproofSubmit(
+      {
+        submissionId,
+        ownerUid: "anon_uid_email_retry",
+        answers: makeSampleAnswers(),
+      },
+      {
+        writeSubmissionDoc: async () => {},
+        assignDisplayNumber: async () => ({ sequenceNumber: 24, displayId: "#024" }),
+        notifyStudioAndCouple: async (payload) => {
+          attempts.push(String(payload.submissionId));
+          if (attempts.length < 3) {
+            throw Object.assign(new Error("Resend temporarily unavailable"), {
+              code: "email/http-503",
+            });
+          }
+        },
+        updateEmailStatus: async (_id, status) => {
+          statuses.push(status);
+        },
+        markDraftDone: async () => {},
+        finalizeSubmission: async () => {},
+        retryDelaysMs: [0, 0],
+        notificationRetryDelaysMs: [0, 0],
+      }
+    );
+
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.deepEqual(attempts, [submissionId, submissionId, submissionId]);
+    assert.deepEqual(statuses, ["sent"]);
   });
 
   // Scenario 1: Submitting with no photos
@@ -531,7 +676,10 @@ describe("Bulletproof Couple Questionnaire Reliability Suite (11 Scenarios)", ()
       RESEND_REPLY_TO: process.env.RESEND_REPLY_TO,
     };
 
-    const runHandler = async (body: Record<string, unknown>) => {
+    const runHandler = async (
+      body: Record<string, unknown>,
+      handler: typeof notifyHandler = notifyHandler
+    ) => {
       let statusCode = 200;
       let jsonBody: any = null;
       const req = { method: "POST", body };
@@ -545,7 +693,7 @@ describe("Bulletproof Couple Questionnaire Reliability Suite (11 Scenarios)", ()
           return this;
         },
       };
-      await notifyHandler(req, res);
+      await handler(req, res);
       return { statusCode, jsonBody };
     };
 
@@ -554,12 +702,17 @@ describe("Bulletproof Couple Questionnaire Reliability Suite (11 Scenarios)", ()
       delete process.env.RESEND_API_KEY;
       process.env.NOTIFY_EMAILS = "studio@oakswedding.com";
       const missingKeyRes = await runHandler({
+        submissionId: "sub_missing_key",
         partner1: "Boss",
         partner2: "Queen",
         email: "boss@example.com",
       });
       assert.equal(missingKeyRes.statusCode, 500);
       assert.equal(missingKeyRes.jsonBody.success, false);
+
+      const missingIdRes = await runHandler({ partner1: "Boss", partner2: "Queen" });
+      assert.equal(missingIdRes.statusCode, 400);
+      assert.equal(missingIdRes.jsonBody.success, false);
 
       // 2. Valid env sends both studio alert & couple receipt with default reply_to and exact 3-part photo count line
       process.env.RESEND_API_KEY = "re_test_key";
@@ -568,8 +721,17 @@ describe("Bulletproof Couple Questionnaire Reliability Suite (11 Scenarios)", ()
       delete process.env.RESEND_REPLY_TO;
 
       const sentPayloads: any[] = [];
+      const idempotencyKeys: string[] = [];
+      const acceptedKeys = new Set<string>();
+      let acceptedSendCount = 0;
       globalThis.fetch = (async (_url: any, init: any) => {
         sentPayloads.push(JSON.parse(init.body));
+        const key = init.headers["Idempotency-Key"];
+        idempotencyKeys.push(key);
+        if (!acceptedKeys.has(key)) {
+          acceptedKeys.add(key);
+          acceptedSendCount += 1;
+        }
         return new Response(JSON.stringify({ id: `email_${sentPayloads.length}` }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
@@ -606,6 +768,43 @@ describe("Bulletproof Couple Questionnaire Reliability Suite (11 Scenarios)", ()
       // Couple receipt checks
       assert.deepEqual(sentPayloads[2].to, ["couple@example.com"]);
       assert.equal(sentPayloads[2].reply_to, "mywedding@oakswedding.com");
+      assert.equal(idempotencyKeys.length, 3);
+      assert.equal(new Set(idempotencyKeys).size, 3, "Each recipient request needs a distinct key");
+      assert.ok(idempotencyKeys.every((key) => key.length <= 256));
+      assert.equal(acceptedSendCount, 3);
+
+      // Repeating the same submission reuses the same key for each logical email.
+      const repeated = await runHandler({
+        submissionId: "sub_022",
+        displayId: "#022",
+        partner1: "Boss",
+        partner2: "Queen",
+        weddingDate: "2026-11-21",
+        phone: "+91 8590118094",
+        email: "couple@example.com",
+        uploadedPhotoCount: 7,
+        notAddedPhotoSlotCount: 3,
+        failedPhotoCount: 0,
+        uploadingPhotoCount: 0,
+      });
+      assert.equal(repeated.statusCode, 200);
+      assert.equal(sentPayloads.length, 6, "The route may retry requests with the same keys");
+      assert.equal(acceptedSendCount, 3, "The provider accepts each logical email only once");
+      assert.deepEqual(idempotencyKeys.slice(3), idempotencyKeys.slice(0, 3));
+
+      // The Vercel serverless handler must use the same idempotency behavior.
+      const vercelResponse = await runHandler(
+        {
+          submissionId: "sub_022_vercel",
+          partner1: "Boss",
+          partner2: "Queen",
+          email: "couple@example.com",
+        },
+        vercelNotifyHandler
+      );
+      assert.equal(vercelResponse.statusCode, 200);
+      assert.equal(acceptedSendCount, 6);
+      assert.equal(new Set(idempotencyKeys.slice(6)).size, 3);
 
       // 2b. One studio address rejected: the other studio address still receives it,
       // and the response is reported as a studio failure so the dashboard flags it.
