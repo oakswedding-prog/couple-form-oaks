@@ -12,12 +12,14 @@ import {
   getOrCreateCoupleSession,
 } from "./coupleSession.ts";
 import { extractShortErrorCode, logSubmissionError } from "./errorLogger.ts";
+import { createBoundedWorkQueue } from "./boundedWorkQueue.ts";
 import {
   clearPendingPhotosForSubmissionIdb,
   deletePendingPhotoFromIdb,
   getAllPendingPhotosFromIdb,
   savePendingPhotoToIdb,
 } from "./photoIndexedDb.ts";
+import type { PersistedPendingPhoto } from "./photoIndexedDb.ts";
 import type {
   PhotoStatusEntry,
   QuestionnaireAnswers,
@@ -29,6 +31,7 @@ import {
 
 export const PENDING_PHOTO_PREFIX = "pending_photo:";
 export const PHOTO_UPLOAD_TIMEOUT_MS = 60_000; // 60 seconds per attempt
+export const PHOTO_UPLOAD_CONCURRENCY_LIMIT = 2;
 
 export type PhotoUploadStatus = "uploading" | "uploaded" | "error";
 
@@ -43,6 +46,8 @@ export interface PhotoUploadEntry {
   previewUrl: string;
   blob: Blob;
   contentType: string;
+  preparedForUpload?: boolean;
+  phase?: "preparing" | "queued" | "uploading";
   status: PhotoUploadStatus;
   waitingForAuth?: boolean;
   progress: number;
@@ -62,8 +67,36 @@ export interface MissingPhotoSlot {
   errorCode?: string;
 }
 
+export function createRestoredPhotoUploadEntry(
+  item: PersistedPendingPhoto,
+  previewUrl: string
+): PhotoUploadEntry {
+  const preparedForUpload = item.preparedForUpload !== false;
+  return {
+    localToken: item.localToken,
+    submissionId: item.submissionId,
+    targetStoragePath: "",
+    uploadedStoragePath: undefined,
+    category: item.category,
+    fileName: item.fileName,
+    extension: item.extension,
+    previewUrl,
+    blob: item.blob,
+    contentType: item.contentType,
+    preparedForUpload,
+    phase: preparedForUpload ? "queued" : "preparing",
+    status: "uploading",
+    waitingForAuth: false,
+    progress: 0,
+    attempts: 0,
+    updatedAt: item.createdAt,
+  };
+}
+
 const entriesMap = new Map<string, PhotoUploadEntry>();
 const activePromisesMap = new Map<string, Promise<string>>();
+const initialPersistencePromisesMap = new Map<string, Promise<boolean>>();
+const photoWorkQueue = createBoundedWorkQueue(PHOTO_UPLOAD_CONCURRENCY_LIMIT);
 const listeners = new Set<() => void>();
 const completionListeners = new Set<(entry: PhotoUploadEntry) => void>();
 
@@ -216,6 +249,7 @@ export function resetDraftUploadFolder(submissionIdToClear?: string): void {
   });
   entriesMap.clear();
   activePromisesMap.clear();
+  initialPersistencePromisesMap.clear();
   if (submissionIdToClear) {
     void clearPendingPhotosForSubmissionIdb(submissionIdToClear);
   }
@@ -284,6 +318,7 @@ async function performSingleUploadWithTimeout(
     entriesMap.set(entry.localToken, {
       ...curBeforeAuth,
       status: "uploading",
+      phase: "uploading",
       waitingForAuth: true,
       updatedAt: new Date().toISOString(),
     });
@@ -435,19 +470,121 @@ async function performSingleUploadWithTimeout(
   return uploadPath;
 }
 
+async function preparePendingPhotoIfNeeded(
+  localToken: string
+): Promise<PhotoUploadEntry | null> {
+  const current = entriesMap.get(localToken);
+  if (!current) return null;
+  // Records from older versions were persisted only after compression.
+  if (current.preparedForUpload !== false) return current;
+
+  const sourceFile =
+    typeof File !== "undefined" && current.blob instanceof File
+      ? current.blob
+      : new File(
+          [current.blob],
+          current.fileName || `photo.${current.extension || "jpg"}`,
+          { type: current.contentType || current.blob.type }
+        );
+  const prepared = await preparePhotoForUpload(sourceFile);
+  const latest = entriesMap.get(localToken);
+  if (!latest) {
+    try {
+      URL.revokeObjectURL(prepared.previewUrl);
+    } catch {
+      // ignore
+    }
+    return null;
+  }
+
+  const updated: PhotoUploadEntry = {
+    ...latest,
+    blob: prepared.blob,
+    previewUrl: prepared.previewUrl,
+    contentType: prepared.contentType,
+    extension: prepared.extension,
+    preparedForUpload: true,
+    phase: "queued",
+    progress: 3,
+    updatedAt: new Date().toISOString(),
+  };
+  entriesMap.set(localToken, updated);
+  try {
+    if (latest.previewUrl) URL.revokeObjectURL(latest.previewUrl);
+  } catch {
+    // ignore
+  }
+  notifyListeners();
+
+  await savePendingPhotoToIdb({
+    localToken: updated.localToken,
+    submissionId: updated.submissionId || getOrCreateCoupleSession().submissionId,
+    category: updated.category,
+    fileName: updated.fileName || `photo.${prepared.extension}`,
+    extension: prepared.extension,
+    contentType: prepared.contentType,
+    blob: prepared.blob,
+    preparedForUpload: true,
+    createdAt: updated.updatedAt,
+  });
+  return updated;
+}
+
+function markPhotoPreparationFailed(localToken: string, error: unknown): void {
+  const latest = entriesMap.get(localToken);
+  if (!latest) return;
+  const message =
+    error instanceof Error && error.message
+      ? error.message
+      : "Photo preparation failed. Tap retry.";
+  entriesMap.set(localToken, {
+    ...latest,
+    status: "error",
+    phase: "preparing",
+    waitingForAuth: false,
+    error: message,
+    errorCode: extractShortErrorCode(error, "photo/prepare-failed"),
+    updatedAt: new Date().toISOString(),
+  });
+  notifyListeners();
+}
+
 function runUploadWithRetries(localToken: string): Promise<string> {
   const existingPromise = activePromisesMap.get(localToken);
   if (existingPromise) return existingPromise;
 
   const promise = (async () => {
+    const initialPersist = initialPersistencePromisesMap.get(localToken);
+    if (initialPersist) {
+      try {
+        await initialPersist;
+      } finally {
+        initialPersistencePromisesMap.delete(localToken);
+      }
+    }
+
+    try {
+      const readyEntry = await photoWorkQueue.run(() =>
+        preparePendingPhotoIfNeeded(localToken)
+      );
+      if (!readyEntry) return "";
+    } catch (err) {
+      markPhotoPreparationFailed(localToken, err);
+      void logSubmissionError({
+        step: "photo_prepare",
+        error: err,
+        photoCount: entriesMap.size,
+        submissionId: entriesMap.get(localToken)?.submissionId,
+      });
+      throw err;
+    }
+
     const backoffMs = [1500, 3500, 7000];
     let lastError: unknown;
 
     for (let attempt = 1; attempt <= backoffMs.length + 1; attempt++) {
       const current = entriesMap.get(localToken);
-      if (!current) {
-        return "";
-      }
+      if (!current) return "";
       if (current.status === "uploaded" && current.uploadedStoragePath) {
         return current.uploadedStoragePath;
       }
@@ -455,6 +592,7 @@ function runUploadWithRetries(localToken: string): Promise<string> {
       entriesMap.set(localToken, {
         ...current,
         status: "uploading",
+        phase: "queued",
         attempts: attempt,
         error: undefined,
         errorCode: undefined,
@@ -463,21 +601,28 @@ function runUploadWithRetries(localToken: string): Promise<string> {
       notifyListeners();
 
       try {
-        return await performSingleUploadWithTimeout(current);
+        return await photoWorkQueue.run(async () => {
+          const latest = entriesMap.get(localToken);
+          return latest ? performSingleUploadWithTimeout(latest) : "";
+        });
       } catch (err: any) {
         lastError = err;
         if (err?.keepQueued) {
-          // Sign-in wasn't available yet: keep queued in IndexedDB & retry quietly later instead of failing
+          // Sign-in wasn't available yet: keep queued in IndexedDB & retry quietly later instead of failing.
           setTimeout(() => {
             const stillQueued = entriesMap.get(localToken);
-            if (stillQueued && stillQueued.status !== "uploaded" && !activePromisesMap.has(localToken)) {
+            if (
+              stillQueued &&
+              stillQueued.status !== "uploaded" &&
+              !activePromisesMap.has(localToken)
+            ) {
               void runUploadWithRetries(localToken).catch(() => {});
             }
           }, 8000);
           return "";
         }
         if (attempt <= backoffMs.length) {
-          await new Promise((r) => setTimeout(r, backoffMs[attempt - 1]));
+          await new Promise((resolve) => setTimeout(resolve, backoffMs[attempt - 1]));
         }
       }
     }
@@ -489,6 +634,7 @@ function runUploadWithRetries(localToken: string): Promise<string> {
       entriesMap.set(localToken, {
         ...latest,
         status: "error",
+        phase: "uploading",
         waitingForAuth: false,
         error: errorMsg,
         errorCode,
@@ -514,15 +660,13 @@ function runUploadWithRetries(localToken: string): Promise<string> {
 }
 
 /**
- * Validates size (<= 15 MB), converts HEIC -> JPEG on device, resizes to max 2400px,
- * persists the compressed blob & metadata to IndexedDB so it survives page refreshes,
- * and starts Firebase Storage upload strictly AFTER anonymous sign-in completes.
+ * Registers the selected file immediately, persists it for refresh recovery, then
+ * queues compression and Storage upload through the bounded work queue.
  */
-export async function startBackgroundPhotoUpload(
+export function startBackgroundPhotoUpload(
   file: File,
   categorySlug: string
-): Promise<string> {
-  const prepared = await preparePhotoForUpload(file);
+): string {
   const session = getOrCreateCoupleSession();
 
   const safeSlug =
@@ -533,39 +677,52 @@ export async function startBackgroundPhotoUpload(
   const uniqueSuffix = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const localToken = `${PENDING_PHOTO_PREFIX}${uniqueSuffix}_${safeSlug}`;
   const now = new Date().toISOString();
+  let previewUrl = "";
+  try {
+    previewUrl = URL.createObjectURL(file);
+  } catch {
+    // Keep the selected file tracked even when previews are unavailable.
+  }
 
-  // Persist compressed blob + metadata to IndexedDB BEFORE uploading so refresh never loses it
-  await savePendingPhotoToIdb({
-    localToken,
-    submissionId: session.submissionId,
-    category: safeSlug,
-    fileName: file.name || `${safeSlug}.${prepared.extension}`,
-    extension: prepared.extension,
-    contentType: prepared.contentType,
-    blob: prepared.blob,
-    createdAt: now,
-  });
-
+  const extension =
+    file.name.split(".").pop()?.trim().toLowerCase() || "jpg";
+  const fileName = file.name || `${safeSlug}.${extension}`;
   const entry: PhotoUploadEntry = {
     localToken,
     submissionId: session.submissionId,
-    targetStoragePath: "", // Populated strictly after anonymous auth UID is confirmed
+    targetStoragePath: "",
     uploadedStoragePath: undefined,
     category: safeSlug,
-    fileName: file.name || `${safeSlug}.${prepared.extension}`,
-    extension: prepared.extension,
-    previewUrl: prepared.previewUrl,
-    blob: prepared.blob,
-    contentType: prepared.contentType,
+    fileName,
+    extension,
+    previewUrl,
+    blob: file,
+    contentType: file.type || "application/octet-stream",
+    preparedForUpload: false,
+    phase: "preparing",
     status: "uploading",
-    waitingForAuth: true,
-    progress: 3,
-    attempts: 1,
+    waitingForAuth: false,
+    progress: 0,
+    attempts: 0,
     updatedAt: now,
   };
 
   entriesMap.set(localToken, entry);
   notifyListeners();
+
+  // Persist the original file before it enters the queue; refresh can resume preprocessing.
+  const initialPersist = savePendingPhotoToIdb({
+    localToken,
+    submissionId: session.submissionId,
+    category: safeSlug,
+    fileName,
+    extension,
+    contentType: file.type || "application/octet-stream",
+    blob: file,
+    preparedForUpload: false,
+    createdAt: now,
+  });
+  initialPersistencePromisesMap.set(localToken, initialPersist);
 
   // Start background upload without blocking the UI
   void runUploadWithRetries(localToken).catch(() => {});
@@ -603,23 +760,7 @@ export async function resumePendingUploadsFromIndexedDb(
       previewUrl = "";
     }
 
-    const restoredEntry: PhotoUploadEntry = {
-      localToken: item.localToken,
-      submissionId: item.submissionId,
-      targetStoragePath: "",
-      uploadedStoragePath: undefined,
-      category: item.category,
-      fileName: item.fileName,
-      extension: item.extension,
-      previewUrl,
-      blob: item.blob,
-      contentType: item.contentType,
-      status: "uploading",
-      waitingForAuth: true,
-      progress: 5,
-      attempts: 1,
-      updatedAt: new Date().toISOString(),
-    };
+    const restoredEntry = createRestoredPhotoUploadEntry(item, previewUrl);
 
     entriesMap.set(item.localToken, restoredEntry);
     resumedCount++;
@@ -743,7 +884,7 @@ export function retryBackgroundPhotoUpload(tokenOrPath: string): Promise<string>
 export function kickOffPendingPhotoRetries(): void {
   entriesMap.forEach((entry) => {
     if (
-      (entry.status === "error" || (entry.status === "uploading" && entry.waitingForAuth)) &&
+      (entry.status === "error" || entry.status === "uploading") &&
       !activePromisesMap.has(entry.localToken)
     ) {
       void runUploadWithRetries(entry.localToken).catch(() => {});
@@ -1160,4 +1301,5 @@ export function __setPhotoEntryForTest(entry: PhotoUploadEntry): void {
 export function __clearPhotoEntriesForTest(): void {
   entriesMap.clear();
   activePromisesMap.clear();
+  initialPersistencePromisesMap.clear();
 }

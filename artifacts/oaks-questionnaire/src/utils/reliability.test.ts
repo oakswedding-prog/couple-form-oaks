@@ -280,6 +280,50 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
     assert.equal(notificationAttempts, 0);
   });
 
+  it("keeps a newly selected, still-preparing photo in the final submission", async () => {
+    const submissionId = generateStableSubmissionId();
+    const pendingToken = `${PENDING_PHOTO_PREFIX}selected_before_preparation`;
+    __setPhotoEntryForTest({
+      localToken: pendingToken,
+      submissionId,
+      targetStoragePath: "",
+      previewUrl: "blob:preparing-photo",
+      category: "reference",
+      fileName: "reference.jpg",
+      extension: "jpg",
+      blob: new Blob(["synthetic image"], { type: "image/jpeg" }),
+      contentType: "image/jpeg",
+      preparedForUpload: false,
+      phase: "preparing",
+      status: "uploading",
+      waitingForAuth: false,
+      progress: 0,
+      attempts: 0,
+      updatedAt: new Date().toISOString(),
+    });
+    const answers = makeSampleAnswers({
+      q12_references: { links: [], images: [pendingToken], notes: "" },
+    });
+    let savedPayload: Record<string, unknown> | null = null;
+
+    const result = await executeBulletproofSubmit(
+      { submissionId, ownerUid: "anon_uid_preparing", answers },
+      {
+        writeSubmissionDoc: async (_id, payload) => {
+          savedPayload = payload;
+        },
+        retryDelaysMs: [0, 0],
+      }
+    );
+
+    assert.equal(result.pendingPhotoCount, 1);
+    assert.ok(savedPayload);
+    const saved = savedPayload as any;
+    assert.equal(saved.pendingPhotoCount, 1);
+    assert.equal(saved.photoStatuses[pendingToken].status, "pending");
+    assert.deepEqual(saved.answers.q12_references.images, []);
+  });
+
   // Scenario 1: Submitting with no photos
   it("1. No photos: saves main record cleanly with 0 pending photos and status 'submitted'", async () => {
     const writtenDocs: Array<{ id: string; payload: Record<string, unknown> }> = [];

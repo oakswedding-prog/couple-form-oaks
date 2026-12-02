@@ -17,6 +17,7 @@ import {
   startBackgroundPhotoUpload,
   usePhotoUploadStatus,
 } from "../lib/photoUploadManager.ts";
+import { registerPhotoSelections } from "../lib/photoSelection.ts";
 
 interface ImageUploaderProps {
   images: string[];
@@ -69,16 +70,28 @@ const ThumbnailTile: React.FC<ThumbnailTileProps> = ({
           <div className="flex items-center justify-between text-[11px] font-medium tabular-nums">
             <span className="flex items-center gap-1">
               <Loader2 className="w-3 h-3 animate-spin text-[#E5C687]" />
-              <span>Uploading</span>
+              <span>
+                {uploadEntry.phase === "preparing"
+                  ? "Preparing"
+                  : uploadEntry.phase === "queued"
+                    ? "Queued"
+                  : uploadEntry.waitingForAuth
+                    ? "Connecting"
+                    : "Uploading"}
+              </span>
             </span>
-            <span>{uploadEntry.progress}%</span>
+            {uploadEntry.phase === "uploading" && !uploadEntry.waitingForAuth && (
+              <span>{uploadEntry.progress}%</span>
+            )}
           </div>
-          <div className="w-full h-1 bg-white/25 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-[#B08D57] transition-all duration-200"
-              style={{ width: `${Math.max(8, uploadEntry.progress)}%` }}
-            />
-          </div>
+          {uploadEntry.phase === "uploading" && !uploadEntry.waitingForAuth && (
+            <div className="w-full h-1 bg-white/25 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-[#B08D57] transition-all duration-200"
+                style={{ width: `${Math.max(8, uploadEntry.progress)}%` }}
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -123,14 +136,13 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
   uploadCategory = "photo",
 }) => {
   const inputId = useId();
-  const [isProcessing, setIsProcessing] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const latestImagesRef = useRef(images);
   latestImagesRef.current = images;
 
-  const processFiles = async (fileList: FileList | File[]) => {
+  const processFiles = (fileList: FileList | File[]) => {
     const candidateFiles = Array.from(fileList).filter((f) =>
       isSupportedPhotoFile(f) || f.size > 0
     );
@@ -158,33 +170,22 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
       return;
     }
 
-    setIsProcessing(true);
-    try {
-      const results = await Promise.allSettled(
-        filesToProcess.map((file) =>
-          startBackgroundPhotoUpload(file, uploadCategory)
-        )
-      );
-
-      const newStoragePaths: string[] = [];
-      for (const res of results) {
-        if (res.status === "fulfilled") {
-          newStoragePaths.push(res.value);
-        } else if (!firstError) {
-          const msg =
-            res.reason instanceof Error ? res.reason.message : TOO_LARGE_PHOTO_ERROR;
-          firstError = msg;
-        }
-      }
-
-      if (newStoragePaths.length > 0) {
-        onChange([...latestImagesRef.current, ...newStoragePaths]);
-      }
-      if (firstError) {
-        setErrorMessage(firstError);
-      }
-    } finally {
-      setIsProcessing(false);
+    const registered = registerPhotoSelections(
+      latestImagesRef.current,
+      filesToProcess,
+      (file) => startBackgroundPhotoUpload(file, uploadCategory)
+    );
+    if (registered.images.length > latestImagesRef.current.length) {
+      latestImagesRef.current = registered.images;
+      onChange(registered.images);
+    }
+    if (!firstError && registered.errors.length > 0) {
+      const error = registered.errors[0];
+      firstError =
+        error instanceof Error ? error.message : TOO_LARGE_PHOTO_ERROR;
+    }
+    if (firstError) {
+      setErrorMessage(firstError);
     }
   };
 
@@ -295,21 +296,11 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
 
           <button
             type="button"
-            disabled={isProcessing}
             onClick={() => fileInputRef.current?.click()}
             className="w-full min-h-[52px] flex items-center justify-center gap-3 px-4 py-3 rounded-xl bg-[#FAFAFA] hover:bg-[#E8E8E8]/70 text-[#1A1A1A] text-sm sm:text-base font-medium transition-colors cursor-pointer"
           >
-            {isProcessing ? (
-              <>
-                <Loader2 className="w-5 h-5 animate-spin text-[#B08D57]" />
-                <span>Preparing photo...</span>
-              </>
-            ) : (
-              <>
-                <ImagePlus className="w-5 h-5 text-[#B08D57] shrink-0" />
-                <span>{buttonLabel}</span>
-              </>
-            )}
+            <ImagePlus className="w-5 h-5 text-[#B08D57] shrink-0" />
+            <span>{buttonLabel}</span>
           </button>
           <span className="block text-xs text-[#5F5F5F] mt-2">
             Gallery, camera, drag-and-drop or paste · up to 15 MB (JPEG, PNG, WebP, HEIC)

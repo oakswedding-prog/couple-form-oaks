@@ -19,6 +19,8 @@ export interface PersistedPendingPhoto {
   extension: string;
   contentType: string;
   blob: Blob;
+  /** False only for newly selected, not-yet-compressed photos; absent means legacy compressed data. */
+  preparedForUpload?: boolean;
   createdAt: string;
 }
 
@@ -64,7 +66,7 @@ function openPhotoQueueDb(): Promise<IDBDatabase | null> {
 }
 
 /**
- * Stores a compressed photo Blob + upload metadata in IndexedDB so it survives
+ * Stores the selected photo Blob + upload metadata in IndexedDB so it survives
  * page reloads or tab crashes until Firebase Storage confirms the upload.
  */
 export async function savePendingPhotoToIdb(
