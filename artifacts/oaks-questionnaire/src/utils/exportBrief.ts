@@ -201,11 +201,12 @@ class PdfTextFlow {
     this.y += 1.2;
   }
 
-  photoRow(label: string, dataUrl?: string) {
-    const textOffset = dataUrl ? 20 : 5;
+  photoRow(label: string, dataUrl?: string, fallbackInitial?: string) {
+    const textOffset = dataUrl || fallbackInitial ? 20 : 5;
     const lines = this.doc.splitTextToSize(label, this.width - textOffset);
-    const rowHeight = Math.max(dataUrl ? 14 : 0, lines.length * 4.3) + 2;
+    const rowHeight = Math.max(dataUrl || fallbackInitial ? 14 : 0, lines.length * 4.3) + 2;
     this.ensureRoom(rowHeight);
+    let imageAdded = false;
     if (dataUrl) {
       const format = dataUrl.startsWith("data:image/png")
         ? "PNG"
@@ -225,9 +226,21 @@ class PdfTextFlow {
           imageWidth,
           imageHeight
         );
-      } catch {
-        throw new Error(`The photo for ${label} could not be added. No PDF was downloaded.`);
+        imageAdded = true;
+      } catch (error) {
+        console.warn(`Skipping an unreadable PDF photo for ${label}.`, error);
       }
+    }
+    if (!imageAdded && fallbackInitial) {
+      this.doc.setFillColor(250, 247, 242);
+      this.doc.setDrawColor(232, 223, 211);
+      this.doc.roundedRect(this.left, this.y - 1, 14, 14, 1.5, 1.5, "FD");
+      this.doc.setFont("helvetica", "bold");
+      this.doc.setFontSize(8.5);
+      this.doc.setTextColor(140, 112, 67);
+      this.doc.text(fallbackInitial.slice(0, 1).toUpperCase(), this.left + 7, this.y + 7.8, {
+        align: "center",
+      });
     }
     this.doc.setFont("helvetica", "normal");
     this.doc.setFontSize(8.5);
@@ -2290,24 +2303,34 @@ export async function exportCheatSheetPdf(
     })?.url;
   };
   const loadedPhotos = new Map<string, string>();
-  const loadRequiredPhoto = async (url: string, label: string) => {
+  const loadOptionalPhoto = async (
+    url: string | undefined,
+    label: string
+  ): Promise<string | undefined> => {
+    if (!url?.trim()) return undefined;
     const existing = loadedPhotos.get(url);
     if (existing) return existing;
-    const dataUrl = await loadImageAsDataUrl(url);
-    if (!dataUrl) {
-      throw new Error(`The photo for ${label} could not be loaded. No PDF was downloaded.`);
+    try {
+      const dataUrl = await loadImageAsDataUrl(url);
+      if (!dataUrl) {
+        console.warn(`Skipping an unavailable PDF photo for ${label}.`);
+        return undefined;
+      }
+      const normalizedDataUrl = await normalizeImageDataUrlForPdf(dataUrl);
+      loadedPhotos.set(url, normalizedDataUrl);
+      return normalizedDataUrl;
+    } catch (error) {
+      console.warn(`Skipping an invalid PDF photo for ${label}.`, error);
+      return undefined;
     }
-    const normalizedDataUrl = await normalizeImageDataUrlForPdf(dataUrl);
-    loadedPhotos.set(url, normalizedDataUrl);
-    return normalizedDataUrl;
   };
 
   for (const person of cheatSheetDoc.importantPeople) {
     const sidePrefix = person.side ? `${person.side === "bride" ? "Bride" : "Groom"}'s side · ` : "";
     const label = `${sidePrefix}${person.name}${person.relationship ? ` — ${person.relationship}` : ""}`;
     const photoUrl = findPhotoForPerson(person.name, person.side);
-    const photoData = photoUrl ? await loadRequiredPhoto(photoUrl, person.name) : undefined;
-    flow.photoRow(label, photoData);
+    const photoData = await loadOptionalPhoto(photoUrl, person.name);
+    flow.photoRow(label, photoData, person.name.charAt(0));
   }
 
   for (const [sideName, sideData] of [
@@ -2316,13 +2339,13 @@ export async function exportCheatSheetPdf(
   ] as const) {
     for (const [index, photo] of sideData.photos.entries()) {
       const label = `${sideName} reference photo${photo.caption ? ` · ${photo.caption}` : ` ${index + 1}`}`;
-      flow.photoRow(label, await loadRequiredPhoto(photo.url, label));
+      flow.photoRow(label, await loadOptionalPhoto(photo.url, label));
     }
   }
   if (groupedQ10.legacyTreePhotoUrl) {
     flow.photoRow(
       "Family tree sketch",
-      await loadRequiredPhoto(groupedQ10.legacyTreePhotoUrl, "family tree sketch")
+      await loadOptionalPhoto(groupedQ10.legacyTreePhotoUrl, "family tree sketch")
     );
   }
   if (groupedQ10.legacyTreeNotes) {

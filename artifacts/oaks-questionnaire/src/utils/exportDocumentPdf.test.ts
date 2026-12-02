@@ -379,17 +379,18 @@ test("normal-sized documents still produce non-empty PDFs", async () => {
   }
 });
 
-test("a cheat-sheet photo failure stops the export instead of downloading an incomplete PDF", async () => {
+test("a malformed family photo falls back to the name row and preserves the complete PDF", async () => {
+  const personName = "Person With Missing Photo";
   const answers = makeAnswers({
     q10_people: {
       familyMembers: [
         {
           id: "broken-photo-person",
-          name: "Person With Missing Photo",
+          name: personName,
           relationship: "Mother",
           side: "bride",
           mustCapture: true,
-          photoUrl: "data:image/png;base64,not-a-valid-image",
+          photoUrl: "data:image/avif,not-a-valid-image",
         } as any,
       ],
       treeNotes: "",
@@ -407,7 +408,7 @@ test("a cheat-sheet photo failure stops the export instead of downloading an inc
     "* Family portraits.",
     "04 — IMPORTANT PEOPLE",
     "Bride's Side:",
-    "* Person With Missing Photo — Mother",
+    `* ${personName} — Mother`,
     "05 — PLEASE AVOID",
     "* Avoid staged moments.",
     "06 — WORKING WITH THE COUPLE",
@@ -419,13 +420,18 @@ test("a cheat-sheet photo failure stops the export instead of downloading an inc
   const submission = makeSubmission(answers, { cheatSheet });
   let downloaded = false;
 
-  await assert.rejects(
-    exportCheatSheetPdf(submission, cheatSheet, () => {
+  const pdf = await capturePdf((download) =>
+    exportCheatSheetPdf(submission, cheatSheet, (blob, filename) => {
       downloaded = true;
-    }),
-    /photo.*could not be added|photo.*could not be loaded/i
+      download(blob, filename);
+    })
   );
-  assert.equal(downloaded, false, "no partial file should be delivered");
+
+  assert.equal(downloaded, true, "the complete PDF should still download");
+  assert.ok(pdf.text.includes(personName));
+  assert.ok(pdf.text.includes("Mother"));
+  assert.equal(pdf.imageCount, 0, "the invalid photo is omitted rather than breaking the file");
+  assert.ok(pdf.bytes > 1_000);
 });
 
 test("WebP family photos are normalized to a PDF-safe image before export", async () => {
