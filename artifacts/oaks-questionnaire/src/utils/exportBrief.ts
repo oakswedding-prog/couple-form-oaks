@@ -22,6 +22,7 @@ import { upgradeCoupleLetterIfNeeded } from "./coupleLetterGenerator.ts";
 import {
   loadImageAsDataUrl,
   loadImageAsUint8Array,
+  normalizeImageDataUrlForPdf,
 } from "./imageLoader.ts";
 import { getGroupedQ10People } from "./familyPeople.ts";
 import { getGroupedWardrobe } from "./wardrobe.ts";
@@ -2296,8 +2297,9 @@ export async function exportCheatSheetPdf(
     if (!dataUrl) {
       throw new Error(`The photo for ${label} could not be loaded. No PDF was downloaded.`);
     }
-    loadedPhotos.set(url, dataUrl);
-    return dataUrl;
+    const normalizedDataUrl = await normalizeImageDataUrlForPdf(dataUrl);
+    loadedPhotos.set(url, normalizedDataUrl);
+    return normalizedDataUrl;
   };
 
   for (const person of cheatSheetDoc.importantPeople) {

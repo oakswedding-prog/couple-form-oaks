@@ -12,6 +12,7 @@ import {
   exportEditorialBriefPdf,
   type PdfDownloadHandler,
 } from "./exportBrief.ts";
+import { normalizeImageDataUrlForPdf } from "./imageLoader.ts";
 import { synthesizeEditorialBrief } from "./editorialBriefGenerator.ts";
 import { synthesizeCoupleLetter } from "./coupleLetterGenerator.ts";
 import { synthesizeCheatSheet } from "./cheatSheetGenerator.ts";
@@ -120,6 +121,63 @@ async function capturePdf(
 
 function longPhrase(prefix: string, count: number, suffix: string) {
   return `${prefix} ${Array.from({ length: count }, (_, i) => `detail${i + 1}`).join(" ")} ${suffix}`;
+}
+
+function installWebpCanvasMocks() {
+  const globals = globalThis as any;
+  const previousImage = globals.Image;
+  const previousDocument = globals.document;
+  const state: {
+    canvasWidthAtEncoding?: number;
+    canvasHeightAtEncoding?: number;
+    mimeType?: string;
+    quality?: number;
+  } = {};
+  const convertedImage = pngDataUrl(60, 100, 180);
+  const canvas = {
+    width: 0,
+    height: 0,
+    getContext: () => ({
+      fillStyle: "",
+      fillRect: () => {},
+      drawImage: () => {},
+    }),
+    toDataURL: (mimeType: string, quality: number) => {
+      state.canvasWidthAtEncoding = canvas.width;
+      state.canvasHeightAtEncoding = canvas.height;
+      state.mimeType = mimeType;
+      state.quality = quality;
+      return convertedImage;
+    },
+  };
+  globals.Image = class {
+    naturalWidth = 1800;
+    naturalHeight = 900;
+    width = 1800;
+    height = 900;
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    set src(_value: string) {
+      this.onload?.();
+    }
+  };
+  globals.document = {
+    createElement: (tagName: string) => {
+      assert.equal(tagName, "canvas");
+      return canvas;
+    },
+  };
+
+  return {
+    state,
+    convertedImage,
+    restore() {
+      if (previousImage === undefined) delete globals.Image;
+      else globals.Image = previousImage;
+      if (previousDocument === undefined) delete globals.document;
+      else globals.document = previousDocument;
+    },
+  };
 }
 
 test("Shoot Day Cheat Sheet PDF paginates all content and embeds all available family photos", async () => {
@@ -368,4 +426,66 @@ test("a cheat-sheet photo failure stops the export instead of downloading an inc
     /photo.*could not be added|photo.*could not be loaded/i
   );
   assert.equal(downloaded, false, "no partial file should be delivered");
+});
+
+test("WebP family photos are normalized to a PDF-safe image before export", async () => {
+  const browserMocks = installWebpCanvasMocks();
+  try {
+    const converted = await normalizeImageDataUrlForPdf(
+      "data:image/webp;base64,legacy-webp-bytes",
+      600
+    );
+    assert.equal(converted, browserMocks.convertedImage);
+    assert.equal(browserMocks.state.mimeType, "image/jpeg");
+    assert.equal(browserMocks.state.quality, 0.88);
+    assert.equal(browserMocks.state.canvasWidthAtEncoding, 600);
+    assert.equal(browserMocks.state.canvasHeightAtEncoding, 300);
+
+    const personName = "Legacy WebP Person";
+    const answers = makeAnswers({
+      q10_people: {
+        familyMembers: [
+          {
+            id: "webp-person",
+            name: personName,
+            relationship: "Mother",
+            side: "bride",
+            mustCapture: true,
+            photoUrl: "data:image/webp;base64,legacy-webp-bytes",
+          } as any,
+        ],
+        treeNotes: "",
+      },
+    });
+    const cheatSheet = [
+      "Maya & Leo",
+      "WEDDING DAY CHEAT SHEET",
+      "01 — THE VIBE",
+      "Natural · Candid · Joyful",
+      "A calm and joyful wedding.",
+      "02 — TOP PRIORITIES",
+      "* Family first.",
+      "03 — MUST-CAPTURE MOMENTS",
+      "* Family portraits.",
+      "04 — IMPORTANT PEOPLE",
+      "Bride's Side:",
+      `* ${personName} — Mother`,
+      "05 — PLEASE AVOID",
+      "* Avoid staged moments.",
+      "06 — WORKING WITH THE COUPLE",
+      "Camera comfort: Comfortable",
+      "Direction: Gentle",
+      "Before portraits: Relaxed",
+      "During the day: Candid",
+    ].join("\n");
+    const submission = makeSubmission(answers, { cheatSheet });
+    const pdf = await capturePdf((download) =>
+      exportCheatSheetPdf(submission, cheatSheet, download)
+    );
+
+    assert.ok(pdf.text.includes(personName));
+    assert.equal(pdf.imageCount, 1);
+  } finally {
+    browserMocks.restore();
+  }
 });
