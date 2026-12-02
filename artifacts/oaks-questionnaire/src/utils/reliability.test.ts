@@ -1494,6 +1494,13 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
       "submissions get/update must allow resumed token owners on any device"
     );
     assert.ok(
+      rules.includes("function canCoupleReadSubmission(submissionId)")
+        && rules.includes(
+          "!exists(/databases/$(database)/documents/submissions/$(submissionId))"
+        ),
+      "couples must be able to check a missing submission before create without exposing existing records"
+    );
+    assert.ok(
       rules.includes("allow list: if isAdmin();"),
       "Listing drafts & submissions must remain strictly admin-only"
     );

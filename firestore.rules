@@ -54,6 +54,22 @@ service cloud.firestore {
         && isDraftParticipant(get(/databases/$(database)/documents/drafts/$(data.resumeToken)).data);
     }
 
+    // New couples check whether their generated submission ID already exists before creating it.
+    // Allow that lookup only when the target document is missing; existing records still require
+    // the same unlocked participant/resume authorization as before.
+    function canCoupleReadSubmission(submissionId) {
+      return isSignedIn()
+        && (
+          !exists(/databases/$(database)/documents/submissions/$(submissionId))
+            ? true
+            : resource.data.get('linkLocked', false) != true
+              && (
+                isSubmissionParticipant(resource.data)
+                || isResumedSubmissionOwner(submissionId, resource.data)
+              )
+        );
+    }
+
     // Helper: Checks if the user is an authenticated, NON-ANONYMOUS studio admin
     // authorized via verified team email or an active document in the 'admins' collection.
     function isAdmin() {
@@ -289,13 +305,7 @@ service cloud.firestore {
     match /submissions/{submissionId} {
       allow list: if isAdmin();
       allow get: if isAdmin()
-        || (
-          resource.data.get('linkLocked', false) != true
-          && (
-            isSubmissionParticipant(resource.data)
-            || isResumedSubmissionOwner(submissionId, resource.data)
-          )
-        );
+        || canCoupleReadSubmission(submissionId);
       allow create: if isSignedIn()
         && request.resource.data.ownerUid == request.auth.uid
         && !('privateNotes' in request.resource.data)
