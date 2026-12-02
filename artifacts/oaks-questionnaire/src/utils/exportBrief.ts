@@ -22,9 +22,8 @@ import { upgradeCoupleLetterIfNeeded } from "./coupleLetterGenerator.ts";
 import {
   loadImageAsDataUrl,
   loadImageAsUint8Array,
-  normalizeImageDataUrlForPdf,
 } from "./imageLoader.ts";
-import { getGroupedQ10People } from "./familyPeople.ts";
+import { getGroupedQ10People, normalizeFamilySide } from "./familyPeople.ts";
 import { getGroupedWardrobe } from "./wardrobe.ts";
 import { getGroupedDecorEvents } from "./decorEvents.ts";
 import {
@@ -108,6 +107,18 @@ interface PdfFlowOptions {
   after?: number;
 }
 
+interface PdfSectionLayout {
+  before?: number;
+  after?: number;
+  keepWith?: number;
+}
+
+interface PdfBulletLayout {
+  fontSize?: number;
+  lineHeight?: number;
+  after?: number;
+}
+
 class PdfTextFlow {
   y: number;
 
@@ -123,9 +134,7 @@ class PdfTextFlow {
     this.y = startY;
   }
 
-  ensureRoom(height: number) {
-    if (this.y + height <= this.bottom) return;
-
+  private addContinuationHeader() {
     this.doc.addPage();
     this.doc.setFont("helvetica", "bold");
     this.doc.setFontSize(8);
@@ -139,12 +148,23 @@ class PdfTextFlow {
     this.y = 24;
   }
 
+  ensureRoom(height: number) {
+    if (this.y + height <= this.bottom) return;
+    this.addContinuationHeader();
+  }
+
   section(
     title: string,
     fill: [number, number, number] = [250, 248, 245],
-    text: [number, number, number] = [176, 141, 87]
+    text: [number, number, number] = [176, 141, 87],
+    layout: PdfSectionLayout = {}
   ) {
-    this.ensureRoom(20);
+    const before = layout.before ?? 0;
+    const after = layout.after ?? 3;
+    this.y += before;
+    const reserveHeight =
+      layout.keepWith === undefined ? 20 : 14 + layout.keepWith;
+    this.ensureRoom(reserveHeight);
     this.doc.setFillColor(...fill);
     this.doc.setDrawColor(229, 221, 210);
     this.doc.roundedRect(this.left, this.y, this.width, 9, 1.5, 1.5, "FD");
@@ -152,7 +172,7 @@ class PdfTextFlow {
     this.doc.setFontSize(9);
     this.doc.setTextColor(...text);
     this.doc.text(title, this.left + 3, this.y + 6);
-    this.y += 12;
+    this.y += 9 + after;
   }
 
   heading(text: string) {
@@ -185,70 +205,123 @@ class PdfTextFlow {
     this.y += after;
   }
 
-  bullet(text: string) {
+  bullet(text: string, layout: PdfBulletLayout = {}) {
+    const fontSize = layout.fontSize ?? 8.8;
+    const lineHeight = layout.lineHeight ?? 4.3;
+    const after = layout.after ?? 1.2;
     this.doc.setFont("helvetica", "normal");
-    this.doc.setFontSize(8.8);
+    this.doc.setFontSize(fontSize);
     this.doc.setTextColor(40, 40, 40);
     const lines = this.doc.splitTextToSize(text, this.width - 6);
     lines.forEach((line: string, index: number) => {
-      this.ensureRoom(4.3);
+      this.ensureRoom(lineHeight);
       this.doc.setTextColor(index === 0 ? 176 : 55, index === 0 ? 141 : 55, index === 0 ? 87 : 55);
       this.doc.text(index === 0 ? "•" : "", this.left + 1, this.y);
       this.doc.setTextColor(40, 40, 40);
       this.doc.text(line, this.left + 5, this.y);
-      this.y += 4.3;
+      this.y += lineHeight;
     });
-    this.y += 1.2;
+    this.y += after;
   }
 
-  photoRow(label: string, dataUrl?: string, fallbackInitial?: string) {
-    const textOffset = dataUrl || fallbackInitial ? 20 : 5;
-    const lines = this.doc.splitTextToSize(label, this.width - textOffset);
-    const rowHeight = Math.max(dataUrl || fallbackInitial ? 14 : 0, lines.length * 4.3) + 2;
-    this.ensureRoom(rowHeight);
-    let imageAdded = false;
-    if (dataUrl) {
-      const format = dataUrl.startsWith("data:image/png")
-        ? "PNG"
-        : dataUrl.startsWith("data:image/webp")
-          ? "WEBP"
-          : "JPEG";
-      try {
-        const properties = this.doc.getImageProperties(dataUrl);
-        const scale = Math.min(14 / properties.width, 14 / properties.height);
-        const imageWidth = properties.width * scale;
-        const imageHeight = properties.height * scale;
-        this.doc.addImage(
-          dataUrl,
-          format,
-          this.left + (14 - imageWidth) / 2,
-          this.y - 1 + (14 - imageHeight) / 2,
-          imageWidth,
-          imageHeight
-        );
-        imageAdded = true;
-      } catch (error) {
-        console.warn(`Skipping an unreadable PDF photo for ${label}.`, error);
-      }
-    }
-    if (!imageAdded && fallbackInitial) {
-      this.doc.setFillColor(250, 247, 242);
-      this.doc.setDrawColor(232, 223, 211);
-      this.doc.roundedRect(this.left, this.y - 1, 14, 14, 1.5, 1.5, "FD");
+  peopleColumns(
+    title: string,
+    bridePeople: { name: string; relationship: string }[],
+    groomPeople: { name: string; relationship: string }[],
+    sharedPeople: { name: string; relationship: string }[] = []
+  ) {
+    const columnGap = 8;
+    const columnWidth = (this.width - columnGap) / 2;
+    const lineHeight = 5;
+    const rowGap = 2.5;
+    const leftX = this.left;
+    const rightX = this.left + columnWidth + columnGap;
+
+    this.doc.setFont("helvetica", "normal");
+    this.doc.setFontSize(8.8);
+    const measure = (person: { name: string; relationship: string }, width: number) => {
+      const text = `${person.name}${person.relationship ? ` — ${person.relationship}` : ""}`;
+      return this.doc.splitTextToSize(text, width - 7) as string[];
+    };
+    const sideHeight = (people: { name: string; relationship: string }[]) =>
+      people.reduce((total, person) => total + measure(person, columnWidth).length * lineHeight + rowGap, 0);
+    const sharedHeight = sharedPeople.reduce(
+      (total, person) => total + measure(person, this.width).length * lineHeight + rowGap,
+      0
+    );
+    const contentHeight = 10 + Math.max(sideHeight(bridePeople), sideHeight(groomPeople)) +
+      (sharedPeople.length ? 11 + sharedHeight : 0);
+    const maxFreshPageHeight = this.bottom - 24 - 20;
+
+    this.section(
+      title,
+      [250, 248, 245],
+      [176, 141, 87],
+      { before: 4, after: 5, keepWith: Math.min(contentHeight, maxFreshPageHeight) }
+    );
+
+    const drawSideHeadings = () => {
       this.doc.setFont("helvetica", "bold");
-      this.doc.setFontSize(8.5);
+      this.doc.setFontSize(8.2);
       this.doc.setTextColor(140, 112, 67);
-      this.doc.text(fallbackInitial.slice(0, 1).toUpperCase(), this.left + 7, this.y + 7.8, {
-        align: "center",
+      this.doc.text("BRIDE'S SIDE", leftX, this.y + 3);
+      this.doc.text("GROOM'S SIDE", rightX, this.y + 3);
+      this.doc.setDrawColor(229, 221, 210);
+      this.doc.line(leftX, this.y + 5, leftX + columnWidth, this.y + 5);
+      this.doc.line(rightX, this.y + 5, rightX + columnWidth, this.y + 5);
+      this.y += 9;
+    };
+    drawSideHeadings();
+
+    const rowCount = Math.max(bridePeople.length, groomPeople.length);
+    for (let index = 0; index < rowCount; index++) {
+      const bride = bridePeople[index];
+      const groom = groomPeople[index];
+      const brideLines = bride ? measure(bride, columnWidth) : [];
+      const groomLines = groom ? measure(groom, columnWidth) : [];
+      const rowHeight = Math.max(brideLines.length, groomLines.length) * lineHeight + rowGap;
+      const pageBefore = this.doc.getNumberOfPages();
+      this.ensureRoom(rowHeight);
+      if (this.doc.getNumberOfPages() !== pageBefore) drawSideHeadings();
+
+      const drawLines = (lines: string[], x: number) => {
+        lines.forEach((line, lineIndex) => {
+          this.doc.setFont("helvetica", "normal");
+          this.doc.setFontSize(8.8);
+          this.doc.setTextColor(lineIndex === 0 ? 176 : 55, lineIndex === 0 ? 141 : 55, lineIndex === 0 ? 87 : 55);
+          this.doc.text(lineIndex === 0 ? "•" : "", x + 1, this.y);
+          this.doc.setTextColor(40, 40, 40);
+          this.doc.text(line, x + 5, this.y);
+          this.y += lineHeight;
+        });
+      };
+
+      const rowStart = this.y;
+      drawLines(brideLines, leftX);
+      const brideEnd = this.y;
+      this.y = rowStart;
+      drawLines(groomLines, rightX);
+      this.y = rowStart + rowHeight;
+      if (brideEnd > this.y) this.y = brideEnd;
+    }
+
+    if (sharedPeople.length) {
+      this.y += 4;
+      this.ensureRoom(14);
+      this.doc.setFont("helvetica", "bold");
+      this.doc.setFontSize(8.2);
+      this.doc.setTextColor(140, 112, 67);
+      this.doc.text("SHARED / SPECIAL PRIORITY", this.left, this.y + 3);
+      this.doc.setDrawColor(229, 221, 210);
+      this.doc.line(this.left, this.y + 5, this.left + this.width, this.y + 5);
+      this.y += 9;
+      sharedPeople.forEach((person) => {
+        this.bullet(
+          `${person.name}${person.relationship ? ` — ${person.relationship}` : ""}`,
+          { fontSize: 8.8, lineHeight, after: rowGap }
+        );
       });
     }
-    this.doc.setFont("helvetica", "normal");
-    this.doc.setFontSize(8.5);
-    this.doc.setTextColor(40, 40, 40);
-    lines.forEach((line: string, index: number) => {
-      this.doc.text(line, this.left + textOffset, this.y + index * 4.3);
-    });
-    this.y += rowHeight;
   }
 }
 
@@ -2253,135 +2326,134 @@ export async function exportCheatSheetPdf(
     : (cheatSheetTextProp || submission.cheatSheet)!;
   const cheatSheetDoc = parseCheatSheetDocument(cheatSheetText, p1, p2);
   const flow = new PdfTextFlow(doc, "Shoot Day Cheat Sheet", title, left, contentWidth, 50);
-  flow.section("01 — THE VIBE");
+  const sectionLayout: PdfSectionLayout = { before: 4, after: 5 };
+  const paragraphLayout: PdfFlowOptions = { lineHeight: 5, after: 3 };
+  const bulletLayout: PdfBulletLayout = { fontSize: 9, lineHeight: 5.2, after: 2 };
+
+  flow.section("01 — THE VIBE", [250, 248, 245], [176, 141, 87], sectionLayout);
   flow.wrapped(cheatSheetDoc.vibeWords, {
     fontStyle: "bold",
     fontSize: 9.5,
-    lineHeight: 4.6,
+    lineHeight: 5,
     color: [26, 26, 26],
-    after: 1,
+    after: 2,
   });
-  flow.wrapped(cheatSheetDoc.vibeDescription);
+  flow.wrapped(cheatSheetDoc.vibeDescription, paragraphLayout);
 
-  flow.section("02 — TOP PRIORITIES");
-  cheatSheetDoc.topPriorities.forEach((item) => flow.bullet(item));
+  flow.section("02 — TOP PRIORITIES", [250, 248, 245], [176, 141, 87], sectionLayout);
+  cheatSheetDoc.topPriorities.forEach((item) => flow.bullet(item, bulletLayout));
 
-  flow.section("03 — MUST-CAPTURE MOMENTS");
-  cheatSheetDoc.mustCaptureMoments.forEach((item) => flow.bullet(item));
+  flow.section("03 — MUST-CAPTURE MOMENTS", [250, 248, 245], [176, 141, 87], sectionLayout);
+  cheatSheetDoc.mustCaptureMoments.forEach((item) => flow.bullet(item, bulletLayout));
 
-  flow.section("04 — IMPORTANT PEOPLE");
   const groupedQ10 = getGroupedQ10People(submission.answers.q10_people);
-  const findPhotoForPerson = (
-    name: string,
-    side?: "bride" | "groom"
-  ): string | undefined => {
-    const normalizedName = name.toLowerCase().trim();
-    const memberPool = side
-      ? groupedQ10[side].members
-      : submission.answers.q10_people?.familyMembers || [];
-    const member = memberPool.find((item) => {
-      const memberName = item.name.toLowerCase().trim();
-      return (
-        memberName === normalizedName ||
-        normalizedName.includes(memberName) ||
-        memberName.includes(normalizedName)
-      );
-    });
-    if (member?.photoUrl) return member.photoUrl;
-
-    const photoPool = side
-      ? groupedQ10[side].photos
-      : [...groupedQ10.bride.photos, ...groupedQ10.groom.photos];
-    return photoPool.find((photo) => {
-      const caption = photo.caption?.toLowerCase().trim();
-      return Boolean(
-        caption &&
-          (caption === normalizedName ||
-            normalizedName.includes(caption) ||
-            caption.includes(normalizedName))
-      );
-    })?.url;
-  };
-  const loadedPhotos = new Map<string, string>();
-  const loadOptionalPhoto = async (
-    url: string | undefined,
-    label: string
-  ): Promise<string | undefined> => {
-    if (!url?.trim()) return undefined;
-    const existing = loadedPhotos.get(url);
-    if (existing) return existing;
-    try {
-      const dataUrl = await loadImageAsDataUrl(url);
-      if (!dataUrl) {
-        console.warn(`Skipping an unavailable PDF photo for ${label}.`);
-        return undefined;
-      }
-      const normalizedDataUrl = await normalizeImageDataUrlForPdf(dataUrl);
-      loadedPhotos.set(url, normalizedDataUrl);
-      return normalizedDataUrl;
-    } catch (error) {
-      console.warn(`Skipping an invalid PDF photo for ${label}.`, error);
-      return undefined;
+  const normalizedName = (name: string) => name.toLowerCase().trim();
+  const inferPersonSide = (
+    person: (typeof cheatSheetDoc.importantPeople)[number]
+  ): "bride" | "groom" | "shared" => {
+    if (person.side) return person.side;
+    const name = normalizedName(person.name);
+    if (
+      groupedQ10.bride.members.some((member) => normalizedName(member.name) === name) ||
+      groupedQ10.bride.photos.some((photo) => normalizedName(photo.caption || "") === name)
+    ) {
+      return "bride";
     }
-  };
-
-  for (const person of cheatSheetDoc.importantPeople) {
-    const sidePrefix = person.side ? `${person.side === "bride" ? "Bride" : "Groom"}'s side · ` : "";
-    const label = `${sidePrefix}${person.name}${person.relationship ? ` — ${person.relationship}` : ""}`;
-    const photoUrl = findPhotoForPerson(person.name, person.side);
-    const photoData = await loadOptionalPhoto(photoUrl, person.name);
-    flow.photoRow(label, photoData, person.name.charAt(0));
-  }
-
-  for (const [sideName, sideData] of [
-    ["Bride's side", groupedQ10.bride],
-    ["Groom's side", groupedQ10.groom],
-  ] as const) {
-    for (const [index, photo] of sideData.photos.entries()) {
-      const label = `${sideName} reference photo${photo.caption ? ` · ${photo.caption}` : ` ${index + 1}`}`;
-      flow.photoRow(label, await loadOptionalPhoto(photo.url, label));
+    if (
+      groupedQ10.groom.members.some((member) => normalizedName(member.name) === name) ||
+      groupedQ10.groom.photos.some((photo) => normalizedName(photo.caption || "") === name)
+    ) {
+      return "groom";
     }
-  }
-  if (groupedQ10.legacyTreePhotoUrl) {
-    flow.photoRow(
-      "Family tree sketch",
-      await loadOptionalPhoto(groupedQ10.legacyTreePhotoUrl, "family tree sketch")
+    const member = submission.answers.q10_people?.familyMembers?.find(
+      (item) => normalizedName(item.name) === name
     );
-  }
+    return member ? normalizeFamilySide(member.side) : "shared";
+  };
+  const bridePeople = cheatSheetDoc.importantPeople.filter(
+    (person) => inferPersonSide(person) === "bride"
+  );
+  const groomPeople = cheatSheetDoc.importantPeople.filter(
+    (person) => inferPersonSide(person) === "groom"
+  );
+  const sharedPeople = cheatSheetDoc.importantPeople.filter(
+    (person) => inferPersonSide(person) === "shared"
+  );
+  flow.peopleColumns("04 — IMPORTANT PEOPLE", bridePeople, groomPeople, sharedPeople);
+
   if (groupedQ10.legacyTreeNotes) {
     flow.wrapped(`Family tree notes: ${groupedQ10.legacyTreeNotes}`, {
+      ...paragraphLayout,
       fontStyle: "italic",
-      fontSize: 8.5,
+      fontSize: 8.7,
       color: [80, 80, 80],
     });
   }
   if (cheatSheetDoc.importantPeopleNote) {
     flow.wrapped(cheatSheetDoc.importantPeopleNote, {
+      ...paragraphLayout,
       fontStyle: "italic",
-      fontSize: 8.5,
+      fontSize: 8.7,
       color: [80, 80, 80],
     });
   }
 
-  flow.section("05 — PLEASE AVOID", [254, 242, 242], [185, 28, 28]);
-  cheatSheetDoc.pleaseAvoid.forEach((item) => flow.bullet(item));
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(bulletLayout.fontSize || 9);
+  const avoidHeight = cheatSheetDoc.pleaseAvoid.reduce(
+    (height, item) =>
+      height + doc.splitTextToSize(item, contentWidth - 6).length * bulletLayout.lineHeight! + bulletLayout.after!,
+    0
+  );
+  flow.section(
+    "05 — PLEASE AVOID",
+    [254, 242, 242],
+    [185, 28, 28],
+    { ...sectionLayout, keepWith: avoidHeight }
+  );
+  cheatSheetDoc.pleaseAvoid.forEach((item) => flow.bullet(item, bulletLayout));
 
-  flow.section("06 — WORKING WITH THE COUPLE");
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(8.8);
+  const workingHeight = cheatSheetDoc.workingWithCouple.reduce(
+    (height, item) =>
+      height +
+      doc.splitTextToSize(`${item.label}: ${item.value}`, contentWidth).length * 5 +
+      2.5,
+    0
+  );
+  doc.setFontSize(8.8);
+  const technicalHeight = cheatSheetDoc.technicalNonNegotiable
+    ? 18 +
+      doc.splitTextToSize(cheatSheetDoc.technicalNonNegotiable, contentWidth).length * 5 +
+      2.5
+    : 0;
+  flow.section(
+    "06 — WORKING WITH THE COUPLE",
+    [250, 248, 245],
+    [176, 141, 87],
+    { ...sectionLayout, keepWith: workingHeight + technicalHeight }
+  );
   cheatSheetDoc.workingWithCouple.forEach((item) => {
     flow.wrapped(`${item.label}: ${item.value}`, {
       fontSize: 8.8,
-      lineHeight: 4.5,
-      after: 1.5,
+      lineHeight: 5,
+      after: 2.5,
       color: [40, 40, 40],
     });
   });
 
   if (cheatSheetDoc.technicalNonNegotiable) {
-    flow.section("TECHNICAL NON-NEGOTIABLE", [255, 249, 238], [176, 141, 87]);
+    flow.section(
+      "TECHNICAL NON-NEGOTIABLE",
+      [255, 249, 238],
+      [176, 141, 87],
+      sectionLayout
+    );
     flow.wrapped(cheatSheetDoc.technicalNonNegotiable, {
       fontSize: 8.8,
-      lineHeight: 4.5,
-      after: 1.5,
+      lineHeight: 5,
+      after: 2.5,
       color: [26, 26, 26],
     });
   }

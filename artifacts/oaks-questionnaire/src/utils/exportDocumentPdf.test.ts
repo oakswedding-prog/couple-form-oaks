@@ -12,7 +12,6 @@ import {
   exportEditorialBriefPdf,
   type PdfDownloadHandler,
 } from "./exportBrief.ts";
-import { normalizeImageDataUrlForPdf } from "./imageLoader.ts";
 import { synthesizeEditorialBrief } from "./editorialBriefGenerator.ts";
 import { synthesizeCoupleLetter } from "./coupleLetterGenerator.ts";
 import { synthesizeCheatSheet } from "./cheatSheetGenerator.ts";
@@ -96,6 +95,10 @@ async function capturePdf(
       encoding: "utf8",
       maxBuffer: 20 * 1024 * 1024,
     });
+    const layoutText = execFileSync("pdftotext", ["-layout", pdfPath, "-"], {
+      encoding: "utf8",
+      maxBuffer: 20 * 1024 * 1024,
+    });
     const info = execFileSync("pdfinfo", [pdfPath], {
       encoding: "utf8",
       maxBuffer: 1024 * 1024,
@@ -110,6 +113,7 @@ async function capturePdf(
     return {
       filename: captured.filename,
       text,
+      layoutText,
       pageCount,
       imageCount,
       bytes: readFileSync(pdfPath).length,
@@ -123,64 +127,7 @@ function longPhrase(prefix: string, count: number, suffix: string) {
   return `${prefix} ${Array.from({ length: count }, (_, i) => `detail${i + 1}`).join(" ")} ${suffix}`;
 }
 
-function installWebpCanvasMocks() {
-  const globals = globalThis as any;
-  const previousImage = globals.Image;
-  const previousDocument = globals.document;
-  const state: {
-    canvasWidthAtEncoding?: number;
-    canvasHeightAtEncoding?: number;
-    mimeType?: string;
-    quality?: number;
-  } = {};
-  const convertedImage = pngDataUrl(60, 100, 180);
-  const canvas = {
-    width: 0,
-    height: 0,
-    getContext: () => ({
-      fillStyle: "",
-      fillRect: () => {},
-      drawImage: () => {},
-    }),
-    toDataURL: (mimeType: string, quality: number) => {
-      state.canvasWidthAtEncoding = canvas.width;
-      state.canvasHeightAtEncoding = canvas.height;
-      state.mimeType = mimeType;
-      state.quality = quality;
-      return convertedImage;
-    },
-  };
-  globals.Image = class {
-    naturalWidth = 1800;
-    naturalHeight = 900;
-    width = 1800;
-    height = 900;
-    onload: (() => void) | null = null;
-    onerror: (() => void) | null = null;
-    set src(_value: string) {
-      this.onload?.();
-    }
-  };
-  globals.document = {
-    createElement: (tagName: string) => {
-      assert.equal(tagName, "canvas");
-      return canvas;
-    },
-  };
-
-  return {
-    state,
-    convertedImage,
-    restore() {
-      if (previousImage === undefined) delete globals.Image;
-      else globals.Image = previousImage;
-      if (previousDocument === undefined) delete globals.document;
-      else globals.document = previousDocument;
-    },
-  };
-}
-
-test("Shoot Day Cheat Sheet PDF paginates all content and embeds all available family photos", async () => {
+test("Shoot Day Cheat Sheet PDF preserves all text and places both family sides in columns without photos", async () => {
   const people = Array.from({ length: 18 }, (_, index) => ({
     id: `person-${index + 1}`,
     name: `Family Person ${index + 1}`,
@@ -245,6 +192,8 @@ test("Shoot Day Cheat Sheet PDF paginates all content and embeds all available f
 
   assert.match(pdf.filename, /_Shoot_Day_Cheat_Sheet\.pdf$/);
   assert.ok(pdf.pageCount > 1, `expected pagination, received ${pdf.pageCount} page(s)`);
+  assert.ok(pdf.text.includes("BRIDE'S SIDE"));
+  assert.ok(pdf.text.includes("GROOM'S SIDE"));
   assert.ok(pdf.text.includes("#013"));
   assert.ok(pdf.text.includes("Maya & Leo"));
   assert.ok(pdf.text.includes("Maya"));
@@ -286,7 +235,15 @@ test("Shoot Day Cheat Sheet PDF paginates all content and embeds all available f
   ]) {
     assert.ok(pdf.text.includes(section), `PDF must include section ${section}`);
   }
-  assert.ok(pdf.imageCount >= 7, `expected all 7 family images, got ${pdf.imageCount}`);
+  const peoplePage = pdf.layoutText
+    .split("\f")
+    .find((page) => page.includes("BRIDE'S SIDE") && page.includes("GROOM'S SIDE"));
+  assert.ok(peoplePage, "both family sides should appear together on a page");
+  const sideBySideRow = peoplePage
+    ?.split("\n")
+    .find((line) => line.includes("Family Person 1") && line.includes("Family Person 10"));
+  assert.ok(sideBySideRow, "bride's and groom's people should share horizontal rows");
+  assert.equal(pdf.imageCount, 0, "the Shoot Day Cheat Sheet PDF is text-only");
   assert.ok(pdf.bytes > 5_000);
 });
 
@@ -379,7 +336,7 @@ test("normal-sized documents still produce non-empty PDFs", async () => {
   }
 });
 
-test("a malformed family photo falls back to the name row and preserves the complete PDF", async () => {
+test("a malformed family photo field does not block the text-only cheat-sheet PDF", async () => {
   const personName = "Person With Missing Photo";
   const answers = makeAnswers({
     q10_people: {
@@ -432,66 +389,4 @@ test("a malformed family photo falls back to the name row and preserves the comp
   assert.ok(pdf.text.includes("Mother"));
   assert.equal(pdf.imageCount, 0, "the invalid photo is omitted rather than breaking the file");
   assert.ok(pdf.bytes > 1_000);
-});
-
-test("WebP family photos are normalized to a PDF-safe image before export", async () => {
-  const browserMocks = installWebpCanvasMocks();
-  try {
-    const converted = await normalizeImageDataUrlForPdf(
-      "data:image/webp;base64,legacy-webp-bytes",
-      600
-    );
-    assert.equal(converted, browserMocks.convertedImage);
-    assert.equal(browserMocks.state.mimeType, "image/jpeg");
-    assert.equal(browserMocks.state.quality, 0.88);
-    assert.equal(browserMocks.state.canvasWidthAtEncoding, 600);
-    assert.equal(browserMocks.state.canvasHeightAtEncoding, 300);
-
-    const personName = "Legacy WebP Person";
-    const answers = makeAnswers({
-      q10_people: {
-        familyMembers: [
-          {
-            id: "webp-person",
-            name: personName,
-            relationship: "Mother",
-            side: "bride",
-            mustCapture: true,
-            photoUrl: "data:image/webp;base64,legacy-webp-bytes",
-          } as any,
-        ],
-        treeNotes: "",
-      },
-    });
-    const cheatSheet = [
-      "Maya & Leo",
-      "WEDDING DAY CHEAT SHEET",
-      "01 — THE VIBE",
-      "Natural · Candid · Joyful",
-      "A calm and joyful wedding.",
-      "02 — TOP PRIORITIES",
-      "* Family first.",
-      "03 — MUST-CAPTURE MOMENTS",
-      "* Family portraits.",
-      "04 — IMPORTANT PEOPLE",
-      "Bride's Side:",
-      `* ${personName} — Mother`,
-      "05 — PLEASE AVOID",
-      "* Avoid staged moments.",
-      "06 — WORKING WITH THE COUPLE",
-      "Camera comfort: Comfortable",
-      "Direction: Gentle",
-      "Before portraits: Relaxed",
-      "During the day: Candid",
-    ].join("\n");
-    const submission = makeSubmission(answers, { cheatSheet });
-    const pdf = await capturePdf((download) =>
-      exportCheatSheetPdf(submission, cheatSheet, download)
-    );
-
-    assert.ok(pdf.text.includes(personName));
-    assert.equal(pdf.imageCount, 1);
-  } finally {
-    browserMocks.restore();
-  }
 });

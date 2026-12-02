@@ -37,61 +37,6 @@ export async function loadImageAsDataUrl(url: string | undefined | null): Promis
 }
 
 /**
- * Converts browser-supported image formats such as WebP to JPEG before jsPDF embeds them.
- * PNG and JPEG can be passed through directly; transparent converted images get a white
- * background so their appearance remains predictable in the PDF.
- */
-export async function normalizeImageDataUrlForPdf(
-  dataUrl: string,
-  maxSide = 900
-): Promise<string> {
-  if (/^data:image\/(?:png|jpe?g);base64,/i.test(dataUrl)) return dataUrl;
-  if (!/^data:image\/[^;]+;base64,/i.test(dataUrl)) {
-    throw new Error("The family photo is not a valid image data URL.");
-  }
-  if (typeof Image === "undefined" || typeof document === "undefined") {
-    throw new Error("This browser cannot convert the family photo for PDF export.");
-  }
-
-  const image = new Image();
-  await new Promise<void>((resolve, reject) => {
-    image.onload = () => resolve();
-    image.onerror = () => reject(new Error("The family photo format could not be decoded."));
-    image.src = dataUrl;
-  });
-
-  const sourceWidth = image.naturalWidth || image.width;
-  const sourceHeight = image.naturalHeight || image.height;
-  if (!sourceWidth || !sourceHeight) {
-    throw new Error("The family photo has no readable image dimensions.");
-  }
-
-  const scale = Math.min(1, maxSide / Math.max(sourceWidth, sourceHeight));
-  const width = Math.max(1, Math.round(sourceWidth * scale));
-  const height = Math.max(1, Math.round(sourceHeight * scale));
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-
-  try {
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("A canvas is unavailable for photo conversion.");
-    context.fillStyle = "#FFFFFF";
-    context.fillRect(0, 0, width, height);
-    context.drawImage(image, 0, 0, width, height);
-    const converted = canvas.toDataURL("image/jpeg", 0.88);
-    if (!/^data:image\/(?:jpeg|png);base64,/i.test(converted)) {
-      throw new Error("The browser did not create a PDF-compatible photo.");
-    }
-    return converted;
-  } finally {
-    // Release the temporary canvas memory promptly, especially on mobile Safari.
-    canvas.width = 0;
-    canvas.height = 0;
-  }
-}
-
-/**
  * Loads an image URL and converts it to a Uint8Array for docx ImageRun.
  */
 export async function loadImageAsUint8Array(url: string | undefined | null): Promise<Uint8Array | null> {
