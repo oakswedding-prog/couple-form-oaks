@@ -22,7 +22,7 @@ import {
   parseEditorialBriefDocument,
   synthesizeEditorialBrief,
 } from "../utils/editorialBriefGenerator.ts";
-import { exportToPdf } from "../utils/exportBrief.ts";
+import { exportEditorialBriefPdf } from "../utils/exportBrief.ts";
 
 interface EditorialBriefViewProps {
   brief?: string;
@@ -53,11 +53,13 @@ export const EditorialBriefView: React.FC<EditorialBriefViewProps> = ({
   const [isEditing, setIsEditing] = useState<boolean>(false);
   const [editedText, setEditedText] = useState<string>(briefText);
   const [isDownloadingPdf, setIsDownloadingPdf] = useState<boolean>(false);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<string | null>(null);
 
   const handleDownloadPdf = async () => {
     if (isDownloadingPdf) return;
     setIsDownloadingPdf(true);
+    setExportError(null);
     try {
       const dummyRecord = {
         id: displayId || "brief",
@@ -68,10 +70,14 @@ export const EditorialBriefView: React.FC<EditorialBriefViewProps> = ({
         answers,
         editorialBrief: briefText,
       } as SubmissionRecord;
-      await exportToPdf(dummyRecord);
+      await exportEditorialBriefPdf(dummyRecord, briefText);
     } catch (err) {
       console.error("Failed to export PDF:", err);
-      window.print();
+      setExportError(
+        err instanceof Error
+          ? `PDF export failed: ${err.message}`
+          : "PDF export failed. No file was downloaded."
+      );
     } finally {
       setIsDownloadingPdf(false);
     }
@@ -253,6 +259,12 @@ export const EditorialBriefView: React.FC<EditorialBriefViewProps> = ({
           </button>
         </div>
       </div>
+
+      {exportError && (
+        <div role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+          {exportError}
+        </div>
+      )}
 
       {/* Editing Mode */}
       {isEditing ? (

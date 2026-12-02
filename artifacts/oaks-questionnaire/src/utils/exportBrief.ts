@@ -4,6 +4,7 @@
  */
 
 import { SubmissionRecord } from "../types/questionnaire.ts";
+import type { jsPDF } from "jspdf";
 import { STUDIO_NAME } from "../constants.ts";
 import {
   isOutdatedEditorialBrief,
@@ -84,6 +85,207 @@ function downloadBlob(blob: Blob, filename: string) {
   URL.revokeObjectURL(url);
 }
 
+export type PdfDownloadHandler = (blob: Blob, filename: string) => void;
+
+function safeDownloadFilename(base: string, extension: "pdf" | "docx") {
+  return `${base.replace(/[^a-zA-Z0-9_-]/g, "_")}.${extension}`;
+}
+
+function savePdf(
+  doc: jsPDF,
+  filename: string,
+  download: PdfDownloadHandler = downloadBlob
+) {
+  download(doc.output("blob") as Blob, filename);
+}
+
+interface PdfFlowOptions {
+  fontStyle?: "normal" | "bold" | "italic" | "bolditalic";
+  fontSize?: number;
+  lineHeight?: number;
+  color?: [number, number, number];
+  after?: number;
+}
+
+class PdfTextFlow {
+  y: number;
+
+  constructor(
+    private readonly doc: jsPDF,
+    private readonly documentLabel: string,
+    private readonly coupleTitle: string,
+    readonly left: number,
+    readonly width: number,
+    startY: number,
+    private readonly bottom = 276
+  ) {
+    this.y = startY;
+  }
+
+  ensureRoom(height: number) {
+    if (this.y + height <= this.bottom) return;
+
+    this.doc.addPage();
+    this.doc.setFont("helvetica", "bold");
+    this.doc.setFontSize(8);
+    this.doc.setTextColor(176, 141, 87);
+    this.doc.text(`${STUDIO_NAME.toUpperCase()} · ${this.documentLabel.toUpperCase()}`, this.left, 12);
+    this.doc.setFont("helvetica", "normal");
+    this.doc.setTextColor(90, 90, 90);
+    this.doc.text(this.coupleTitle, this.left + this.width, 12, { align: "right" });
+    this.doc.setDrawColor(229, 221, 210);
+    this.doc.line(this.left, 16, this.left + this.width, 16);
+    this.y = 24;
+  }
+
+  section(
+    title: string,
+    fill: [number, number, number] = [250, 248, 245],
+    text: [number, number, number] = [176, 141, 87]
+  ) {
+    this.ensureRoom(20);
+    this.doc.setFillColor(...fill);
+    this.doc.setDrawColor(229, 221, 210);
+    this.doc.roundedRect(this.left, this.y, this.width, 9, 1.5, 1.5, "FD");
+    this.doc.setFont("helvetica", "bold");
+    this.doc.setFontSize(9);
+    this.doc.setTextColor(...text);
+    this.doc.text(title, this.left + 3, this.y + 6);
+    this.y += 12;
+  }
+
+  heading(text: string) {
+    this.ensureRoom(9);
+    this.doc.setFont("helvetica", "bold");
+    this.doc.setFontSize(10.5);
+    this.doc.setTextColor(176, 141, 87);
+    this.doc.text(text, this.left, this.y + 3);
+    this.y += 8;
+  }
+
+  wrapped(text: string, options: PdfFlowOptions = {}) {
+    if (!text) return;
+    const {
+      fontStyle = "normal",
+      fontSize = 9,
+      lineHeight = 4.5,
+      color = [45, 45, 45],
+      after = 2,
+    } = options;
+    this.doc.setFont("helvetica", fontStyle);
+    this.doc.setFontSize(fontSize);
+    this.doc.setTextColor(...color);
+    const lines = this.doc.splitTextToSize(text, this.width);
+    for (const line of lines) {
+      this.ensureRoom(lineHeight);
+      this.doc.text(line, this.left, this.y);
+      this.y += lineHeight;
+    }
+    this.y += after;
+  }
+
+  bullet(text: string) {
+    this.doc.setFont("helvetica", "normal");
+    this.doc.setFontSize(8.8);
+    this.doc.setTextColor(40, 40, 40);
+    const lines = this.doc.splitTextToSize(text, this.width - 6);
+    lines.forEach((line: string, index: number) => {
+      this.ensureRoom(4.3);
+      this.doc.setTextColor(index === 0 ? 176 : 55, index === 0 ? 141 : 55, index === 0 ? 87 : 55);
+      this.doc.text(index === 0 ? "•" : "", this.left + 1, this.y);
+      this.doc.setTextColor(40, 40, 40);
+      this.doc.text(line, this.left + 5, this.y);
+      this.y += 4.3;
+    });
+    this.y += 1.2;
+  }
+
+  photoRow(label: string, dataUrl?: string) {
+    const textOffset = dataUrl ? 20 : 5;
+    const lines = this.doc.splitTextToSize(label, this.width - textOffset);
+    const rowHeight = Math.max(dataUrl ? 14 : 0, lines.length * 4.3) + 2;
+    this.ensureRoom(rowHeight);
+    if (dataUrl) {
+      const format = dataUrl.startsWith("data:image/png")
+        ? "PNG"
+        : dataUrl.startsWith("data:image/webp")
+          ? "WEBP"
+          : "JPEG";
+      try {
+        const properties = this.doc.getImageProperties(dataUrl);
+        const scale = Math.min(14 / properties.width, 14 / properties.height);
+        const imageWidth = properties.width * scale;
+        const imageHeight = properties.height * scale;
+        this.doc.addImage(
+          dataUrl,
+          format,
+          this.left + (14 - imageWidth) / 2,
+          this.y - 1 + (14 - imageHeight) / 2,
+          imageWidth,
+          imageHeight
+        );
+      } catch {
+        throw new Error(`The photo for ${label} could not be added. No PDF was downloaded.`);
+      }
+    }
+    this.doc.setFont("helvetica", "normal");
+    this.doc.setFontSize(8.5);
+    this.doc.setTextColor(40, 40, 40);
+    lines.forEach((line: string, index: number) => {
+      this.doc.text(line, this.left + textOffset, this.y + index * 4.3);
+    });
+    this.y += rowHeight;
+  }
+}
+
+function addPdfFooters(doc: jsPDF, label: string, left: number, width: number) {
+  const pageCount = doc.getNumberOfPages();
+  for (let page = 1; page <= pageCount; page++) {
+    doc.setPage(page);
+    doc.setDrawColor(229, 221, 210);
+    doc.setLineWidth(0.3);
+    doc.line(left, 284, left + width, 284);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7);
+    doc.setTextColor(120, 115, 105);
+    doc.text(`${STUDIO_NAME} · ${label}`, left, 289);
+    doc.text(`${page} / ${pageCount}`, left + width, 289, { align: "right" });
+  }
+}
+
+function addDocumentHeader(
+  doc: jsPDF,
+  documentLabel: string,
+  title: string,
+  subtitle: string,
+  displayId: string | undefined,
+  left: number,
+  width: number,
+  titleFontSize = 20
+) {
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(9.5);
+  doc.setTextColor(176, 141, 87);
+  doc.text(`${STUDIO_NAME.toUpperCase()} · ${documentLabel.toUpperCase()}`, left, 18);
+  if (displayId) {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9);
+    doc.setTextColor(100, 100, 100);
+    doc.text(displayId, left + width, 18, { align: "right" });
+  }
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(titleFontSize);
+  doc.setTextColor(26, 26, 26);
+  doc.text(title, left, 29);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(9);
+  doc.setTextColor(100, 100, 100);
+  doc.text(subtitle, left, 36);
+  doc.setDrawColor(26, 26, 26);
+  doc.setLineWidth(0.5);
+  doc.line(left, 41, left + width, 41);
+}
+
 /**
  * Export submission as branded PDF using jsPDF
  */
@@ -102,7 +304,10 @@ export async function exportToPdf(rawSubmission: SubmissionRecord) {
   const p2 = submission.partner2 || "Partner 2";
   const title = `${p1} & ${p2}`;
   const displayLabel = submission.displayId || "OAKS";
-  const filename = `${displayLabel}_${p1}_${p2}_OAKS_Brief.pdf`.replace(/[^a-zA-Z0-9_-]/g, "_");
+  const filename = safeDownloadFilename(
+    `${displayLabel}_${p1}_${p2}_OAKS_Brief`,
+    "pdf"
+  );
 
   let y = 18;
   const left = 16;
@@ -1821,7 +2026,8 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
  */
 export async function exportCoupleLetterPdf(
   submission: SubmissionRecord,
-  letterTextProp?: string
+  letterTextProp?: string,
+  download: PdfDownloadHandler = downloadBlob
 ) {
   const { jsPDF } = await import("jspdf");
   const doc = new jsPDF({
@@ -1833,9 +2039,9 @@ export async function exportCoupleLetterPdf(
   const p1 = submission.partner1 || "Partner 1";
   const p2 = submission.partner2 || "Partner 2";
   const title = `${p1} & ${p2}`;
-  const filename = `${submission.displayId || "OAKS"}_${p1}_${p2}_Couple_Letter.pdf`.replace(
-    /[^a-zA-Z0-9_-]/g,
-    "_"
+  const filename = safeDownloadFilename(
+    `${submission.displayId || "OAKS"}_${p1}_${p2}_Couple_Letter`,
+    "pdf"
   );
 
   const { letter: coupleLetterText } = upgradeCoupleLetterIfNeeded(
@@ -1843,61 +2049,29 @@ export async function exportCoupleLetterPdf(
     submission.answers
   );
 
-  let y = 22;
   const left = 20;
-  const pageWidth = 210;
   const contentWidth = 170;
+  addDocumentHeader(
+    doc,
+    "The Couple Letter",
+    "THE COUPLE LETTER",
+    `Our Understanding of Your Wedding · ${title}`,
+    submission.displayId,
+    left,
+    contentWidth,
+    20
+  );
+  const flow = new PdfTextFlow(doc, "The Couple Letter", title, left, contentWidth, 51);
 
-  // Header
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(10);
-  doc.setTextColor(176, 141, 87); // Gold #B08D57
-  doc.text(`${STUDIO_NAME.toUpperCase()} · CLIENT-FACING MESSAGE`, left, y);
-
-  if (submission.displayId) {
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(9);
-    doc.setTextColor(100, 100, 100);
-    doc.text(submission.displayId, pageWidth - left - 15, y);
-  }
-
-  y += 8;
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(22);
-  doc.setTextColor(26, 26, 26);
-  doc.text("THE COUPLE LETTER", left, y);
-
-  y += 6;
-  doc.setFont("helvetica", "italic");
-  doc.setFontSize(11);
-  doc.setTextColor(140, 112, 67); // #8C7043
-  doc.text(`Our Understanding of Your Wedding · ${title}`, left, y);
-
-  y += 5;
-  doc.setDrawColor(26, 26, 26);
-  doc.setLineWidth(0.6);
-  doc.line(left, y, left + contentWidth, y);
-  y += 10;
-
-  const letterLines = coupleLetterText.split("\n");
-  letterLines.forEach((line) => {
+  for (const line of coupleLetterText.split("\n")) {
     const trimmed = line.trim();
     if (!trimmed) {
-      y += 3;
-      return;
+      flow.y += 2.5;
+      continue;
     }
     const isSectionHeading = /^\d{2}\s*—/.test(trimmed) || trimmed.startsWith("### ");
     if (isSectionHeading) {
-      if (y > 255) {
-        doc.addPage();
-        y = 22;
-      }
-      y += 4;
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(11);
-      doc.setTextColor(176, 141, 87);
-      doc.text(trimmed.replace(/^###\s+/, ""), left, y);
-      y += 6;
+      flow.heading(trimmed.replace(/^###\s+/, ""));
     } else if (
       trimmed.startsWith("THE COUPLE LETTER") ||
       trimmed.startsWith("---") ||
@@ -1907,26 +2081,118 @@ export async function exportCoupleLetterPdf(
     ) {
       // skip duplicate header text
     } else {
-      if (y > 265) {
-        doc.addPage();
-        y = 22;
-      }
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(9.5);
-      doc.setTextColor(35, 35, 35);
-      const wrapped = doc.splitTextToSize(trimmed, contentWidth);
-      doc.text(wrapped, left, y);
-      y += wrapped.length * 4.8 + 3;
+      flow.wrapped(trimmed, { fontSize: 9.5, lineHeight: 4.8, after: 3, color: [35, 35, 35] });
     }
-  });
+  }
 
-  doc.save(filename);
+  addPdfFooters(doc, "The Couple Letter", left, contentWidth);
+  savePdf(doc, filename, download);
 }
 
 /**
- * Export ONLY the Shoot Day Cheat Sheet as a 1-page A4 reference PDF
+ * Export ONLY the Editorial Creative Brief as a fully paginated PDF.
  */
-export async function exportCheatSheetPdf(rawSubmission: SubmissionRecord) {
+export async function exportEditorialBriefPdf(
+  submission: SubmissionRecord,
+  briefTextProp?: string,
+  download: PdfDownloadHandler = downloadBlob
+) {
+  const { jsPDF } = await import("jspdf");
+  const doc = new jsPDF({
+    orientation: "portrait",
+    unit: "mm",
+    format: "a4",
+  });
+  const p1 = submission.partner1 || "Partner 1";
+  const p2 = submission.partner2 || "Partner 2";
+  const title = `${p1} & ${p2}`;
+  const sourceText = briefTextProp || submission.editorialBrief || "";
+  const briefText = isOutdatedEditorialBrief(sourceText)
+    ? synthesizeEditorialBrief(submission.answers)
+    : sourceText;
+  const filename = safeDownloadFilename(
+    `${submission.displayId || "OAKS"}_${p1}_${p2}_Editorial_Creative_Brief`,
+    "pdf"
+  );
+  const left = 16;
+  const contentWidth = 178;
+
+  addDocumentHeader(
+    doc,
+    "Editorial Creative Brief",
+    "THE COUPLE STORY & CREATIVE DIRECTION",
+    `${title} · All 27 questionnaire answers summarized across 6 chapters`,
+    submission.displayId,
+    left,
+    contentWidth,
+    17
+  );
+  const flow = new PdfTextFlow(
+    doc,
+    "Editorial Creative Brief",
+    title,
+    left,
+    contentWidth,
+    51
+  );
+
+  for (const line of briefText.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      flow.y += 1.5;
+      continue;
+    }
+
+    const isChapterHeading =
+      /^CHAPTER\s+\d+/i.test(trimmed) ||
+      /^\d{2}\s*—/.test(trimmed) ||
+      trimmed === "THE FINAL THOUGHT" ||
+      trimmed.startsWith("### ");
+    const isQuestionHeading = /^Q\d{2}\.\s+/.test(trimmed);
+
+    if (isChapterHeading) {
+      flow.section(trimmed.replace(/^###\s+/, ""));
+    } else if (isQuestionHeading) {
+      flow.wrapped(trimmed, {
+        fontStyle: "bold",
+        fontSize: 9,
+        lineHeight: 4.5,
+        color: [26, 26, 26],
+        after: 1,
+      });
+    } else if (
+      trimmed.startsWith("OAKS WEDDING") ||
+      trimmed.startsWith("---") ||
+      trimmed.includes("====") ||
+      trimmed.startsWith("EDITORIAL CREATIVE BRIEF") ||
+      trimmed === "THE COUPLE STORY & WEDDING BRIEF" ||
+      trimmed === `${p1.toUpperCase()} & ${p2.toUpperCase()}`
+    ) {
+      // The export header already carries the title and couple names.
+    } else {
+      const isNotProvided = trimmed === "- Not provided" || trimmed === "Not provided";
+      flow.wrapped(trimmed, {
+        fontStyle: isNotProvided ? "italic" : "normal",
+        fontSize: 8.8,
+        lineHeight: 4.3,
+        color: isNotProvided ? [130, 125, 118] : [45, 45, 45],
+        after: 1.5,
+      });
+    }
+  }
+
+  addPdfFooters(doc, "Editorial Creative Brief", left, contentWidth);
+  savePdf(doc, filename, download);
+}
+
+/**
+ * Export ONLY the Shoot Day Cheat Sheet as a complete, paginated reference PDF.
+ */
+export async function exportCheatSheetPdf(
+  rawSubmission: SubmissionRecord,
+  cheatSheetTextProp?: string,
+  download: PdfDownloadHandler = downloadBlob
+) {
   const [submission, { jsPDF }] = await Promise.all([
     ensureExportMediaResolved(rawSubmission),
     import("jspdf"),
@@ -1940,205 +2206,161 @@ export async function exportCheatSheetPdf(rawSubmission: SubmissionRecord) {
   const p1 = submission.partner1 || "Partner 1";
   const p2 = submission.partner2 || "Partner 2";
   const title = `${p1} & ${p2}`;
-  const filename = `${submission.displayId || "OAKS"}_${p1}_${p2}_Shoot_Day_Cheat_Sheet.pdf`.replace(
-    /[^a-zA-Z0-9_-]/g,
-    "_"
+  const filename = safeDownloadFilename(
+    `${submission.displayId || "OAKS"}_${p1}_${p2}_Shoot_Day_Cheat_Sheet`,
+    "pdf"
   );
-
-  let y = 18;
   const left = 16;
-  const pageWidth = 210;
   const contentWidth = 178;
-
-  // Header
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(10);
-  doc.setTextColor(176, 141, 87); // Gold #B08D57
-  doc.text(`${STUDIO_NAME.toUpperCase()} · SHOOT DAY CHEAT SHEET`, left, y);
-
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(10);
-  doc.setTextColor(100, 100, 100);
-  doc.text(submission.displayId || "", pageWidth - left - 15, y);
-
-  y += 8;
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(22);
-  doc.setTextColor(26, 26, 26);
-  doc.text(title, left, y);
-
-  y += 6;
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(10);
-  doc.setTextColor(70, 70, 70);
   const weddingStr = submission.weddingDate
     ? `Wedding Date: ${submission.weddingDate}`
     : "Wedding Date: TBD";
   const contactStr = [submission.phone, submission.email].filter(Boolean).join("  ·  ");
-  doc.text(`${weddingStr}  |  ${contactStr}`, left, y);
-
-  y += 4;
-  doc.setDrawColor(26, 26, 26);
-  doc.setLineWidth(0.6);
-  doc.line(left, y, left + contentWidth, y);
-
-  y += 8;
-
+  addDocumentHeader(
+    doc,
+    "Shoot Day Cheat Sheet",
+    title,
+    [weddingStr, contactStr].filter(Boolean).join("  |  "),
+    submission.displayId,
+    left,
+    contentWidth,
+    21
+  );
   const isOutdatedCheatSheet = Boolean(
-    !submission.cheatSheet ||
-      submission.cheatSheet.includes("Who will cry first:") ||
-      submission.cheatSheet.includes("Camera Versatility:") ||
-      submission.cheatSheet.includes("Quiet Notes & Surprises") ||
-      !submission.cheatSheet.includes("01 — THE VIBE") ||
-      !submission.cheatSheet.includes("02 — TOP PRIORITIES")
+    !(cheatSheetTextProp || submission.cheatSheet) ||
+      (cheatSheetTextProp || submission.cheatSheet)!.includes("Who will cry first:") ||
+      (cheatSheetTextProp || submission.cheatSheet)!.includes("Camera Versatility:") ||
+      (cheatSheetTextProp || submission.cheatSheet)!.includes("Quiet Notes & Surprises") ||
+      !(cheatSheetTextProp || submission.cheatSheet)!.includes("01 — THE VIBE") ||
+      !(cheatSheetTextProp || submission.cheatSheet)!.includes("02 — TOP PRIORITIES")
   );
   const cheatSheetText = isOutdatedCheatSheet
     ? synthesizeCheatSheet(submission.answers)
-    : submission.cheatSheet!;
+    : (cheatSheetTextProp || submission.cheatSheet)!;
   const cheatSheetDoc = parseCheatSheetDocument(cheatSheetText, p1, p2);
-
-  // 01 — THE VIBE (Across Top)
-  doc.setFillColor(250, 248, 245);
-  doc.rect(left, y, contentWidth, 20, "F");
-  doc.setDrawColor(229, 221, 210);
-  doc.rect(left, y, contentWidth, 20, "D");
-
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(8.5);
-  doc.setTextColor(176, 141, 87);
-  doc.text("01 — THE VIBE", left + 3.5, y + 4.5);
-
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(8);
-  doc.setTextColor(26, 26, 26);
-  doc.text(cheatSheetDoc.vibeWords, left + 38, y + 4.5);
-
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(7.5);
-  doc.setTextColor(45, 45, 45);
-  const vibeWrapped = doc.splitTextToSize(cheatSheetDoc.vibeDescription, contentWidth - 7);
-  doc.text(vibeWrapped, left + 3.5, y + 9.5);
-  y += 23;
-
-  // Left & Right Columns
-  const colW = 86;
-  const colGap = 6;
-  const col2X = left + colW + colGap;
-  const colStartY = y;
-
-  let leftY = colStartY;
-
-  // 02 - TOP PRIORITIES
-  doc.setFillColor(250, 248, 245);
-  doc.rect(left, leftY, colW, 46, "F");
-  doc.setDrawColor(229, 221, 210);
-  doc.rect(left, leftY, colW, 46, "D");
-
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(8.5);
-  doc.setTextColor(176, 141, 87);
-  doc.text("02 — TOP PRIORITIES", left + 3.5, leftY + 4.5);
-
-  let py = leftY + 9;
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(7.5);
-  doc.setTextColor(40, 40, 40);
-  cheatSheetDoc.topPriorities.slice(0, 4).forEach((p) => {
-    const pWrapped = doc.splitTextToSize(`• ${p}`, colW - 7);
-    doc.text(pWrapped, left + 3.5, py);
-    py += pWrapped.length * 3.8 + 1;
+  const flow = new PdfTextFlow(doc, "Shoot Day Cheat Sheet", title, left, contentWidth, 50);
+  flow.section("01 — THE VIBE");
+  flow.wrapped(cheatSheetDoc.vibeWords, {
+    fontStyle: "bold",
+    fontSize: 9.5,
+    lineHeight: 4.6,
+    color: [26, 26, 26],
+    after: 1,
   });
+  flow.wrapped(cheatSheetDoc.vibeDescription);
 
-  leftY += 49;
+  flow.section("02 — TOP PRIORITIES");
+  cheatSheetDoc.topPriorities.forEach((item) => flow.bullet(item));
 
-  // 05 - PLEASE AVOID
-  doc.setFillColor(254, 242, 242);
-  doc.rect(left, leftY, colW, 42, "F");
-  doc.setDrawColor(254, 202, 202);
-  doc.rect(left, leftY, colW, 42, "D");
+  flow.section("03 — MUST-CAPTURE MOMENTS");
+  cheatSheetDoc.mustCaptureMoments.forEach((item) => flow.bullet(item));
 
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(8.5);
-  doc.setTextColor(185, 28, 28);
-  doc.text("05 — PLEASE AVOID (NON-NEGOTIABLE)", left + 3.5, leftY + 4.5);
+  flow.section("04 — IMPORTANT PEOPLE");
+  const groupedQ10 = getGroupedQ10People(submission.answers.q10_people);
+  const findPhotoForPerson = (
+    name: string,
+    side?: "bride" | "groom"
+  ): string | undefined => {
+    const normalizedName = name.toLowerCase().trim();
+    const memberPool = side
+      ? groupedQ10[side].members
+      : submission.answers.q10_people?.familyMembers || [];
+    const member = memberPool.find((item) => {
+      const memberName = item.name.toLowerCase().trim();
+      return (
+        memberName === normalizedName ||
+        normalizedName.includes(memberName) ||
+        memberName.includes(normalizedName)
+      );
+    });
+    if (member?.photoUrl) return member.photoUrl;
 
-  let ay = leftY + 9;
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(7.5);
-  doc.setTextColor(127, 29, 29);
-  cheatSheetDoc.pleaseAvoid.slice(0, 3).forEach((a) => {
-    const aWrapped = doc.splitTextToSize(`• ${a}`, colW - 7);
-    doc.text(aWrapped, left + 3.5, ay);
-    ay += aWrapped.length * 3.8 + 1;
-  });
+    const photoPool = side
+      ? groupedQ10[side].photos
+      : [...groupedQ10.bride.photos, ...groupedQ10.groom.photos];
+    return photoPool.find((photo) => {
+      const caption = photo.caption?.toLowerCase().trim();
+      return Boolean(
+        caption &&
+          (caption === normalizedName ||
+            normalizedName.includes(caption) ||
+            caption.includes(normalizedName))
+      );
+    })?.url;
+  };
+  const loadedPhotos = new Map<string, string>();
+  const loadRequiredPhoto = async (url: string, label: string) => {
+    const existing = loadedPhotos.get(url);
+    if (existing) return existing;
+    const dataUrl = await loadImageAsDataUrl(url);
+    if (!dataUrl) {
+      throw new Error(`The photo for ${label} could not be loaded. No PDF was downloaded.`);
+    }
+    loadedPhotos.set(url, dataUrl);
+    return dataUrl;
+  };
 
-  // RIGHT COL: 03, 04, 06
-  let rightY = colStartY;
-
-  // 03 - PEOPLE TO WATCH
-  doc.setFillColor(250, 248, 245);
-  doc.rect(col2X, rightY, colW, 46, "F");
-  doc.setDrawColor(229, 221, 210);
-  doc.rect(col2X, rightY, colW, 46, "D");
-
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(8.5);
-  doc.setTextColor(176, 141, 87);
-  doc.text("04 — IMPORTANT PEOPLE", col2X + 3.5, rightY + 4.5);
-
-  let pwy = rightY + 9;
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(7.5);
-  doc.setTextColor(40, 40, 40);
-  cheatSheetDoc.importantPeople.slice(0, 4).forEach((person) => {
-    const pLine = person.relationship ? `${person.name} — ${person.relationship}` : person.name;
-    const pwWrapped = doc.splitTextToSize(`• ${pLine}`, colW - 7);
-    doc.text(pwWrapped, col2X + 3.5, pwy);
-    pwy += pwWrapped.length * 3.8 + 1;
-  });
-
-  rightY += 49;
-
-  // 04 - MUST-CAPTURE MOMENTS
-  doc.setFillColor(250, 248, 245);
-  doc.rect(col2X, rightY, colW, 42, "F");
-  doc.setDrawColor(229, 221, 210);
-  doc.rect(col2X, rightY, colW, 42, "D");
-
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(8.5);
-  doc.setTextColor(176, 141, 87);
-  doc.text("04 — MUST-CAPTURE MOMENTS", col2X + 3.5, rightY + 4.5);
-
-  let my = rightY + 9;
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(7.5);
-  doc.setTextColor(40, 40, 40);
-  cheatSheetDoc.mustCaptureMoments.slice(0, 3).forEach((m) => {
-    const mWrapped = doc.splitTextToSize(`• ${m}`, colW - 7);
-    doc.text(mWrapped, col2X + 3.5, my);
-    my += mWrapped.length * 3.8 + 1;
-  });
-
-  // 06 - TECHNICAL & CREW
-  y = Math.max(leftY + 45, rightY + 45);
-  if (cheatSheetDoc.technicalNonNegotiable) {
-    doc.setFillColor(255, 251, 235);
-    doc.rect(left, y, contentWidth, 18, "F");
-    doc.setDrawColor(254, 215, 170);
-    doc.rect(left, y, contentWidth, 18, "D");
-
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(7.5);
-    doc.setTextColor(176, 141, 87);
-    doc.text("TECHNICAL NON-NEGOTIABLE", left + 3.5, y + 4.5);
-
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(7.5);
-    doc.setTextColor(26, 26, 26);
-    const techWrapped = doc.splitTextToSize(cheatSheetDoc.technicalNonNegotiable, contentWidth - 7);
-    doc.text(techWrapped, left + 3.5, y + 9);
+  for (const person of cheatSheetDoc.importantPeople) {
+    const sidePrefix = person.side ? `${person.side === "bride" ? "Bride" : "Groom"}'s side · ` : "";
+    const label = `${sidePrefix}${person.name}${person.relationship ? ` — ${person.relationship}` : ""}`;
+    const photoUrl = findPhotoForPerson(person.name, person.side);
+    const photoData = photoUrl ? await loadRequiredPhoto(photoUrl, person.name) : undefined;
+    flow.photoRow(label, photoData);
   }
 
-  doc.save(filename);
+  for (const [sideName, sideData] of [
+    ["Bride's side", groupedQ10.bride],
+    ["Groom's side", groupedQ10.groom],
+  ] as const) {
+    for (const [index, photo] of sideData.photos.entries()) {
+      const label = `${sideName} reference photo${photo.caption ? ` · ${photo.caption}` : ` ${index + 1}`}`;
+      flow.photoRow(label, await loadRequiredPhoto(photo.url, label));
+    }
+  }
+  if (groupedQ10.legacyTreePhotoUrl) {
+    flow.photoRow(
+      "Family tree sketch",
+      await loadRequiredPhoto(groupedQ10.legacyTreePhotoUrl, "family tree sketch")
+    );
+  }
+  if (groupedQ10.legacyTreeNotes) {
+    flow.wrapped(`Family tree notes: ${groupedQ10.legacyTreeNotes}`, {
+      fontStyle: "italic",
+      fontSize: 8.5,
+      color: [80, 80, 80],
+    });
+  }
+  if (cheatSheetDoc.importantPeopleNote) {
+    flow.wrapped(cheatSheetDoc.importantPeopleNote, {
+      fontStyle: "italic",
+      fontSize: 8.5,
+      color: [80, 80, 80],
+    });
+  }
+
+  flow.section("05 — PLEASE AVOID", [254, 242, 242], [185, 28, 28]);
+  cheatSheetDoc.pleaseAvoid.forEach((item) => flow.bullet(item));
+
+  flow.section("06 — WORKING WITH THE COUPLE");
+  cheatSheetDoc.workingWithCouple.forEach((item) => {
+    flow.wrapped(`${item.label}: ${item.value}`, {
+      fontSize: 8.8,
+      lineHeight: 4.5,
+      after: 1.5,
+      color: [40, 40, 40],
+    });
+  });
+
+  if (cheatSheetDoc.technicalNonNegotiable) {
+    flow.section("TECHNICAL NON-NEGOTIABLE", [255, 249, 238], [176, 141, 87]);
+    flow.wrapped(cheatSheetDoc.technicalNonNegotiable, {
+      fontSize: 8.8,
+      lineHeight: 4.5,
+      after: 1.5,
+      color: [26, 26, 26],
+    });
+  }
+
+  addPdfFooters(doc, "Shoot Day Cheat Sheet", left, contentWidth);
+  savePdf(doc, filename, download);
 }

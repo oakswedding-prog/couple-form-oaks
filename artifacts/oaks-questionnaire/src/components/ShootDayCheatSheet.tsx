@@ -84,7 +84,6 @@ interface ShootDayCheatSheetProps {
   submission: SubmissionRecord;
   cheatSheetText?: string;
   onSaveCheatSheet?: (newText: string) => Promise<void>;
-  onPrint?: () => void;
   readOnly?: boolean;
 }
 
@@ -92,7 +91,6 @@ export const ShootDayCheatSheet: React.FC<ShootDayCheatSheetProps> = ({
   submission,
   cheatSheetText: initialTextProp,
   onSaveCheatSheet,
-  onPrint,
   readOnly = false,
 }) => {
   const { answers } = submission;
@@ -118,6 +116,7 @@ export const ShootDayCheatSheet: React.FC<ShootDayCheatSheetProps> = ({
   const [isEditing, setIsEditing] = useState<boolean>(false);
   const [editedText, setEditedText] = useState<string>(currentText);
   const [saveStatus, setSaveStatus] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"card" | "plain">("card");
 
   // Lightbox for cheat sheet photos (tree sketch & VIP member photos)
@@ -214,19 +213,19 @@ export const ShootDayCheatSheet: React.FC<ShootDayCheatSheetProps> = ({
   const handleDownloadPdf = async () => {
     if (isDownloadingPdf) return;
     setIsDownloadingPdf(true);
+    setExportError(null);
     try {
-      await exportCheatSheetPdf(submission);
+      await exportCheatSheetPdf(submission, currentText);
     } catch (err) {
       console.error("Failed to export cheat sheet PDF:", err);
-      if (onPrint) onPrint();
-      else window.print();
+      setExportError(
+        err instanceof Error
+          ? `PDF export failed: ${err.message}`
+          : "PDF export failed. No file was downloaded."
+      );
     } finally {
       setIsDownloadingPdf(false);
     }
-  };
-
-  const handlePrint = () => {
-    handleDownloadPdf();
   };
 
   // Format date nicely
@@ -359,7 +358,7 @@ export const ShootDayCheatSheet: React.FC<ShootDayCheatSheetProps> = ({
               onClick={handleDownloadPdf}
               disabled={isDownloadingPdf}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#1A1A1A] hover:bg-black rounded-lg transition-colors cursor-pointer shadow-2xs disabled:opacity-60"
-              title="Download 1-page Shoot Day Cheat Sheet as PDF"
+              title="Download complete Shoot Day Cheat Sheet as PDF"
             >
               {isDownloadingPdf ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -377,6 +376,11 @@ export const ShootDayCheatSheet: React.FC<ShootDayCheatSheetProps> = ({
         <div className="mb-4 p-2.5 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs rounded-xl flex items-center gap-1.5 print:hidden">
           <CheckCircle2 className="w-4 h-4 text-emerald-600" />
           <span>{saveStatus}</span>
+        </div>
+      )}
+      {exportError && (
+        <div role="alert" className="mb-4 p-3 rounded-xl border border-red-200 bg-red-50 text-sm text-red-800 print:hidden">
+          {exportError}
         </div>
       )}
 

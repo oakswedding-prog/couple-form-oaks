@@ -64,6 +64,7 @@ export const CoupleLetterView: React.FC<CoupleLetterViewProps> = ({
   const [copied, setCopied] = useState<boolean>(false);
   const [isRegenerating, setIsRegenerating] = useState<boolean>(false);
   const [isDownloadingPdf, setIsDownloadingPdf] = useState<boolean>(false);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [isEditing, setIsEditing] = useState<boolean>(false);
   const [editedText, setEditedText] = useState<string>(letterText);
   const [saveStatus, setSaveStatus] = useState<string | null>(null);
@@ -122,6 +123,7 @@ export const CoupleLetterView: React.FC<CoupleLetterViewProps> = ({
   const handleDownloadPdf = async () => {
     if (isDownloadingPdf) return;
     setIsDownloadingPdf(true);
+    setExportError(null);
     try {
       const dummyRecord = {
         id: displayId || "letter",
@@ -137,6 +139,11 @@ export const CoupleLetterView: React.FC<CoupleLetterViewProps> = ({
       await exportCoupleLetterPdf(dummyRecord, letterText);
     } catch (err) {
       console.error("Failed to export couple letter PDF:", err);
+      setExportError(
+        err instanceof Error
+          ? `PDF export failed: ${err.message}`
+          : "PDF export failed. No file was downloaded."
+      );
     } finally {
       setIsDownloadingPdf(false);
     }
@@ -338,6 +345,12 @@ export const CoupleLetterView: React.FC<CoupleLetterViewProps> = ({
           </div>
         </div>
       </div>
+
+      {exportError && (
+        <div role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+          {exportError}
+        </div>
+      )}
 
       {/* Save status notification */}
       {saveStatus && (
