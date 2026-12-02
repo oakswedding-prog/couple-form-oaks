@@ -682,7 +682,7 @@ export async function parseNotifyApiResponse(res: {
   }
 
   const errorsList: string[] = Array.isArray(parsed.errors) ? parsed.errors : [];
-  // Only the studio alert decides success; a couple-receipt-only issue is not a studio failure.
+  // Studio delivery is required; an expected couple receipt must also succeed unless skipped.
   const studioFailed = Boolean(parsed.studio && parsed.studio.sent === false);
   const coupleSkipped = parsed.couple?.skipped === true;
   const coupleFailed =
@@ -752,7 +752,7 @@ export interface CoreSubmitDeps {
   writeSubmissionDoc: (submissionId: string, payload: Record<string, unknown>) => Promise<void>;
   verifySubmissionWrite?: (
     submissionId: string,
-    expectedPayload: Record<string, unknown>
+    expectedPayload: object
   ) => Promise<boolean>;
   assignDisplayNumber?: (submissionId: string) => Promise<{ sequenceNumber: number; displayId: string } | null>;
   markDraftDone?: (resumeToken: string | undefined, submissionId: string, submittedAt: string) => Promise<void>;
@@ -807,9 +807,11 @@ function stableJson(value: unknown): string {
 }
 
 export function submissionWriteMatches(
-  expected: Record<string, unknown>,
-  actual: Record<string, unknown>
+  expected: object,
+  actual: object
 ): boolean {
+  const expectedRecord = expected as Record<string, unknown>;
+  const actualRecord = actual as Record<string, unknown>;
   const fieldsToVerify = [
     "updatedAt",
     "partner1",
@@ -823,7 +825,7 @@ export function submissionWriteMatches(
     "submissionState",
   ];
   return fieldsToVerify.every(
-    (field) => stableJson(expected[field]) === stableJson(actual[field])
+    (field) => stableJson(expectedRecord[field]) === stableJson(actualRecord[field])
   );
 }
 

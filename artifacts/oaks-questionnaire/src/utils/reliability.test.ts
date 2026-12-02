@@ -256,6 +256,30 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
     assert.deepEqual(statuses, ["sent"]);
   });
 
+  it("does not send a second notification when the saved record already says sent", async () => {
+    let notificationAttempts = 0;
+    await executeBulletproofSubmit(
+      {
+        submissionId: generateStableSubmissionId(),
+        ownerUid: "anon_uid_already_notified",
+        answers: makeSampleAnswers(),
+        notificationsAlreadySent: true,
+      },
+      {
+        writeSubmissionDoc: async () => {},
+        assignDisplayNumber: async () => ({ sequenceNumber: 25, displayId: "#025" }),
+        notifyStudioAndCouple: async () => {
+          notificationAttempts += 1;
+        },
+        updateEmailStatus: async () => {},
+        markDraftDone: async () => {},
+        retryDelaysMs: [0, 0],
+      }
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(notificationAttempts, 0);
+  });
+
   // Scenario 1: Submitting with no photos
   it("1. No photos: saves main record cleanly with 0 pending photos and status 'submitted'", async () => {
     const writtenDocs: Array<{ id: string; payload: Record<string, unknown> }> = [];
@@ -678,7 +702,7 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
 
     const runHandler = async (
       body: Record<string, unknown>,
-      handler: typeof notifyHandler = notifyHandler
+      handler: (req: any, res: any) => Promise<unknown> = notifyHandler
     ) => {
       let statusCode = 200;
       let jsonBody: any = null;
@@ -793,6 +817,11 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
       assert.deepEqual(idempotencyKeys.slice(3), idempotencyKeys.slice(0, 3));
 
       // The Vercel serverless handler must use the same idempotency behavior.
+      const vercelHandler =
+        typeof vercelNotifyHandler === "function"
+          ? vercelNotifyHandler
+          : (vercelNotifyHandler as any)?.default;
+      assert.equal(typeof vercelHandler, "function");
       const vercelResponse = await runHandler(
         {
           submissionId: "sub_022_vercel",
@@ -800,7 +829,7 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
           partner2: "Queen",
           email: "couple@example.com",
         },
-        vercelNotifyHandler
+        vercelHandler
       );
       assert.equal(vercelResponse.statusCode, 200);
       assert.equal(acceptedSendCount, 6);
@@ -840,6 +869,16 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
       assert.equal(coupleFailRes.statusCode, 200);
       assert.equal(coupleFailRes.jsonBody.notified, true);
       assert.equal(coupleFailRes.jsonBody.coupleReceiptSent, false);
+      await assert.rejects(
+        () =>
+          parseNotifyApiResponse({
+            ok: true,
+            status: 200,
+            headers: { get: () => "application/json" },
+            text: async () => JSON.stringify(coupleFailRes.jsonBody),
+          }),
+        /bad couple/i
+      );
 
       // 3. Resend failure returns non-200 status and explicit errors array
       globalThis.fetch = (async () =>
