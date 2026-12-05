@@ -194,8 +194,18 @@ describe("Together or Separately Filling + Phase 0 Security Hardening Suite", ()
     const rules = fs.readFileSync(rulesPath, "utf8");
 
     // Admin-only private notes/status subcollection
-    assert.match(rules, /match\s+\/adminMeta\/\{metaId\}/);
-    assert.match(rules, /allow\s+read,\s*write:\s*if\s+isAdmin\(\);/);
+    const adminMetaRule = rules.match(/match\s+\/adminMeta\/\{metaId\}\s*\{([^}]+)\}/);
+    assert.ok(adminMetaRule, "adminMeta match must exist");
+    assert.match(adminMetaRule[1], /allow\s+read,\s*write:\s*if\s+isAdmin\(\);/);
+    const moodboardStore = fs.readFileSync(
+      path.resolve(rootDir, "src/moodboard/store.ts"),
+      "utf8",
+    );
+    assert.match(
+      moodboardStore,
+      /doc\(db,\s*"submissions",\s*submissionId,\s*"adminMeta",\s*CORRECTIONS_DOC_ID\)/,
+      "moodboard corrections must stay inside the admin-only metadata path",
+    );
 
     // 7-day server-enforced expiry + linkLocked + revoked
     assert.match(rules, /function\s+isDraftLinkActive\(draftData\)/);

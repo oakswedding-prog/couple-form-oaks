@@ -29,6 +29,53 @@ export interface MoodboardDocument {
   personCount: number;
 }
 
+export type MoodboardCorrectionScope = "global" | "moodboard";
+export type MoodboardEditValue = string | boolean | number | string[];
+export type MoodboardEditTarget = "person" | "page" | "image" | "order";
+
+/** An active overlay; the couple's stored answers are never mutated. */
+export interface MoodboardEditPatch {
+  key: string;
+  target: MoodboardEditTarget;
+  entityId: string;
+  pageId?: string;
+  field: string;
+  scope: MoodboardCorrectionScope;
+  /** Raw couple value at the time the admin first made this correction. */
+  sourceValue: MoodboardEditValue;
+  value: MoodboardEditValue;
+}
+
+export interface MoodboardEditState {
+  schemaVersion: 1;
+  revision: number;
+  patches: MoodboardEditPatch[];
+  derivedTextOverrides?: {
+    cheatSheet?: string;
+    editorialBrief?: string;
+  };
+  updatedAt?: string;
+  updatedByUid?: string;
+  updatedByEmail?: string;
+}
+
+export interface MoodboardEditAuditEntry {
+  action: "edit" | "restore" | "reset" | "conflict-resolution";
+  patchKey?: string;
+  target?: MoodboardEditTarget;
+  entityId?: string;
+  pageId?: string;
+  field?: string;
+  scope?: MoodboardCorrectionScope;
+  originalValue?: MoodboardEditValue;
+  previousValue?: MoodboardEditValue;
+  newValue?: MoodboardEditValue;
+  resolution?: "keep-admin-edit" | "use-couple-value";
+  changedAt: string;
+  changedByUid: string;
+  changedByEmail?: string;
+}
+
 /** Shared 1440×810 scene for the live SVG preview, vector PDF and editable PPTX. */
 export interface SceneBox { x: number; y: number; w: number; h: number }
 export interface SceneText extends SceneBox {

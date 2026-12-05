@@ -8,6 +8,14 @@ import type { MoodboardDocument, MoodboardPage, MoodboardPerson, MoodboardSectio
 const chunks = <T,>(items: T[], size: number): T[][] =>
   Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, (i + 1) * size));
 const strings = (items: unknown): string[] => Array.isArray(items) ? items.filter((s): s is string => typeof s === "string" && Boolean(s.trim())) : [];
+const stableHash = (value: string): string => {
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+};
 
 export function familyGroup(relationship: string): MoodboardPerson["group"] {
   const value = (relationship || "").trim().toLowerCase();
@@ -42,17 +50,40 @@ export function buildMoodboardDocument(submission: SubmissionRecord): MoodboardD
   const p2 = submission.partner2 || a.partner2 || "Groom";
   const title = `${p1} & ${p2}`;
   const pages: MoodboardPage[] = [];
-  let seq = 0;
-  const page = (section: MoodboardSection, kind: MoodboardPage["kind"], heading: string, extra: Partial<MoodboardPage> = {}) => {
-    pages.push({ id: `moodboard-${++seq}`, section, kind, title: heading, subtitle: "", images: [], lines: [], links: [], people: [], ...extra });
+  const pageOccurrences = new Map<string, number>();
+  const page = (
+    section: MoodboardSection,
+    kind: MoodboardPage["kind"],
+    heading: string,
+    extra: Partial<MoodboardPage> = {},
+    stableKey = `${section}|${kind}|${heading}`,
+  ) => {
+    const occurrence = pageOccurrences.get(stableKey) || 0;
+    pageOccurrences.set(stableKey, occurrence + 1);
+    pages.push({
+      id: `moodboard-${stableHash(stableKey)}-${occurrence + 1}`,
+      section, kind, title: heading, subtitle: "", images: [], lines: [], links: [], people: [], ...extra,
+    });
   };
-  page("cover", "cover", title, { subtitle: "Wedding Visual Moodboard", lines: [submission.weddingDate || a.weddingDate || ""].filter(Boolean) });
-  if (a.couplePhotoUrl) page("cover", "gallery", "The couple", { subtitle: title, images: [{ id: "couple", src: a.couplePhotoUrl, label: title }] });
-  const addContent = (section: MoodboardSection, heading: string, photos: string[], links: string[], notes: string, subtitle = "") => {
-    chunks(strings(photos), 6).forEach((batch, index) => page(section, "gallery", heading, {
-      subtitle: [subtitle, index ? `Continued · ${index + 1}` : ""].filter(Boolean).join(" · "),
-      images: batch.map((src, i) => ({ id: `${seq}-${i}`, src, label: `${heading} · Reference ${index * 6 + i + 1}` })),
-    }));
+  page("cover", "cover", title, { subtitle: "Wedding Visual Moodboard", lines: [submission.weddingDate || a.weddingDate || ""].filter(Boolean) }, "cover");
+  if (a.couplePhotoUrl) page("cover", "gallery", "The couple", { subtitle: title, images: [{ id: "couple", src: a.couplePhotoUrl, label: title }] }, "couple-photo");
+  const addContent = (section: MoodboardSection, heading: string, photos: string[], links: string[], notes: string, subtitle = "", sourceKey = heading) => {
+    chunks(strings(photos), 6).forEach((batch, index) => {
+      const imageOccurrences = new Map<string, number>();
+      page(section, "gallery", heading, {
+        subtitle: [subtitle, index ? `Continued · ${index + 1}` : ""].filter(Boolean).join(" · "),
+        images: batch.map((src, i) => {
+          const seed = `${section}|${sourceKey}|${index}|${src}`;
+          const occurrence = imageOccurrences.get(seed) || 0;
+          imageOccurrences.set(seed, occurrence + 1);
+          return {
+            id: `image-${stableHash(seed)}-${occurrence + 1}`,
+            src,
+            label: `${heading} · Reference ${index * 6 + i + 1}`,
+          };
+        }),
+      }, `${section}|gallery|${sourceKey}|${index}`);
+    });
     // Links remain links: a Pinterest/Instagram page is not an embeddable photo.
     const linkPages: { href: string; label: string }[][] = [];
     let linkBatch: { href: string; label: string }[] = [];
@@ -68,10 +99,10 @@ export function buildMoodboardDocument(submission: SubmissionRecord): MoodboardD
     linkPages.forEach((batch, index) => page(section, "details", `${heading} — Links`, {
       subtitle: [subtitle, index ? "Continued" : ""].filter(Boolean).join(" · "),
       links: batch.map(l => l.href), linkLabels: batch.map(l => l.label),
-    }));
+    }, `${section}|links|${sourceKey}|${index}`));
     paginateNotes(notes || "").forEach((lines, index) => page(section, "details", `${heading} — Notes`, {
       subtitle: [subtitle, index ? "Continued" : ""].filter(Boolean).join(" · "), lines,
-    }));
+    }, `${section}|notes|${sourceKey}|${index}`));
   };
 
   let decor: DecorEventBoard[] = getGroupedDecorEvents(a).populatedEvents;
@@ -87,12 +118,12 @@ export function buildMoodboardDocument(submission: SubmissionRecord): MoodboardD
     const mehendi = decor.filter(e => /mehandi|mehendi|mehndi/i.test(e.name));
     const ordered = [...mehendi, ...decor.filter(e => !mehendi.includes(e))];
     ordered.forEach(e => addContent("decor", e.name, e.images, e.links, e.notes,
-      e.splitSide === "partnerA" ? p1 : e.splitSide === "partnerB" ? p2 : ""));
+      e.splitSide === "partnerA" ? p1 : e.splitSide === "partnerB" ? p2 : "", `decor:${e.id}`));
   }
 
   const wardrobe = getGroupedWardrobe(a);
-  const boards: { heading: string; data: typeof wardrobe.bride }[] = [];
-  const addWardrobeBoards = (heading: string, data: typeof wardrobe.bride) => {
+  const boards: { heading: string; data: typeof wardrobe.bride; sourceKey: string }[] = [];
+  const addWardrobeBoards = (heading: string, data: typeof wardrobe.bride, sourceKey: string) => {
     const events = getWardrobePhotoEvents(data);
     const unlabelledPhotos: string[] = [];
     const eventPhotos = new Map<string, { label: string; photos: string[] }>();
@@ -108,28 +139,29 @@ export function buildMoodboardDocument(submission: SubmissionRecord): MoodboardD
       eventPhotos.set(key, group);
     });
     if (unlabelledPhotos.length || data.links.length || data.notes.trim()) {
-      boards.push({ heading, data: { ...data, photos: unlabelledPhotos } });
+      boards.push({ heading, data: { ...data, photos: unlabelledPhotos }, sourceKey });
     }
-    for (const { label, photos } of eventPhotos.values()) {
+    for (const [eventIndex, { label, photos }] of [...eventPhotos.values()].entries()) {
       boards.push({
         heading: `${heading} — ${label} Outfits`,
         data: { ...data, photos, links: [], notes: "", photoEvents: undefined },
+        sourceKey: `${sourceKey}:event:${eventIndex}`,
       });
     }
   };
-  if (wardrobe.legacyShared) addWardrobeBoards("Wedding outfit references", wardrobe.legacyShared);
-  addWardrobeBoards(`${p1} — Bride's wardrobe`, wardrobe.bride);
-  addWardrobeBoards(`${p2} — Groom's wardrobe`, wardrobe.groom);
+  if (wardrobe.legacyShared) addWardrobeBoards("Wedding outfit references", wardrobe.legacyShared, "wardrobe:legacy-shared");
+  addWardrobeBoards(`${p1} — Bride's wardrobe`, wardrobe.bride, "wardrobe:bride");
+  addWardrobeBoards(`${p2} — Groom's wardrobe`, wardrobe.groom, "wardrobe:groom");
   // Preserve legacy references that coexist with newer partner-specific boards without inventing ownership.
   if (!wardrobe.legacyShared && a.weddingOutfits && (a.weddingOutfits.images?.length || a.weddingOutfits.links?.length || a.weddingOutfits.notes?.trim())) {
     const knownPhotos = new Set(boards.flatMap(b => b.data.photos));
     const knownLinks = new Set(boards.flatMap(b => b.data.links));
     const legacy = { photos: strings(a.weddingOutfits.images).filter(s => !knownPhotos.has(s)), links: strings(a.weddingOutfits.links).filter(s => !knownLinks.has(s)), notes: a.weddingOutfits.notes || "" };
-    if (legacy.photos.length || legacy.links.length || legacy.notes.trim()) boards.push({ heading: "Shared outfit references", data: legacy });
+    if (legacy.photos.length || legacy.links.length || legacy.notes.trim()) boards.push({ heading: "Shared outfit references", data: legacy, sourceKey: "wardrobe:shared-legacy" });
   }
   if (boards.length) {
     page("wardrobe", "divider", "Wedding Wardrobe", { subtitle: "Moodboard" });
-    boards.forEach(b => addContent("wardrobe", b.heading, b.data.photos, b.data.links, b.data.notes));
+    boards.forEach(b => addContent("wardrobe", b.heading, b.data.photos, b.data.links, b.data.notes, "", b.sourceKey));
   }
 
   const ref = a.q12_references;
@@ -164,7 +196,7 @@ export function buildMoodboardDocument(submission: SubmissionRecord): MoodboardD
         chunks(members, batchSize).forEach((batch, i) => page("family", "family", heading, {
           subject, side, group, subtitle: `${group}${i ? ` · Continued ${i + 1}` : ""}`,
           people: batch.map(m => ({ ...m, group })),
-        }));
+        }, `family|${side}|${group}|${i}`));
       }
     };
     for (const [side, subject, heading] of [["groom", p2, "Groom's Family Tree"], ["bride", p1, "Bride's Family Tree"]] as const) {
@@ -172,10 +204,10 @@ export function buildMoodboardDocument(submission: SubmissionRecord): MoodboardD
       for (const batch of chunks(family[side].photos, 6)) page("family", "gallery", `${subject} — Family references`, {
         images: batch.map(p => ({ id: p.id, src: p.url, label: p.caption?.trim() || "Family reference" })),
       });
-      addContent("family", `${subject} — Family notes`, [], [], family[side].notes);
+      addContent("family", `${subject} — Family notes`, [], [], family[side].notes, "", `family:${side}:notes`);
     }
     addPeople("Shared / unassigned people", undefined, "shared", family.sharedMembers);
-    addContent("family", "Shared family references", family.legacyTreePhotoUrl ? [family.legacyTreePhotoUrl] : [], [], family.legacyTreeNotes);
+    addContent("family", "Shared family references", family.legacyTreePhotoUrl ? [family.legacyTreePhotoUrl] : [], [], family.legacyTreeNotes, "", "family:shared-references");
   }
   const imageCount = pages.reduce((n, p) => n + p.images.length + p.people.filter(m => m.photoUrl).length, 0);
   return { title, filename: `OAKS_Wedding_Moodboard_${p1}_${p2}`.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_"), pages, imageCount, personCount: total };

@@ -10,6 +10,17 @@ import { containImage, safeExternalLink } from "../moodboard/geometry.ts";
 import { renderMoodboardPdf } from "../moodboard/renderPdf.ts";
 import { renderMoodboardPptx } from "../moodboard/renderPptx.ts";
 import type { MoodboardDocument } from "../moodboard/types.ts";
+import {
+  applyFamilyIdentityCorrections,
+  applyMoodboardDocumentPatches,
+  findMoodboardSourceConflicts,
+  moodboardPatchKey,
+  upsertMoodboardPatch,
+} from "../moodboard/corrections.ts";
+import {
+  applyGlobalMoodboardCorrections,
+  createRawTextForGlobalSave,
+} from "../moodboard/derivedText.ts";
 
 function submission(answers: Partial<QuestionnaireAnswers> = {}): SubmissionRecord {
   return {
@@ -25,6 +36,203 @@ function people(side: FamilyMember["side"], count: number): FamilyMember[] {
   }));
 }
 const sources = (doc: MoodboardDocument) => doc.pages.flatMap(p => [...p.images.map(i => i.src), ...p.people.flatMap(m => m.photoUrl ? [m.photoUrl] : [])]);
+
+test("admin corrections overlay couple answers without mutating their saved submission", () => {
+  const record = submission({
+    q10_people: {
+      familyMembers: [{ id: "friend-1", name: "Ari", side: "bride", relationship: "Mother", mustCapture: true }],
+      treeNotes: "",
+    },
+  });
+  const before = JSON.stringify(record);
+  const key = moodboardPatchKey("person", "friend-1", "relationship");
+  const patch = {
+    key,
+    target: "person" as const,
+    entityId: "friend-1",
+    field: "relationship",
+    scope: "global" as const,
+    sourceValue: "Mother",
+    value: "Close friend",
+  };
+  const patches = upsertMoodboardPatch([], patch);
+  const corrected = applyFamilyIdentityCorrections(record, patches, ["global"]);
+  assert.equal(corrected.answers.q10_people.familyMembers[0].relationship, "Close friend");
+  assert.equal(record.answers.q10_people.familyMembers[0].relationship, "Mother");
+  assert.equal(JSON.stringify(record), before);
+  assert.equal(findMoodboardSourceConflicts(record, patches).length, 0);
+
+  const coupleChanged = {
+    ...record,
+    answers: {
+      ...record.answers,
+      q10_people: {
+        ...record.answers.q10_people,
+        familyMembers: [{ ...record.answers.q10_people.familyMembers[0], relationship: "Sibling" }],
+      },
+    },
+  };
+  assert.equal(findMoodboardSourceConflicts(coupleChanged, patches)[0].currentValue, "Sibling");
+});
+
+test("moodboard-only family corrections remain out of global answers and exports", () => {
+  const record = submission({
+    q10_people: {
+      familyMembers: [{ id: "friend-1", name: "Ari", side: "bride", relationship: "Mother", mustCapture: false }],
+      treeNotes: "",
+    },
+  });
+  const patch = {
+    key: moodboardPatchKey("person", "friend-1", "relationship"),
+    target: "person" as const,
+    entityId: "friend-1",
+    field: "relationship",
+    scope: "moodboard" as const,
+    sourceValue: "Mother",
+    value: "Close friend",
+  };
+  const global = applyFamilyIdentityCorrections(record, [patch], ["global"]);
+  const moodboardSource = applyFamilyIdentityCorrections(record, [patch], ["global", "moodboard"]);
+  assert.equal(global.answers.q10_people.familyMembers[0].relationship, "Mother");
+  assert.equal(moodboardSource.answers.q10_people.familyMembers[0].relationship, "Close friend");
+  assert.equal(record.answers.q10_people.familyMembers[0].relationship, "Mother");
+});
+
+test("moodboard patches hide and reorder images, remove people, and recalculate totals", () => {
+  const record = submission({
+    q12_references: { images: ["first.jpg", "second.jpg"], links: [], notes: "" },
+    q10_people: {
+      familyMembers: [{ id: "friend-1", name: "Ari", side: "bride", relationship: "Close friend", mustCapture: true }],
+      treeNotes: "",
+    },
+  });
+  const base = buildMoodboardDocument(record);
+  const gallery = base.pages.find((page) => page.images.length === 2)!;
+  const personPage = base.pages.find((page) => page.people.length === 1)!;
+  const patches = [
+    {
+      key: moodboardPatchKey("image", gallery.images[0].id, "visible", gallery.id),
+      target: "image" as const,
+      entityId: gallery.images[0].id,
+      pageId: gallery.id,
+      field: "visible",
+      scope: "moodboard" as const,
+      sourceValue: true,
+      value: false,
+    },
+    {
+      key: moodboardPatchKey("person", "friend-1", "removed"),
+      target: "person" as const,
+      entityId: "friend-1",
+      field: "removed",
+      scope: "moodboard" as const,
+      sourceValue: false,
+      value: true,
+    },
+  ];
+  const edited = applyMoodboardDocumentPatches(base, patches);
+  assert.deepEqual(edited.pages.find((page) => page.id === gallery.id)?.images.map((image) => image.src), ["second.jpg"]);
+  assert.equal(edited.personCount, 0);
+  assert.equal(edited.imageCount, 1);
+  assert.ok(!edited.pages.some((page) => page.id === personPage.id));
+});
+
+test("Fix everywhere updates the cheat sheet and Q10 brief without leaking into saved answers", () => {
+  const record = submission({
+    cheatSheet: "",
+    editorialBrief: "",
+    q10_people: {
+      familyMembers: [{ id: "friend-1", name: "Ari", side: "bride", relationship: "Mother", mustCapture: true }],
+      treeNotes: "",
+    },
+  });
+  const patch = {
+    key: moodboardPatchKey("person", "friend-1", "relationship"),
+    target: "person" as const,
+    entityId: "friend-1",
+    field: "relationship",
+    scope: "global" as const,
+    sourceValue: "Mother",
+    value: "Close friend",
+  };
+  const effective = applyGlobalMoodboardCorrections(record, {
+    schemaVersion: 1,
+    revision: 1,
+    patches: [patch],
+  });
+  assert.match(effective.cheatSheet || "", /Ari — Close friend/);
+  assert.match(effective.editorialBrief || "", /Ari — Close friend/);
+  assert.equal(record.answers.q10_people.familyMembers[0].relationship, "Mother");
+  assert.equal(
+    createRawTextForGlobalSave(record, [patch], "editorialBrief", effective.editorialBrief || "")
+      .includes("Ari — Close friend"),
+    false,
+  );
+});
+
+test("source changes to edited moodboard images or ordering are surfaced as conflicts", () => {
+  const record = submission({
+    q12_references: { images: ["first.jpg", "second.jpg"], links: [], notes: "" },
+    q10_people: {
+      familyMembers: [{ id: "friend-1", name: "Ari", side: "bride", relationship: "Close friend", mustCapture: true }],
+      treeNotes: "",
+    },
+  });
+  const doc = buildMoodboardDocument(record);
+  const gallery = doc.pages.find((page) => page.images.length === 2)!;
+  const orderPatch = {
+    key: moodboardPatchKey("order", gallery.id, "images"),
+    target: "order" as const,
+    entityId: gallery.id,
+    field: "images",
+    scope: "moodboard" as const,
+    sourceValue: gallery.images.map((image) => image.id),
+    value: [...gallery.images].reverse().map((image) => image.id),
+  };
+  const removalPatch = {
+    key: moodboardPatchKey("person", "friend-1", "removed"),
+    target: "person" as const,
+    entityId: "friend-1",
+    field: "removed",
+    scope: "moodboard" as const,
+    sourceValue: false,
+    value: true,
+  };
+  assert.equal(findMoodboardSourceConflicts(record, [orderPatch, removalPatch]).length, 0);
+
+  const coupleChanged = submission({
+    q12_references: { images: ["second.jpg", "first.jpg"], links: [], notes: "" },
+    q10_people: record.answers.q10_people,
+  });
+  const conflicts = findMoodboardSourceConflicts(coupleChanged, [orderPatch, removalPatch]);
+  assert.equal(conflicts.length, 1);
+  assert.equal(conflicts[0].patch.key, orderPatch.key);
+});
+
+test("conflicting global corrections pause until the admin chooses a value", () => {
+  const record = submission({
+    q10_people: {
+      familyMembers: [{ id: "friend-1", name: "Ari", side: "bride", relationship: "Sibling", mustCapture: true }],
+      treeNotes: "",
+    },
+  });
+  const patch = {
+    key: moodboardPatchKey("person", "friend-1", "relationship"),
+    target: "person" as const,
+    entityId: "friend-1",
+    field: "relationship",
+    scope: "global" as const,
+    sourceValue: "Mother",
+    value: "Close friend",
+  };
+  const effective = applyGlobalMoodboardCorrections(record, {
+    schemaVersion: 1,
+    revision: 2,
+    patches: [patch],
+  });
+  assert.equal(effective.answers.q10_people.familyMembers[0].relationship, "Sibling");
+  assert.equal(effective.editorialBrief, record.editorialBrief);
+});
 
 test("moodboard uses actual photos, correct section order, legacy and split assets without mutating the submission", () => {
   const record = submission({

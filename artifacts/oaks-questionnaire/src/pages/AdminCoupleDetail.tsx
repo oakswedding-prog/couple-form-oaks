@@ -69,6 +69,10 @@ import { CoupleLetterView } from "../components/CoupleLetterView.tsx";
 import { synthesizeCoupleLetter } from "../utils/coupleLetterGenerator.ts";
 import { exportToPdf, exportToDocx } from "../utils/exportBrief.ts";
 import { getGroupedQ10People } from "../utils/familyPeople.ts";
+import type { MoodboardEditState } from "../moodboard/types.ts";
+import { applyGlobalMoodboardCorrections, hasGlobalMoodboardCorrections } from "../moodboard/derivedText.ts";
+import { findMoodboardSourceConflicts } from "../moodboard/corrections.ts";
+import { saveMoodboardDerivedText, subscribeMoodboardEditState } from "../moodboard/store.ts";
 import { getGroupedWardrobe, getWardrobePhotoEvents } from "../utils/wardrobe.ts";
 import { getGroupedDecorEvents } from "../utils/decorEvents.ts";
 import {
@@ -99,6 +103,10 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
   const [submission, setSubmission] = useState<SubmissionRecord | null>(
     () => initialCached
   );
+  const [moodboardEditState, setMoodboardEditState] = useState<MoodboardEditState | null>(null);
+  const [moodboardEditLoadError, setMoodboardEditLoadError] = useState<string | null>(null);
+  const [moodboardOutputError, setMoodboardOutputError] = useState<string | null>(null);
+  const [moodboardEditRetry, setMoodboardEditRetry] = useState(0);
   const [isLoading, setIsLoading] = useState<boolean>(() => !initialCached);
   const [error, setError] = useState<string | null>(null);
 
@@ -228,6 +236,31 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
     };
   }, [submissionId]);
 
+  useEffect(() => {
+    setMoodboardEditState(null);
+    setMoodboardEditLoadError(null);
+    try {
+      return subscribeMoodboardEditState(
+        submissionId,
+        (state) => setMoodboardEditState(state),
+        (loadError) => {
+          setMoodboardEditLoadError(
+            loadError instanceof Error
+              ? loadError.message
+              : "Admin-only moodboard edits could not be loaded.",
+          );
+        },
+      );
+    } catch (loadError) {
+      setMoodboardEditLoadError(
+        loadError instanceof Error
+          ? loadError.message
+          : "Admin-only moodboard edits could not be loaded.",
+      );
+      return undefined;
+    }
+  }, [submissionId, moodboardEditRetry]);
+
   // Handle status update
   const handleStatusChange = async (newStatus: SubmissionStatus) => {
     if (!submission) return;
@@ -260,6 +293,27 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
   // Handle saving regenerated or edited editorial brief
   const handleSaveBrief = async (newBrief: string) => {
     if (!submission) return;
+    if (!moodboardEditState) {
+      setMoodboardOutputError("Wait for the admin edit history to load before saving this brief.");
+      return;
+    }
+    setMoodboardOutputError(null);
+    if (hasGlobalMoodboardCorrections(moodboardEditState.patches)) {
+      try {
+        const updated = await saveMoodboardDerivedText(
+          submission.id,
+          moodboardEditState.revision,
+          moodboardEditState.patches,
+          moodboardEditState.derivedTextOverrides,
+          "editorialBrief",
+          newBrief,
+        );
+        setMoodboardEditState(updated);
+      } catch (err) {
+        setMoodboardOutputError(err instanceof Error ? err.message : "The corrected brief could not be saved.");
+      }
+      return;
+    }
     setSubmission({ ...submission, editorialBrief: newBrief });
     try {
       await updateSubmissionEditorialBrief(submission.id, newBrief);
@@ -282,6 +336,27 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
   // Handle saving regenerated or edited shoot day cheat sheet
   const handleSaveCheatSheet = async (newCheatSheet: string) => {
     if (!submission) return;
+    if (!moodboardEditState) {
+      setMoodboardOutputError("Wait for the admin edit history to load before saving the cheat sheet.");
+      return;
+    }
+    setMoodboardOutputError(null);
+    if (hasGlobalMoodboardCorrections(moodboardEditState.patches)) {
+      try {
+        const updated = await saveMoodboardDerivedText(
+          submission.id,
+          moodboardEditState.revision,
+          moodboardEditState.patches,
+          moodboardEditState.derivedTextOverrides,
+          "cheatSheet",
+          newCheatSheet,
+        );
+        setMoodboardEditState(updated);
+      } catch (err) {
+        setMoodboardOutputError(err instanceof Error ? err.message : "The corrected cheat sheet could not be saved.");
+      }
+      return;
+    }
     setSubmission({ ...submission, cheatSheet: newCheatSheet });
     try {
       await updateSubmissionCheatSheet(submission.id, newCheatSheet);
@@ -409,17 +484,29 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
     }
   };
 
+  const adminSubmission = useMemo(
+    () => submission
+      ? applyGlobalMoodboardCorrections(submission, moodboardEditState || { schemaVersion: 1, revision: 0, patches: [] })
+      : null,
+    [submission, moodboardEditState],
+  );
+  const moodboardConflicts = useMemo(
+    () => submission && moodboardEditState
+      ? findMoodboardSourceConflicts(submission, moodboardEditState.patches)
+      : [],
+    [submission, moodboardEditState],
+  );
   const groupedQ10 = useMemo(
-    () => (submission?.answers ? getGroupedQ10People(submission.answers.q10_people) : null),
-    [submission?.answers]
+    () => (adminSubmission?.answers ? getGroupedQ10People(adminSubmission.answers.q10_people) : null),
+    [adminSubmission?.answers]
   );
   const groupedWardrobe = useMemo(
-    () => (submission?.answers ? getGroupedWardrobe(submission.answers) : null),
-    [submission?.answers]
+    () => (adminSubmission?.answers ? getGroupedWardrobe(adminSubmission.answers) : null),
+    [adminSubmission?.answers]
   );
   const groupedDecor = useMemo(
-    () => (submission?.answers ? getGroupedDecorEvents(submission.answers) : null),
-    [submission?.answers]
+    () => (adminSubmission?.answers ? getGroupedDecorEvents(adminSubmission.answers) : null),
+    [adminSubmission?.answers]
   );
   const photoReport = useMemo(
     () => buildNormalizedPhotoReport(submission?.answers, submission?.photoStatuses),
@@ -475,9 +562,10 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
     );
   }
 
-  const ans = submission.answers;
-  const p1 = submission.partner1 || "Partner 1";
-  const p2 = submission.partner2 || "Partner 2";
+  const effectiveSubmission = adminSubmission || submission;
+  const ans = effectiveSubmission.answers;
+  const p1 = effectiveSubmission.partner1 || "Partner 1";
+  const p2 = effectiveSubmission.partner2 || "Partner 2";
   const deliveryState = getSubmissionDeliveryState(submission, errorLogs);
   const attentionReasons = getSubmissionAttentionReasons(submission, errorLogs);
   const linkedDraft = submission.resumeToken
@@ -622,9 +710,10 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
                 <div className="absolute right-0 top-full mt-1.5 w-44 bg-white border border-[#E5DDD2] rounded-xl shadow-lg py-1 z-30 animate-in fade-in zoom-in-95 duration-100">
                   <button
                     type="button"
+                    disabled={!moodboardEditState || Boolean(moodboardEditLoadError)}
                     onClick={() => {
                       setIsDownloadOpen(false);
-                      exportToPdf(submission);
+                      exportToPdf(effectiveSubmission);
                     }}
                     className="w-full text-left px-3 py-2 text-xs text-[#1A1A1A] hover:bg-[#FAF7F2] flex items-center gap-2 cursor-pointer"
                   >
@@ -633,9 +722,10 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
                   </button>
                   <button
                     type="button"
+                    disabled={!moodboardEditState || Boolean(moodboardEditLoadError)}
                     onClick={() => {
                       setIsDownloadOpen(false);
-                      exportToDocx(submission);
+                      exportToDocx(effectiveSubmission);
                     }}
                     className="w-full text-left px-3 py-2 text-xs text-[#1A1A1A] hover:bg-[#FAF7F2] flex items-center gap-2 cursor-pointer"
                   >
@@ -713,9 +803,10 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
                   <div className="absolute right-0 top-full mt-1.5 w-40 bg-white border border-[#E5DDD2] rounded-xl shadow-lg py-1 z-30 animate-in fade-in zoom-in-95 duration-100">
                     <button
                       type="button"
+                      disabled={!moodboardEditState || Boolean(moodboardEditLoadError)}
                       onClick={() => {
                         setIsDownloadOpen(false);
-                        exportToPdf(submission);
+                        exportToPdf(effectiveSubmission);
                       }}
                       className="w-full text-left px-3 py-2 text-xs text-[#1A1A1A] hover:bg-[#FAF7F2] flex items-center gap-2 cursor-pointer"
                     >
@@ -724,9 +815,10 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
                     </button>
                     <button
                       type="button"
+                      disabled={!moodboardEditState || Boolean(moodboardEditLoadError)}
                       onClick={() => {
                         setIsDownloadOpen(false);
-                        exportToDocx(submission);
+                        exportToDocx(effectiveSubmission);
                       }}
                       className="w-full text-left px-3 py-2 text-xs text-[#1A1A1A] hover:bg-[#FAF7F2] flex items-center gap-2 cursor-pointer"
                     >
@@ -820,6 +912,17 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
               <span>Copy resume link</span>
             </button>
           </div>
+        )}
+
+        {moodboardOutputError && (
+          <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800 print:hidden">
+            {moodboardOutputError}
+          </p>
+        )}
+        {moodboardEditLoadError && (
+          <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800 print:hidden">
+            Admin correction history could not be loaded, so downloads are paused to avoid exporting outdated details: {moodboardEditLoadError}
+          </p>
         )}
 
         {/* Resume Link Access Controls (7-day expiry, auto-lock on resend, Lock now, Reset link) */}
@@ -941,6 +1044,13 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
           </div>
         )}
 
+        {moodboardConflicts.length > 0 && (
+          <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 print:hidden">
+            <span>{moodboardConflicts.length} admin correction{moodboardConflicts.length === 1 ? "" : "s"} need a choice because the couple changed the source. Until resolved, the latest couple value is shown.</span>
+            <button type="button" onClick={() => selectTab("moodboard")} className="rounded-lg bg-[#1A1A1A] px-3 py-2 text-xs font-semibold text-white">Review changes</button>
+          </div>
+        )}
+
         {/* View Mode Switcher Tabs */}
         <div className="flex items-center gap-2 border-b border-[#E5DDD2] pb-3 print:hidden overflow-x-auto scrollbar-none">
           <button
@@ -1046,8 +1156,8 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
             }
           >
             <CoupleLetterView
-              letter={submission.coupleLetter || synthesizeCoupleLetter(submission.answers)}
-              answers={submission.answers}
+              letter={effectiveSubmission.coupleLetter || synthesizeCoupleLetter(effectiveSubmission.answers)}
+              answers={effectiveSubmission.answers}
               coupleNames={`${p1} & ${p2}`}
               displayId={submission.displayId || "Unnumbered"}
               weddingDate={submission.weddingDate}
@@ -1066,8 +1176,9 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
             }
           >
             <EditorialBriefView
-              brief={submission.editorialBrief}
-              answers={submission.answers}
+              key={`editorial-brief-${moodboardEditState?.revision ?? 0}`}
+              brief={effectiveSubmission.editorialBrief}
+              answers={effectiveSubmission.answers}
               coupleNames={`${p1} & ${p2}`}
               weddingDate={submission.weddingDate}
               displayId={submission.displayId || "Unnumbered"}
@@ -1086,8 +1197,8 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
             }
           >
             <CoupleInterviewView
-              questionsText={submission.interviewQuestions}
-              answers={submission.answers}
+              questionsText={effectiveSubmission.interviewQuestions}
+              answers={effectiveSubmission.answers}
               coupleNames={`${p1} & ${p2}`}
               displayId={submission.displayId || "Unnumbered"}
               onSaveInterview={handleSaveInterview}
@@ -1113,7 +1224,8 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
               </h2>
               <button
                 type="button"
-                onClick={() => exportToPdf(submission)}
+                disabled={!moodboardEditState || Boolean(moodboardEditLoadError)}
+                onClick={() => exportToPdf(effectiveSubmission)}
                 className="text-xs text-[#8C7043] hover:underline font-medium cursor-pointer inline-flex items-center gap-1"
               >
                 <Download className="w-3.5 h-3.5" />
@@ -1122,8 +1234,9 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
             </div>
 
             <ShootDayCheatSheet
-              submission={submission}
-              cheatSheetText={submission.cheatSheet}
+              key={`cheat-sheet-${moodboardEditState?.revision ?? 0}`}
+              submission={effectiveSubmission}
+              cheatSheetText={effectiveSubmission.cheatSheet}
               onSaveCheatSheet={handleSaveCheatSheet}
             />
           </section>
@@ -1238,7 +1351,13 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
         {(visitedTabs.has("moodboard") || activeTab === "moodboard" || activeTab === "all") && (
           <div className={activeTab === "moodboard" || activeTab === "all" ? "print:hidden" : "hidden print:hidden"}>
             <Suspense fallback={<div className="aspect-video rounded-2xl bg-[#EFE8DC] animate-pulse" />}>
-              <MoodboardView submission={submission} />
+              <MoodboardView
+                submission={submission}
+                editState={moodboardEditState}
+                editLoadError={moodboardEditLoadError}
+                onEditStateChange={setMoodboardEditState}
+                onRetryLoad={() => setMoodboardEditRetry((revision) => revision + 1)}
+              />
             </Suspense>
           </div>
         )}

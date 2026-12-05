@@ -9,3 +9,25 @@
   src: url("../../public/fonts/OAKS-Sans.ttf") format("truetype");
   font-display: swap;
 }
+
+/* Keep the admin editing controls calm, clear, and easy to follow by keyboard. */
+.moodboard-view :is(button, input, select, textarea):focus-visible,
+.moodboard-edit-panel :is(button, input, select, textarea):focus-visible,
+.moodboard-person-dialog :is(button, input, select, textarea):focus-visible {
+  outline: 2px solid #8c7043;
+  outline-offset: 2px;
+}
+
+.moodboard-edit-panel input:not([type="checkbox"]):not([type="radio"]),
+.moodboard-edit-panel select,
+.moodboard-person-dialog input:not([type="checkbox"]):not([type="radio"]),
+.moodboard-person-dialog select {
+  color: #2a2420;
+}
+
+.moodboard-edit-panel input:not([type="checkbox"]):not([type="radio"]):focus,
+.moodboard-edit-panel select:focus,
+.moodboard-person-dialog input:not([type="checkbox"]):not([type="radio"]):focus,
+.moodboard-person-dialog select:focus {
+  border-color: #a9875a;
+}
