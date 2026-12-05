@@ -189,7 +189,35 @@ export interface ParsedCheatSheet {
   pleaseAvoid: string[];
   workingWithCouple: { label: string; value: string }[];
   technicalNonNegotiable?: string;
+  technicalNonNegotiableLines: TechnicalNonNegotiableLine[];
   rawText: string;
+}
+
+export type TechnicalNonNegotiableLine =
+  | { kind: "bullet"; marker: string; text: string }
+  | { kind: "paragraph"; text: string }
+  | { kind: "label"; text: string }
+  | { kind: "spacer" };
+
+function parseTechnicalNonNegotiableLines(
+  text: string
+): TechnicalNonNegotiableLine[] {
+  if (!text) return [];
+  return text.split("\n").map((rawLine) => {
+    const line = rawLine.trim();
+    if (!line) return { kind: "spacer" };
+
+    const bullet = line.match(/^([-*•–—]|\d+[.)])\s+(.+)$/);
+    if (bullet) {
+      return { kind: "bullet", marker: bullet[1], text: bullet[2] };
+    }
+
+    if (/^notes?\s+from\s+oaks\s*:?$/i.test(line)) {
+      return { kind: "label", text: line };
+    }
+
+    return { kind: "paragraph", text: line };
+  });
 }
 
 /**
@@ -534,7 +562,8 @@ export function parseCheatSheetDocument(
   defaultP1 = "Partner 1",
   defaultP2 = "Partner 2"
 ): ParsedCheatSheet {
-  const lines = text.split("\n").map((l) => l.trim());
+  const rawLines = text.replace(/\r\n?/g, "\n").split("\n");
+  const lines = rawLines.map((line) => line.trim());
 
   let title = "WEDDING DAY CHEAT SHEET";
   let coupleNames = `${defaultP1} & ${defaultP2}`;
@@ -546,7 +575,7 @@ export function parseCheatSheetDocument(
   let importantPeopleNote = "Capture individual portraits, group photographs, blessings, hugs and candid interactions with them.";
   const pleaseAvoid: string[] = [];
   const workingWithCouple: { label: string; value: string }[] = [];
-  let technicalNonNegotiable = "";
+  const technicalLines: string[] = [];
   let currentPeopleSide: "bride" | "groom" | undefined = undefined;
 
   type SectionKey =
@@ -563,7 +592,10 @@ export function parseCheatSheetDocument(
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (!line) continue;
+    if (!line) {
+      if (currentSection === "technical") technicalLines.push("");
+      continue;
+    }
 
     // Detect headers
     if (line.includes("WEDDING DAY CHEAT SHEET")) {
@@ -679,13 +711,22 @@ export function parseCheatSheetDocument(
         break;
       }
       case "technical": {
-        technicalNonNegotiable = technicalNonNegotiable
-          ? `${technicalNonNegotiable} ${line}`
-          : line;
+        technicalLines.push(rawLines[i].trimEnd());
         break;
       }
     }
   }
+
+  while (technicalLines.length && !technicalLines[0].trim()) {
+    technicalLines.shift();
+  }
+  while (
+    technicalLines.length &&
+    !technicalLines[technicalLines.length - 1].trim()
+  ) {
+    technicalLines.pop();
+  }
+  const technicalNonNegotiable = technicalLines.join("\n");
 
   return {
     title,
@@ -699,6 +740,8 @@ export function parseCheatSheetDocument(
     pleaseAvoid,
     workingWithCouple,
     technicalNonNegotiable: technicalNonNegotiable.trim() || undefined,
+    technicalNonNegotiableLines:
+      parseTechnicalNonNegotiableLines(technicalNonNegotiable),
     rawText: text,
   };
 }

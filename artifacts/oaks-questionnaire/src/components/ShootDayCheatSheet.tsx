@@ -834,9 +834,33 @@ export const ShootDayCheatSheet: React.FC<ShootDayCheatSheetProps> = ({
                 <AlertTriangle className="w-4 h-4 text-[#B08D57] print:text-black shrink-0" />
                 <span>Technical Non-Negotiable</span>
               </div>
-              <p className="text-xs font-medium text-[#1A1A1A] leading-relaxed pl-6">
-                {doc.technicalNonNegotiable}
-              </p>
+              <div className="pl-6 pt-1 space-y-2 text-xs font-medium text-[#1A1A1A] leading-relaxed">
+                {doc.technicalNonNegotiableLines.map((line, index) => {
+                  if (line.kind === "spacer") {
+                    return <div key={`technical-spacer-${index}`} aria-hidden="true" className="h-1" />;
+                  }
+                  if (line.kind === "bullet") {
+                    return (
+                      <div key={`technical-bullet-${index}`} className="flex items-start gap-2">
+                        <span className="shrink-0 text-[#8C7043] print:text-black">{line.marker}</span>
+                        <span className="min-w-0 whitespace-pre-wrap">{line.text}</span>
+                      </div>
+                    );
+                  }
+                  if (line.kind === "label") {
+                    return (
+                      <p key={`technical-label-${index}`} className="pt-1 font-bold text-[#8C7043] print:text-black">
+                        {line.text}
+                      </p>
+                    );
+                  }
+                  return (
+                    <p key={`technical-paragraph-${index}`} className="whitespace-pre-wrap">
+                      {line.text}
+                    </p>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>

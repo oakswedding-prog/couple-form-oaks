@@ -14,7 +14,10 @@ import {
 } from "./exportBrief.ts";
 import { synthesizeEditorialBrief } from "./editorialBriefGenerator.ts";
 import { synthesizeCoupleLetter } from "./coupleLetterGenerator.ts";
-import { synthesizeCheatSheet } from "./cheatSheetGenerator.ts";
+import {
+  parseCheatSheetDocument,
+  synthesizeCheatSheet,
+} from "./cheatSheetGenerator.ts";
 
 function pngDataUrl(r: number, g: number, b: number): string {
   const crc32 = (input: Buffer) => {
@@ -334,6 +337,74 @@ test("normal-sized documents still produce non-empty PDFs", async () => {
     assert.ok(pdf.text.includes("Maya"));
     assert.ok(pdf.text.includes("Leo"));
   }
+});
+
+test("Shoot Day Cheat Sheet preserves non-negotiable bullets, blank lines, and studio notes in the PDF", async () => {
+  const firstPoint = "I NEED golden hour pictures on the wedding day.";
+  const secondPoint = "Bharat photos for the groom.";
+  const firstNote = "The couple is checking whether the schedule can allow a golden-hour shoot.";
+  const secondNote = "They will confirm as early as possible.";
+  const cheatSheet = [
+    "Maya & Leo",
+    "WEDDING DAY CHEAT SHEET",
+    "01 — THE VIBE",
+    "Natural · Candid · Joyful",
+    "A calm and joyful wedding.",
+    "02 — TOP PRIORITIES",
+    "* Include each person.",
+    "03 — MUST-CAPTURE MOMENTS",
+    "* Family portraits.",
+    "04 — IMPORTANT PEOPLE",
+    "Bride's Side:",
+    "* Maya — Bride",
+    "05 — PLEASE AVOID",
+    "* Avoid staged moments.",
+    "06 — WORKING WITH THE COUPLE",
+    "Camera comfort: Comfortable",
+    "Direction: Gentle",
+    "Before portraits: Relaxed",
+    "During the day: Candid",
+    "TECHNICAL NON-NEGOTIABLE",
+    `- ${firstPoint}`,
+    `- ${secondPoint}`,
+    "",
+    "Notes from OAKS :",
+    firstNote,
+    secondNote,
+  ].join("\n");
+  const parsed = parseCheatSheetDocument(cheatSheet);
+  assert.equal(
+    parsed.technicalNonNegotiable,
+    `- ${firstPoint}\n- ${secondPoint}\n\nNotes from OAKS :\n${firstNote}\n${secondNote}`
+  );
+  assert.deepEqual(parsed.technicalNonNegotiableLines, [
+    { kind: "bullet", marker: "-", text: firstPoint },
+    { kind: "bullet", marker: "-", text: secondPoint },
+    { kind: "spacer" },
+    { kind: "label", text: "Notes from OAKS :" },
+    { kind: "paragraph", text: firstNote },
+    { kind: "paragraph", text: secondNote },
+  ]);
+
+  const submission = makeSubmission(makeAnswers(), { cheatSheet });
+  const pdf = await capturePdf((download) =>
+    exportCheatSheetPdf(submission, cheatSheet, download)
+  );
+  const pdfLines = pdf.layoutText
+    .split(/\f|\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const firstPointIndex = pdfLines.findIndex((line) => line === `- ${firstPoint}`);
+  const secondPointIndex = pdfLines.findIndex((line) => line === `- ${secondPoint}`);
+  const notesHeadingIndex = pdfLines.findIndex((line) => line === "Notes from OAKS :");
+  const firstNoteIndex = pdfLines.findIndex((line) => line === firstNote);
+  const secondNoteIndex = pdfLines.findIndex((line) => line === secondNote);
+
+  assert.ok(firstPointIndex >= 0, "the first point should appear as a separate PDF line");
+  assert.ok(secondPointIndex > firstPointIndex, "the second point should follow on its own line");
+  assert.ok(notesHeadingIndex > secondPointIndex, "the studio-note heading should remain distinct");
+  assert.ok(firstNoteIndex > notesHeadingIndex, "the first studio note should remain below its heading");
+  assert.ok(secondNoteIndex > firstNoteIndex, "each extra note should remain on a separate line");
 });
 
 test("a malformed family photo field does not block the text-only cheat-sheet PDF", async () => {

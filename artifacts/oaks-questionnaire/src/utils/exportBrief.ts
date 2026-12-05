@@ -117,6 +117,7 @@ interface PdfBulletLayout {
   fontSize?: number;
   lineHeight?: number;
   after?: number;
+  marker?: string;
 }
 
 class PdfTextFlow {
@@ -151,6 +152,12 @@ class PdfTextFlow {
   ensureRoom(height: number) {
     if (this.y + height <= this.bottom) return;
     this.addContinuationHeader();
+  }
+
+  space(height = 2.5) {
+    if (height <= 0) return;
+    this.ensureRoom(height);
+    this.y += height;
   }
 
   section(
@@ -209,6 +216,7 @@ class PdfTextFlow {
     const fontSize = layout.fontSize ?? 8.8;
     const lineHeight = layout.lineHeight ?? 4.3;
     const after = layout.after ?? 1.2;
+    const marker = layout.marker ?? "•";
     this.doc.setFont("helvetica", "normal");
     this.doc.setFontSize(fontSize);
     this.doc.setTextColor(40, 40, 40);
@@ -216,7 +224,7 @@ class PdfTextFlow {
     lines.forEach((line: string, index: number) => {
       this.ensureRoom(lineHeight);
       this.doc.setTextColor(index === 0 ? 176 : 55, index === 0 ? 141 : 55, index === 0 ? 87 : 55);
-      this.doc.text(index === 0 ? "•" : "", this.left + 1, this.y);
+      this.doc.text(index === 0 ? marker : "", this.left + 1, this.y);
       this.doc.setTextColor(40, 40, 40);
       this.doc.text(line, this.left + 5, this.y);
       this.y += lineHeight;
@@ -2423,10 +2431,26 @@ export async function exportCheatSheetPdf(
     0
   );
   doc.setFontSize(8.8);
-  const technicalHeight = cheatSheetDoc.technicalNonNegotiable
-    ? 18 +
-      doc.splitTextToSize(cheatSheetDoc.technicalNonNegotiable, contentWidth).length * 5 +
-      2.5
+  const technicalContentHeight = cheatSheetDoc.technicalNonNegotiableLines.reduce(
+    (height, line) => {
+      if (line.kind === "spacer") return height + 3;
+      if (line.kind === "bullet") {
+        return (
+          height +
+          doc.splitTextToSize(line.text, contentWidth - 6).length * 5 +
+          2.5
+        );
+      }
+      if (line.kind === "label") return height + 6.5;
+      return height + doc.splitTextToSize(line.text, contentWidth).length * 5 + 2.5;
+    },
+    0
+  );
+  const technicalHeight = cheatSheetDoc.technicalNonNegotiableLines.length
+    ? (sectionLayout.before ?? 0) +
+      14 +
+      technicalContentHeight +
+      (sectionLayout.after ?? 0)
     : 0;
   flow.section(
     "06 — WORKING WITH THE COUPLE",
@@ -2448,13 +2472,27 @@ export async function exportCheatSheetPdf(
       "TECHNICAL NON-NEGOTIABLE",
       [255, 249, 238],
       [176, 141, 87],
-      sectionLayout
+      { ...sectionLayout, keepWith: technicalContentHeight }
     );
-    flow.wrapped(cheatSheetDoc.technicalNonNegotiable, {
-      fontSize: 8.8,
-      lineHeight: 5,
-      after: 2.5,
-      color: [26, 26, 26],
+    cheatSheetDoc.technicalNonNegotiableLines.forEach((line) => {
+      if (line.kind === "spacer") {
+        flow.space(3);
+      } else if (line.kind === "bullet") {
+        flow.bullet(line.text, {
+          marker: line.marker,
+          fontSize: 8.8,
+          lineHeight: 5,
+          after: 2.5,
+        });
+      } else {
+        flow.wrapped(line.text, {
+          fontStyle: line.kind === "label" ? "bold" : "normal",
+          fontSize: 8.8,
+          lineHeight: 5,
+          after: line.kind === "label" ? 1.5 : 2.5,
+          color: line.kind === "label" ? [140, 112, 67] : [26, 26, 26],
+        });
+      }
     });
   }
 
