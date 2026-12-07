@@ -24,6 +24,7 @@ const FONT = { serif: "'OAKS Moodboard Serif', Georgia, serif", sans: "'OAKS Moo
 
 const SvgImage = ({ el }: { el: SceneImage }) => {
   const [url, setUrl] = useState<string | null>(null);
+  const [href, setHref] = useState<string | undefined>();
   const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -41,15 +42,35 @@ const SvgImage = ({ el }: { el: SceneImage }) => {
     }).catch(() => live && setFailed(true));
     return () => { live = false; };
   }, [el.src]);
+  useEffect(() => {
+    let live = true;
+    if (!el.href) {
+      setHref(undefined);
+      return () => { live = false; };
+    }
+    resolveMediaUrl(el.href).then((resolved) => {
+      if (live) setHref(resolved || undefined);
+    }).catch(() => live && setHref(undefined));
+    return () => { live = false; };
+  }, [el.href]);
+  const image = url && dimensions
+    ? (() => {
+        const box = containImage(el, dimensions.width, dimensions.height);
+        return <image href={url} x={box.x} y={box.y} width={box.w} height={box.h} preserveAspectRatio="xMidYMid meet" onError={() => setFailed(true)}><title>{el.label}</title></image>;
+      })()
+    : <rect x={el.x} y={el.y} width={el.w} height={el.h} fill="#E9DFD0" className="animate-pulse" />;
+  if (!url || !dimensions) return image;
   if (failed) return (
     <g>
       <rect x={el.x} y={el.y} width={el.w} height={el.h} fill="#E9DFD0" />
       <text x={el.x + el.w / 2} y={el.y + el.h / 2} textAnchor="middle" fontSize={14} fill="#8A5A44" fontFamily={FONT.sans}>Image could not be loaded</text>
     </g>
   );
-  if (!url || !dimensions) return <rect x={el.x} y={el.y} width={el.w} height={el.h} fill="#E9DFD0" className="animate-pulse" />;
-  const box = containImage(el, dimensions.width, dimensions.height);
-  return <image href={url} x={box.x} y={box.y} width={box.w} height={box.h} preserveAspectRatio="xMidYMid meet" onError={() => setFailed(true)}><title>{el.label}</title></image>;
+  return (
+    <g>
+      {href ? <a href={href} target="_blank" rel="noopener noreferrer">{image}</a> : image}
+    </g>
+  );
 };
 
 export const SceneSvg = ({ scene }: { scene: MoodboardScene }) => (

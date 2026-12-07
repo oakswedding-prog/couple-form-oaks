@@ -1,4 +1,4 @@
-import type { MoodboardPage, MoodboardScene, SceneElement, SceneText } from "./types.ts";
+import type { MoodboardPage, MoodboardScene, SceneElement, SceneText, MoodboardImage, MoodboardVideo } from "./types.ts";
 
 export const W = 1440;
 export const H = 810;
@@ -66,9 +66,65 @@ function footer(els: SceneElement[], index: number, total: number) {
   els.push({ type: "text", text: `${index + 1} / ${total}`, x: W - M - 200, y: H - 40, w: 200, h: 14 * LH, size: 12, color: C.soft, align: "right" });
 }
 
-function imageCell(els: SceneElement[], x: number, y: number, w: number, h: number, src: string, label: string, radius = 4) {
+function imageCell(
+  els: SceneElement[],
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  src: string,
+  label: string,
+  radius = 4,
+  href?: string,
+  isVideo = false,
+) {
   els.push({ type: "rect", x, y, w, h, fill: C.well, radius });
-  els.push({ type: "image", x: x + 8, y: y + 8, w: w - 16, h: h - 16, src, label });
+  els.push({ type: "image", x: x + 8, y: y + 8, w: w - 16, h: h - 16, src, label, href, isVideo });
+  if (isVideo) {
+    els.push({ type: "rect", x: x + 16, y: y + h - 48, w: 152, h: 30, fill: C.ink, radius: 15 });
+    els.push({ type: "text", text: href ? "▶ OPEN VIDEO" : "▶ VIDEO", x: x + 16, y: y + h - 43, w: 152, h: 20, size: 12, color: C.paper, href: safeHref(href || ""), align: "center", bold: true });
+  }
+}
+
+type MoodboardMediaItem = { src: string; label: string; href?: string; isVideo: boolean };
+function pageMedia(page: MoodboardPage): MoodboardMediaItem[] {
+  return [
+    ...page.images.map((image: MoodboardImage) => ({ src: image.src, label: image.label, isVideo: false })),
+    ...(page.videos || []).map((video: MoodboardVideo) => ({
+      src: video.posterSrc || "",
+      label: video.label,
+      href: video.src,
+      isVideo: true,
+    })),
+  ];
+}
+
+function mediaCells(
+  els: SceneElement[],
+  media: MoodboardMediaItem[],
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  caption = false,
+) {
+  if (!media.length) return;
+  const slots = collage(media.length, x, y, w, h);
+  media.forEach((item, index) => {
+    const slot = slots[index];
+    if (!slot) return;
+    if (item.src) {
+      const captionHeight = caption
+        ? lineCount(item.label, slot.w, 14) * 14 * LH + 6
+        : 0;
+      imageCell(els, slot.x, slot.y, slot.w, slot.h - captionHeight, item.src, item.label, 4, item.href, item.isVideo);
+      if (captionHeight) text(els, item.label, slot.x, slot.y + slot.h - captionHeight + 5, slot.w, { size: 14, color: C.soft, align: "center" });
+    } else {
+      els.push({ type: "rect", x: slot.x, y: slot.y, w: slot.w, h: slot.h, fill: C.well, stroke: C.rule, radius: 6 });
+      text(els, "▶ VIDEO REFERENCE", slot.x + 12, slot.y + slot.h / 2 - 22, slot.w - 24, { size: 14, color: C.gold, align: "center", bold: true, href: safeHref(item.href || "") });
+      if (!caption) text(els, item.label, slot.x + 12, slot.y + slot.h / 2 + 6, slot.w - 24, { size: 16, color: C.ink, align: "center", href: safeHref(item.href || "") });
+    }
+  });
 }
 
 /** Landscape collage slots for 1–6 images. */
@@ -91,10 +147,15 @@ function collage(n: number, x: number, y: number, w: number, h: number): { x: nu
     const th = (h - g) * 0.55;
     return [...grid(2, 1, y, th), ...grid(3, 1, y + th + g, h - th - g)];
   }
-  return grid(3, 2);
+  if (n <= 6) return grid(3, 2);
+  return grid(4, Math.ceil(n / 4));
 }
 
 const safeHref = (u: string) => (/^https?:\/\//i.test(u.trim()) ? u.trim() : undefined);
+const linkLabel = (href: string, label?: string) => {
+  if (label?.trim()) return label.trim();
+  try { return new URL(href).hostname.replace(/^www\./, ""); } catch { return href; }
+};
 const CONNECTED = new Set(["Parents", "Grandparents", "Siblings"]);
 
 export function buildMoodboardScene(page: MoodboardPage, index: number, total: number): MoodboardScene {
@@ -111,39 +172,62 @@ export function buildMoodboardScene(page: MoodboardPage, index: number, total: n
     els.push({ type: "line", x: W / 2 - 60, y: y + 22, x2: W / 2 + 60, y2: y + 22, color: C.gold, width: 1 });
     y = text(els, page.subtitle.toUpperCase(), 170, y + 44, 1100, { size: 16, color: C.soft, align: "center" });
     for (const l of page.lines) y = text(els, l, 170, y + 14, 1100, { size: 24, color: C.ink, font: "serif", align: "center" });
+    const media = pageMedia(page);
+    if (media.length) {
+      const hasLinks = page.links.length > 0;
+      mediaCells(els, media, M, H - (hasLinks ? 250 : 220), W - M * 2, hasLinks ? 110 : 145, true);
+    }
+    page.links.forEach((href, i) => {
+      const label = linkLabel(href, page.linkLabels?.[i]);
+      text(els, label, M, H - 74 - (page.links.length - 1 - i) * 18, W - M * 2, { size: 12, color: C.gold, href: safeHref(href), align: "center" });
+    });
   } else if (page.kind === "divider") {
     els.push({ type: "line", x: M, y: 300, x2: M + 80, y2: 300, color: C.gold, width: 1.5 });
-    const y = text(els, page.title, M, 330, W - M * 2 - 200, { size: 84, color: C.ink, font: "serif" });
-    text(els, page.subtitle.toUpperCase(), M, y + 16, 800, { size: 15, color: C.gold });
+    const media = pageMedia(page);
+    const titleWidth = media.length ? 700 : W - M * 2 - 200;
+    let y = text(els, page.title, M, 330, titleWidth, { size: 84, color: C.ink, font: "serif" });
+    y = text(els, page.subtitle.toUpperCase(), M, y + 16, titleWidth, { size: 15, color: C.gold });
+    for (const l of page.lines) y = text(els, l, M, y + 16, titleWidth, { size: 18, color: C.ink, font: "serif" });
+    page.links.forEach((href, i) => { y = text(els, linkLabel(href, page.linkLabels?.[i]), M, y + 10, titleWidth, { size: 14, color: C.gold, href: safeHref(href) }); });
+    if (media.length) mediaCells(els, media, 830, 190, 520, 500, true);
     footer(els, index, total);
   } else if (page.kind === "gallery") {
     const top = header(els, page);
-    collage(page.images.length, M, top, W - M * 2, H - 80 - top).forEach((s, i) => {
-      const img = page.images[i];
-      if (img) {
-        const showCaption = page.section === "family" && img.label !== "Family reference";
-        const captionHeight = showCaption ? lineCount(img.label, s.w, 14) * 14 * LH + 6 : 0;
-        imageCell(els, s.x, s.y, s.w, s.h - captionHeight, img.src, img.label);
-        if (showCaption) text(els, img.label, s.x, s.y + s.h - captionHeight + 5, s.w, { size: 14, color: C.soft, align: "center" });
-      }
-    });
+    const media = pageMedia(page);
+    const hasText = page.lines.length > 0 || page.links.length > 0;
+    const contentBand = hasText ? 220 : 0;
+    mediaCells(els, media, M, top, W - M * 2, H - 80 - top - contentBand, true);
+    if (hasText) {
+      let y = H - 62 - contentBand;
+      const textWidth = page.links.length ? 780 : W - M * 2;
+      page.lines.forEach((value) => { y = text(els, value, M, y, textWidth, { size: 15, color: C.ink }) + 5; });
+      page.links.forEach((href, i) => {
+        const x = page.lines.length ? 820 : M;
+        text(els, linkLabel(href, page.linkLabels?.[i]), x, H - 62 - contentBand + i * 22, page.lines.length ? 530 : W - M * 2, { size: 13, color: C.gold, href: safeHref(href) });
+      });
+    }
     footer(els, index, total);
   } else if (page.kind === "details") {
-    let y = header(els, page) + 10;
-    const w = W - M * 2 - 160;
+    const top = header(els, page) + 10;
+    let y = top;
+    const media = pageMedia(page);
+    const w = media.length ? 700 : W - M * 2 - 160;
     if (page.links.length) {
       page.links.forEach((l, i) => {
         els.push({ type: "text", text: String(i + 1).padStart(2, "0"), x: M, y, w: 60, h: 18 * LH, size: 15, color: C.gold });
-        y = text(els, page.linkLabels?.[i] || l, M + 70, y, w, { size: 20, color: safeHref(l) ? "#6B5232" : C.ink, href: safeHref(l) });
+        y = text(els, linkLabel(l, page.linkLabels?.[i]), M + 70, y, w, { size: 20, color: safeHref(l) ? "#6B5232" : C.ink, href: safeHref(l) });
         els.push({ type: "line", x: M + 70, y: y + 14, x2: M + 70 + w, y2: y + 14, color: C.rule, width: 1 });
         y += 30;
       });
     }
     for (const l of page.lines) y = text(els, l, M, y, w, { size: 22, color: C.ink, font: "serif" }) + 16;
+    if (media.length) mediaCells(els, media, 840, top, 510, H - 170 - top, true);
     footer(els, index, total);
   } else if (page.kind === "family") {
     const top = header(els, page);
-    const bottom = H - 80;
+    const media = pageMedia(page);
+    const hasSupplemental = media.length > 0 || page.lines.length > 0 || page.links.length > 0;
+    const bottom = H - (hasSupplemental ? 235 : 80);
     const sx = M, sw = 280, sh = 150;
     const sy = top + (bottom - top - sh) / 2;
     const ax = sx + sw;
@@ -195,6 +279,12 @@ export function buildMoodboardScene(page: MoodboardPage, index: number, total: n
       ty = text(els, p.name || "Name not provided", x + 12, ty, tw, { size: 20, color: C.ink, font: "serif", align: "center" });
       ty = text(els, (p.relationship || "Relationship not specified").toUpperCase(), x + 12, ty + 2, tw, { size: 13, color: C.soft, align: "center" });
       if (p.mustCapture) text(els, "MUST CAPTURE", x + 12, ty + 2, tw, { size: 11, color: C.gold, align: "center", bold: true });
+    }
+    if (hasSupplemental) {
+      if (media.length) mediaCells(els, media, M, H - 220, 600, 150, true);
+      let y = H - 215;
+      page.lines.forEach((value) => { y = text(els, value, 730, y, 620, { size: 14, color: C.ink }) + 5; });
+      page.links.forEach((href, i) => text(els, linkLabel(href, page.linkLabels?.[i]), 730, y + i * 18, 620, { size: 12, color: C.gold, href: safeHref(href) }));
     }
     footer(els, index, total);
   }

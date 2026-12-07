@@ -10,6 +10,7 @@ import type {
   MoodboardEditAuditEntry,
   MoodboardEditPatch,
   MoodboardEditState,
+  MoodboardDocument,
 } from "./types.ts";
 import { EMPTY_MOODBOARD_EDIT_STATE } from "./corrections.ts";
 
@@ -78,6 +79,7 @@ export async function saveMoodboardEditState(
   patches: MoodboardEditPatch[],
   auditEntries: MoodboardEditAuditEntry[],
   derivedTextOverrides?: MoodboardEditState["derivedTextOverrides"],
+  workingDocument?: MoodboardDocument | null,
 ): Promise<MoodboardEditState> {
   const user = requireAdminIdentity();
   const editRef = correctionsRef(submissionId);
@@ -95,11 +97,17 @@ export async function saveMoodboardEditState(
       throw new Error("This moodboard changed in another tab. Reload it before saving your edits.");
     }
 
+    const currentData = snapshot.exists() ? snapshot.data() : {};
     const next: MoodboardEditState = {
       schemaVersion: 1,
       revision: currentRevision + 1,
       patches,
       ...(derivedTextOverrides ? { derivedTextOverrides } : {}),
+      ...(workingDocument !== undefined
+        ? { workingDocument }
+        : currentData.workingDocument !== undefined
+          ? { workingDocument: currentData.workingDocument as MoodboardDocument | null }
+          : {}),
       updatedAt,
       updatedByUid: user.uid,
       ...(user.email ? { updatedByEmail: user.email } : {}),

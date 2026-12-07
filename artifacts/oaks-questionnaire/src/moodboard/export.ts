@@ -69,16 +69,15 @@ async function loadOriginalImage(src: string, idToken?: string): Promise<ExportI
     const image = new Image();
     image.src = objectUrl;
     await image.decode();
-    // Keep original PNG/JPEG bytes and original dimensions: no thumbnail, resizing or lossy recompression.
-    if (blob.type === "image/jpeg" || blob.type === "image/png") {
-      return { data: `data:${blob.type};base64,${base64(await blob.arrayBuffer())}`, width: image.naturalWidth, height: image.naturalHeight, format: blob.type === "image/png" ? "PNG" : "JPEG" };
-    }
+    // Flatten all supported source formats to JPEG so PDF/PPTX use consistent, widely compatible media.
     const canvas = document.createElement("canvas");
     canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("This browser cannot prepare this image.");
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(image, 0, 0);
-    return { data: canvas.toDataURL("image/png"), width: image.naturalWidth, height: image.naturalHeight, format: "PNG" };
+    return { data: canvas.toDataURL("image/jpeg", 0.92), width: image.naturalWidth, height: image.naturalHeight, format: "JPEG" };
   } finally { URL.revokeObjectURL(objectUrl); }
 }
 

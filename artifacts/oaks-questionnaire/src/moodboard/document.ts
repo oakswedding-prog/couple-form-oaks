@@ -62,7 +62,7 @@ export function buildMoodboardDocument(submission: SubmissionRecord): MoodboardD
     pageOccurrences.set(stableKey, occurrence + 1);
     pages.push({
       id: `moodboard-${stableHash(stableKey)}-${occurrence + 1}`,
-      section, kind, title: heading, subtitle: "", images: [], lines: [], links: [], people: [], ...extra,
+      section, kind, title: heading, subtitle: "", images: [], videos: [], lines: [], links: [], people: [], ...extra,
     });
   };
   page("cover", "cover", title, { subtitle: "Wedding Visual Moodboard", lines: [submission.weddingDate || a.weddingDate || ""].filter(Boolean) }, "cover");
@@ -210,5 +210,6 @@ export function buildMoodboardDocument(submission: SubmissionRecord): MoodboardD
     addContent("family", "Shared family references", family.legacyTreePhotoUrl ? [family.legacyTreePhotoUrl] : [], [], family.legacyTreeNotes, "", "family:shared-references");
   }
   const imageCount = pages.reduce((n, p) => n + p.images.length + p.people.filter(m => m.photoUrl).length, 0);
-  return { title, filename: `OAKS_Wedding_Moodboard_${p1}_${p2}`.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_"), pages, imageCount, personCount: total };
+  const videoCount = pages.reduce((n, p) => n + (p.videos?.length || 0), 0);
+  return { title, filename: `OAKS_Wedding_Moodboard_${p1}_${p2}`.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_"), pages, imageCount, videoCount, personCount: total };
 }

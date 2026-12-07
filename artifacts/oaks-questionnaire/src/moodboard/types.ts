@@ -1,7 +1,24 @@
 import type { FamilyMember } from "../types/questionnaire.ts";
 
 export type MoodboardSection = "cover" | "decor" | "wardrobe" | "inspiration" | "family";
-export interface MoodboardImage { id: string; src: string; label: string }
+export interface MoodboardImage {
+  id: string;
+  src: string;
+  label: string;
+  /** True only for media uploaded by an admin for this moodboard. */
+  adminUploaded?: boolean;
+}
+export interface MoodboardVideo {
+  id: string;
+  label: string;
+  sourceType: "link" | "upload";
+  /** External share URL, or the private Storage path for an uploaded MP4. */
+  src: string;
+  /** Poster image path/URL rendered in the preview and static exports. */
+  posterSrc?: string;
+  adminUploaded?: boolean;
+  posterAdminUploaded?: boolean;
+}
 export interface MoodboardPerson extends FamilyMember {
   group: "Parents" | "Grandparents" | "Siblings" | "Family & friends" | "Relationship not specified";
 }
@@ -12,6 +29,7 @@ export interface MoodboardPage {
   title: string;
   subtitle: string;
   images: MoodboardImage[];
+  videos: MoodboardVideo[];
   lines: string[];
   links: string[];
   /** Display fragments for unusually long links; hyperlinks still point to the full submitted URL. */
@@ -26,6 +44,7 @@ export interface MoodboardDocument {
   filename: string;
   pages: MoodboardPage[];
   imageCount: number;
+  videoCount: number;
   personCount: number;
 }
 
@@ -54,6 +73,8 @@ export interface MoodboardEditState {
     cheatSheet?: string;
     editorialBrief?: string;
   };
+  /** Admin-only moodboard snapshot. Submitted answers remain the reset source. */
+  workingDocument?: MoodboardDocument | null;
   updatedAt?: string;
   updatedByUid?: string;
   updatedByEmail?: string;
@@ -84,7 +105,7 @@ export interface SceneText extends SceneBox {
   bold?: boolean; href?: string;
 }
 export interface SceneImage extends SceneBox {
-  type: "image"; src: string; label: string;
+  type: "image"; src: string; label: string; href?: string; isVideo?: boolean;
 }
 export interface SceneRect extends SceneBox { type: "rect"; fill: string; stroke?: string; radius?: number }
 export interface SceneLine { type: "line"; x: number; y: number; x2: number; y2: number; color: string; width: number }

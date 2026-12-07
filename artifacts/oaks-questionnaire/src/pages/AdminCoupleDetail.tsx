@@ -83,7 +83,7 @@ import {
   ReferenceLinksList,
 } from "../components/MediaGallery.tsx";
 
-const MoodboardView = lazy(() => import("../moodboard/MoodboardView.tsx").then(m => ({ default: m.MoodboardView })));
+const MoodboardView = lazy(() => import("../moodboard/EditableMoodboardView.tsx").then(m => ({ default: m.EditableMoodboardView })));
 
 interface AdminCoupleDetailProps {
   submissionId: string;
