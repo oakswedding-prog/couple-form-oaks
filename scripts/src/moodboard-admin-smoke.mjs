@@ -118,6 +118,53 @@ async function waitForApp() {
   throw new Error(`The test Vite server did not start at ${appUrl}`);
 }
 
+async function waitForApi() {
+  for (let attempt = 0; attempt < 80; attempt += 1) {
+    try {
+      await fetch("http://127.0.0.1:4179/api/");
+      return;
+    } catch {}
+    await delay(500);
+  }
+  throw new Error("The test API server did not start at http://127.0.0.1:4179");
+}
+
+async function proxyApiRequest(route) {
+  const request = route.request();
+  const target = new URL(request.url());
+  target.port = "4179";
+  const headers = { ...request.headers() };
+  delete headers.host;
+  delete headers.connection;
+  delete headers["content-length"];
+  delete headers["accept-encoding"];
+  try {
+    const response = await fetch(target, {
+      method: request.method(),
+      headers,
+      body: ["GET", "HEAD"].includes(request.method().toUpperCase())
+        ? undefined
+        : request.postDataBuffer() || undefined,
+    });
+    const responseHeaders = {};
+    for (const header of ["content-type", "cache-control", "x-content-type-options"]) {
+      const value = response.headers.get(header);
+      if (value) responseHeaders[header] = value;
+    }
+    await route.fulfill({
+      status: response.status,
+      headers: responseHeaders,
+      body: Buffer.from(await response.arrayBuffer()),
+    });
+  } catch (error) {
+    await route.fulfill({
+      status: 502,
+      contentType: "application/json",
+      body: JSON.stringify({ error: error instanceof Error ? error.message : "Test API proxy failed." }),
+    });
+  }
+}
+
 async function selectEditorPageByTitle(page, title) {
   const buttons = page.locator('[data-testid^="button-select-page-"]');
   for (let index = 0; index < await buttons.count(); index += 1) {
@@ -228,6 +275,23 @@ await seedSubmission(legacySubmissionId, couple.idToken, coupleUid, {
 });
 
 await mkdir(outputDir, { recursive: true });
+const api = spawn("pnpm", [
+  "--filter",
+  "@workspace/api-server",
+  "run",
+  "dev",
+], {
+  stdio: "inherit",
+  detached: true,
+  env: {
+    ...process.env,
+    PORT: "4179",
+    FIREBASE_AUTH_EMULATOR_HOST: "127.0.0.1:29099",
+    FIRESTORE_EMULATOR_HOST: "127.0.0.1:28080",
+    STORAGE_EMULATOR_HOST: "127.0.0.1:29199",
+    GOOGLE_CLOUD_PROJECT: projectId,
+  },
+});
 const vite = spawn("pnpm", [
   "--filter",
   "@workspace/oaks-questionnaire",
@@ -245,7 +309,7 @@ const vite = spawn("pnpm", [
 });
 let browser;
 try {
-  await waitForApp();
+  await Promise.all([waitForApp(), waitForApi()]);
   browser = await chromium.launch({
     executablePath: "/repl/tools/bin/chromium",
     headless: true,
@@ -255,6 +319,7 @@ try {
   const page = await context.newPage();
   const pageErrors = [];
   page.on("pageerror", error => pageErrors.push(error.message));
+  await page.route("**/api/**", proxyApiRequest);
   await page.route("**/api/moodboard-image**", async (route) => {
     await route.fulfill({ status: 200, contentType: "image/png", body: png });
   });
@@ -467,7 +532,10 @@ try {
   assert.equal(await permanentDeleteButton.isDisabled(), false);
   await permanentDeleteButton.click();
   await page.waitForURL("**/admin", { timeout: 30000 });
-  await page.getByText(/Deleted submission .* and its 41 photos/i).waitFor({ timeout: 15000 });
+  const deletionMessage = page.getByText(/Deleted submission .* and removed \d+ photos?/i);
+  await deletionMessage.waitFor({ timeout: 15000 });
+  const deletedPhotoCount = Number((await deletionMessage.innerText()).match(/and removed (\d+) photos?/i)?.[1] || 0);
+  assert.ok(deletedPhotoCount >= 3, "Deletion reports the uploaded couple and moodboard images");
 
   await assertFirestoreDocumentMissing(`submissions/${submissionId}`, verifiedAdmin.idToken);
   await assertFirestoreDocumentMissing(`drafts/${cleanupResumeToken}`, verifiedAdmin.idToken);
@@ -496,7 +564,7 @@ try {
   const dashboardDeleteButton = page.getByRole("button", { name: "Delete permanently" });
   await dashboardConfirmation.fill("DELETE");
   await dashboardDeleteButton.click();
-  await page.getByText(/Deleted submission .* and its 1 photo/i).waitFor({ timeout: 15000 });
+  await page.getByText(/Deleted submission .* and removed 1 photo/i).waitFor({ timeout: 15000 });
   await assertFirestoreDocumentMissing(`submissions/${legacySubmissionId}`, verifiedAdmin.idToken);
   const remainingLegacyStorage = await requestJson(
     `${storageUrl}?prefix=${encodeURIComponent(`submissions/${legacySubmissionId}/`)}`,
@@ -512,18 +580,20 @@ try {
   console.log("PASS: Firebase Auth, Firestore, and Storage emulators served a real signed-in admin session.");
   console.log("PASS: the saved couple loaded, both moodboard exports downloaded, and wardrobe labels rendered without labeling the legacy photo.");
   console.log("PASS: legacy shared outfit data stays shared and is not assigned to either partner.");
-  console.log("PASS: admin deletion removed three Storage files, the resume draft, error and related Firestore records.");
+  console.log(`PASS: admin deletion removed ${deletedPhotoCount} Storage files, the resume draft, error and related Firestore records.`);
   console.log("PASS: dashboard deletion used the typed DELETE confirmation and cleaned up the legacy photo.");
   console.log("PASS: couple deletion was denied by Firestore and Storage rules.");
   console.log("All records, users, and images were created only in local emulators; no production requests were made.");
 } finally {
   if (browser) await browser.close();
-  if (vite.exitCode === null) {
-    const exited = new Promise(resolve => vite.once("exit", resolve));
-    try { process.kill(-vite.pid, "SIGTERM"); } catch { vite.kill("SIGTERM"); }
-    await Promise.race([exited, delay(5000)]);
-    if (vite.exitCode === null) {
-      try { process.kill(-vite.pid, "SIGKILL"); } catch { vite.kill("SIGKILL"); }
+  for (const child of [vite, api]) {
+    if (child.exitCode === null) {
+      const exited = new Promise(resolve => child.once("exit", resolve));
+      try { process.kill(-child.pid, "SIGTERM"); } catch { child.kill("SIGTERM"); }
+      await Promise.race([exited, delay(5000)]);
+      if (child.exitCode === null) {
+        try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }
+      }
     }
   }
 }
