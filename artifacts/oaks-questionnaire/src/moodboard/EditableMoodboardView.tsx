@@ -9,7 +9,7 @@ import { SceneSvg } from "./MoodboardView.tsx";
 import { applyFamilyIdentityCorrections, applyMoodboardDocumentPatches, getNonConflictingMoodboardPatches } from "./corrections.ts";
 import { createMoodboardAuditEntry, saveMoodboardEditState } from "./store.ts";
 import { MoodboardDocumentEditor } from "./MoodboardDocumentEditor.tsx";
-import { cloneMoodboardDocument, isMoodboardDocumentOriginal, normalizeMoodboardDocument, validateMoodboardDocument, isSupportedVideoLink } from "./editableDocument.ts";
+import { addMoodboardImageWithContinuation, cloneMoodboardDocument, getMoodboardPageVisualLimit, isMoodboardDocumentOriginal, normalizeMoodboardDocument, validateMoodboardDocument, isSupportedVideoLink } from "./editableDocument.ts";
 import { uploadMoodboardImage, uploadMoodboardVideo, uploadMoodboardVideoPoster } from "./media.ts";
 import "./moodboard.css";
 
@@ -324,24 +324,97 @@ export function EditableMoodboardView({
     void persistDocument(original, "Reset entire moodboard", true).catch(() => undefined);
   };
 
-  const addPageContentImage = async (pageId: string, file: File, replaceImageId?: string) => {
-    const page = documentRef.current.pages.find((item) => item.id === pageId);
-    if (!page) throw new Error("This page is no longer available.");
-    const limit = page.kind === "gallery" ? 12 : 6;
-    if (!replaceImageId && page.images.length + page.videos.length >= limit) {
-      throw new Error(`This page already has ${limit} visual references. Add another page for more.`);
+  const addPageContentImage = async (
+    pageId: string,
+    files: File[],
+    replaceImageId?: string,
+  ): Promise<{ message: string; warning?: string }> => {
+    if (!files.length) throw new Error("Choose at least one image to add.");
+    if (replaceImageId && files.length !== 1) throw new Error("Choose one image when replacing an existing reference.");
+    if (!documentRef.current.pages.some((item) => item.id === pageId)) {
+      throw new Error("This page is no longer available.");
     }
     setMediaBusy(true);
-    setMediaProgress("Preparing image");
     try {
-      const uploaded = await uploadMoodboardImage(submission.id, file, file.name, (percent) => setMediaProgress(`Uploading image · ${percent}%`));
-      const current = documentRef.current;
-      const target = current.pages.find((item) => item.id === pageId);
-      if (!target) throw new Error("This page changed during upload. The media is retained with the submission for safety.");
-      const images = replaceImageId
-        ? target.images.map((image) => image.id === replaceImageId ? { ...uploaded, id: image.id, label: image.label } : image)
-        : [...target.images, uploaded];
-      commitDocument({ ...current, pages: current.pages.map((item) => item.id === pageId ? { ...target, images } : item) }, replaceImageId ? "Replace moodboard image" : "Add moodboard image");
+      if (replaceImageId) {
+        const file = files[0];
+        if (!file) throw new Error("Choose an image to replace this reference.");
+        setMediaProgress("Preparing replacement image");
+        const uploaded = await uploadMoodboardImage(
+          submission.id,
+          file,
+          file.name,
+          (percent) => setMediaProgress(`Uploading replacement · ${percent}%`),
+        );
+        const current = documentRef.current;
+        const target = current.pages.find((item) => item.id === pageId);
+        const existing = target?.images.find((image) => image.id === replaceImageId);
+        if (!target || !existing) {
+          throw new Error("This image changed during upload. The uploaded file is retained with the submission for safety.");
+        }
+        const images = target.images.map((image) =>
+          image.id === replaceImageId ? { ...uploaded, id: image.id, label: image.label } : image,
+        );
+        const nextDocument = {
+          ...current,
+          pages: current.pages.map((item) => item.id === pageId ? { ...target, images } : item),
+        };
+        validateMoodboardDocument(nextDocument);
+        commitDocument(nextDocument, "Replace moodboard image");
+        return { message: "Image replaced." };
+      }
+
+      const uploadedImages = [];
+      const failures: string[] = [];
+      for (const [index, file] of files.entries()) {
+        try {
+          setMediaProgress(`Preparing image ${index + 1} of ${files.length}`);
+          uploadedImages.push(await uploadMoodboardImage(
+            submission.id,
+            file,
+            file.name,
+            (percent) => setMediaProgress(`Uploading image ${index + 1} of ${files.length} · ${percent}%`),
+          ));
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : "upload failed";
+          failures.push(`${file.name || `Image ${index + 1}`}: ${reason}`);
+        }
+      }
+
+      if (!uploadedImages.length) {
+        const details = failures.slice(0, 3).join("; ");
+        const remaining = failures.length > 3 ? `; and ${failures.length - 3} more failed` : "";
+        throw new Error(`No images were added. ${details}${remaining}`);
+      }
+
+      let nextDocument = documentRef.current;
+      const addedByPage = new Map<string, number>();
+      const createdPageIds = new Set<string>();
+      let lastPageId = pageId;
+      for (const image of uploadedImages) {
+        const placed = addMoodboardImageWithContinuation(nextDocument, pageId, image);
+        nextDocument = placed.document;
+        lastPageId = placed.page.id;
+        addedByPage.set(placed.page.id, (addedByPage.get(placed.page.id) || 0) + 1);
+        if (placed.createdPage) createdPageIds.add(placed.page.id);
+      }
+      validateMoodboardDocument(nextDocument);
+      commitDocument(nextDocument, `Add ${uploadedImages.length} moodboard image${uploadedImages.length === 1 ? "" : "s"}`);
+      setSelectedPageId(lastPageId);
+
+      const additions = Array.from(addedByPage.entries()).map(([targetPageId, count]) => {
+        const target = nextDocument.pages.find((page) => page.id === targetPageId);
+        const location = targetPageId === pageId
+          ? "here"
+          : createdPageIds.has(targetPageId)
+            ? `to a new page: ${target?.title || "Untitled page"}`
+            : `to ${target?.title || "another page"}`;
+        return `${count} ${count === 1 ? "image" : "images"} added ${location}`;
+      });
+      const warning = failures.length
+        ? `${failures.length} image${failures.length === 1 ? "" : "s"} could not be added: ${failures.slice(0, 3).join("; ")}${failures.length > 3 ? `; and ${failures.length - 3} more` : ""}`
+        : undefined;
+      return { message: additions.join(", ") + ".", ...(warning ? { warning } : {}) };
     } finally {
       setMediaBusy(false);
       setMediaProgress("");
@@ -371,7 +444,7 @@ export function EditableMoodboardView({
   const addVideoLink = async (pageId: string, url: string, label: string, posterFile?: File) => {
     if (!isSupportedVideoLink(url)) throw new Error("Use a secure YouTube, Vimeo, Google Drive, or Instagram link.");
     const page = documentRef.current.pages.find((item) => item.id === pageId);
-    const limit = page?.kind === "gallery" ? 12 : 6;
+    const limit = page ? getMoodboardPageVisualLimit(page.kind) : 0;
     if (!page || page.images.length + page.videos.length >= limit) throw new Error(`This page already has ${limit} visual references. Add another page for more.`);
     setMediaBusy(true);
     setMediaProgress(posterFile ? "Preparing video poster" : "Adding video link");
@@ -399,7 +472,7 @@ export function EditableMoodboardView({
 
   const uploadVideo = async (pageId: string, file: File, label: string) => {
     const page = documentRef.current.pages.find((item) => item.id === pageId);
-    const limit = page?.kind === "gallery" ? 12 : 6;
+    const limit = page ? getMoodboardPageVisualLimit(page.kind) : 0;
     if (!page || page.images.length + page.videos.length >= limit) throw new Error(`This page already has ${limit} visual references. Add another page for more.`);
     setMediaBusy(true);
     setMediaProgress("Preparing video");

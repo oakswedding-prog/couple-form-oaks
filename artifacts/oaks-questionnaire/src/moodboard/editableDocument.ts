@@ -55,9 +55,136 @@ export function duplicateMoodboardPage(page: MoodboardPage): MoodboardPage {
   const copy = JSON.parse(JSON.stringify(page)) as MoodboardPage;
   copy.id = `custom-${crypto.randomUUID()}`;
   copy.title = `${page.title} — Copy`;
+  delete copy.continuationOf;
+  delete copy.continuationIndex;
   copy.images = copy.images.map((image) => ({ ...image, id: `image-${crypto.randomUUID()}` }));
   copy.videos = copy.videos.map((video) => ({ ...video, id: `video-${crypto.randomUUID()}` }));
   return copy;
+}
+
+export function getMoodboardPageVisualLimit(kind: MoodboardPage["kind"]): number {
+  return kind === "gallery" ? 12 : 6;
+}
+
+function continuationPages(document: MoodboardDocument, source: MoodboardPage): MoodboardPage[] {
+  const rootId = source.continuationOf || source.id;
+  return document.pages.filter((page) =>
+    page.kind === source.kind
+    && page.section === source.section
+    && (page.id === rootId || page.continuationOf === rootId),
+  );
+}
+
+export function findMoodboardContinuationTarget(
+  document: MoodboardDocument,
+  sourcePageId: string,
+): MoodboardPage | null {
+  const source = document.pages.find((page) => page.id === sourcePageId);
+  if (!source) return null;
+  const pages = continuationPages(document, source);
+  const sourceIndex = pages.findIndex((page) => page.id === sourcePageId);
+  if (sourceIndex < 0) return null;
+  return pages.slice(sourceIndex).find((page) =>
+    page.images.length + page.videos.length < getMoodboardPageVisualLimit(page.kind),
+  ) || null;
+}
+
+export function appendMoodboardContinuationPage(
+  document: MoodboardDocument,
+  sourcePageId: string,
+): { document: MoodboardDocument; page: MoodboardPage } {
+  const source = document.pages.find((page) => page.id === sourcePageId);
+  if (!source) throw new Error("This page is no longer available.");
+  if (document.pages.length >= MAX_PAGES) {
+    throw new Error(`This moodboard has reached its ${MAX_PAGES}-page safety limit. Delete an unused page to continue.`);
+  }
+
+  const rootId = source.continuationOf || source.id;
+  const group = continuationPages(document, source);
+  const root = group.find((page) => page.id === rootId) || source;
+  const continuationIndex = Math.max(
+    1,
+    ...group.map((page) => page.continuationIndex || (page.id === rootId ? 1 : 1)),
+  ) + 1;
+  const page: MoodboardPage = {
+    ...source,
+    id: `admin-page-${crypto.randomUUID()}`,
+    title: `${root.title || source.title || "Untitled page"} (${continuationIndex})`,
+    continuationOf: rootId,
+    continuationIndex,
+    images: [],
+    videos: [],
+    lines: [],
+    links: [],
+    linkLabels: [],
+    people: [],
+  };
+  const insertAfter = Math.max(...group.map((item) => document.pages.findIndex((page) => page.id === item.id)));
+  const pages = [
+    ...document.pages.slice(0, insertAfter + 1),
+    page,
+    ...document.pages.slice(insertAfter + 1),
+  ];
+  return { document: normalizeMoodboardDocument({ ...document, pages }), page };
+}
+
+export function addMoodboardImageWithContinuation(
+  document: MoodboardDocument,
+  sourcePageId: string,
+  image: MoodboardPage["images"][number],
+): { document: MoodboardDocument; page: MoodboardPage; createdPage: boolean } {
+  let nextDocument = document;
+  let target = findMoodboardContinuationTarget(nextDocument, sourcePageId);
+  let createdPage = false;
+  if (!target) {
+    const continuation = appendMoodboardContinuationPage(nextDocument, sourcePageId);
+    nextDocument = continuation.document;
+    target = continuation.page;
+    createdPage = true;
+  }
+
+  if (nextDocument.pages.some((page) => page.images.some((existing) => existing.id === image.id))) {
+    throw new Error("This image is already on the moodboard.");
+  }
+  const pages = nextDocument.pages.map((page) =>
+    page.id === target?.id ? { ...page, images: [...page.images, image] } : page,
+  );
+  const updated = normalizeMoodboardDocument({ ...nextDocument, pages });
+  validateMoodboardDocument(updated);
+  const updatedPage = updated.pages.find((page) => page.id === target?.id);
+  if (!updatedPage) throw new Error("The destination page could not be found.");
+  return { document: updated, page: updatedPage, createdPage };
+}
+
+export function moveMoodboardImageToPage(
+  document: MoodboardDocument,
+  sourcePageId: string,
+  imageId: string,
+  targetPageId: string,
+): MoodboardDocument {
+  if (sourcePageId === targetPageId) return document;
+  const source = document.pages.find((page) => page.id === sourcePageId);
+  const target = document.pages.find((page) => page.id === targetPageId);
+  if (!source || !target) throw new Error("Choose a page that still exists.");
+  if (source.kind !== target.kind || source.section !== target.section) {
+    throw new Error("Images can only move to another page in the same section and layout.");
+  }
+  if (target.images.length + target.videos.length >= getMoodboardPageVisualLimit(target.kind)) {
+    throw new Error("That page is full. Choose another page or add a continuation page.");
+  }
+  const image = source.images.find((item) => item.id === imageId);
+  if (!image) throw new Error("This image is no longer on the page.");
+
+  const updated = normalizeMoodboardDocument({
+    ...document,
+    pages: document.pages.map((page) => {
+      if (page.id === sourcePageId) return { ...page, images: page.images.filter((item) => item.id !== imageId) };
+      if (page.id === targetPageId) return { ...page, images: [...page.images, image] };
+      return page;
+    }),
+  });
+  validateMoodboardDocument(updated);
+  return updated;
 }
 
 export function moveMoodboardPage(
@@ -86,9 +213,9 @@ export function validateMoodboardDocument(document: MoodboardDocument): void {
     if (page.links.length > MAX_LINKS_PER_PAGE) throw new Error(`A page can contain up to ${MAX_LINKS_PER_PAGE} links.`);
     if (page.images.length + page.videos.length > 12) throw new Error("A page can contain up to 12 visual references. Add another page for more.");
     if (page.lines.length > MAX_LINES_PER_PAGE) throw new Error(`A page can contain up to ${MAX_LINES_PER_PAGE} text blocks. Add a details page for more.`);
-    const visualLimit = page.kind === "gallery" ? 12 : 6;
+    const visualLimit = getMoodboardPageVisualLimit(page.kind);
     if (page.images.length + page.videos.length > visualLimit) {
-      throw new Error(`This page layout supports up to ${visualLimit} visual references. Add another gallery page for more.`);
+      throw new Error(`This page layout supports up to ${visualLimit} visual references. Continue on a new page to add more.`);
     }
     if (page.people.length > 6) throw new Error("A family page supports up to 6 people. Add another family page for more.");
 

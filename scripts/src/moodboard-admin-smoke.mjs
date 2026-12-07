@@ -118,6 +118,23 @@ async function waitForApp() {
   throw new Error(`The test Vite server did not start at ${appUrl}`);
 }
 
+async function selectEditorPageByTitle(page, title) {
+  const buttons = page.locator('[data-testid^="button-select-page-"]');
+  for (let index = 0; index < await buttons.count(); index += 1) {
+    const button = buttons.nth(index);
+    const lines = (await button.innerText()).split("\n").map((line) => line.trim()).filter(Boolean);
+    if (lines.at(-1) === title) {
+      await button.click();
+      return;
+    }
+  }
+  throw new Error(`Moodboard editor page not found: ${title}`);
+}
+
+async function waitForMoodboardSaved(page) {
+  await page.getByTestId("status-moodboard-save").getByText("All changes saved", { exact: true }).waitFor({ timeout: 60000 });
+}
+
 const adminAllowlist = await readFile("artifacts/oaks-questionnaire/src/lib/adminAllowlist.ts", "utf8");
 const adminEmail = adminAllowlist.match(/"([^"]+@[^"]+)"/)?.[1];
 assert.ok(adminEmail, "No built-in admin address was found for emulator authentication");
@@ -238,6 +255,9 @@ try {
   const page = await context.newPage();
   const pageErrors = [];
   page.on("pageerror", error => pageErrors.push(error.message));
+  await page.route("**/api/moodboard-image**", async (route) => {
+    await route.fulfill({ status: 200, contentType: "image/png", body: png });
+  });
   page.on("response", response => {
     if (response.status() >= 400) console.error("Browser HTTP error:", response.status(), response.url());
   });
@@ -265,7 +285,100 @@ try {
     throw error;
   }
   await page.getByTestId("tab-moodboard").click();
-  await page.getByTestId("moodboard-view").waitFor();
+  await page.getByTestId("editable-moodboard-view").waitFor();
+
+  await page.getByTestId("button-moodboard-edit").click();
+  await page.getByTestId("moodboard-document-editor").waitFor();
+  await page.getByTestId("button-add-moodboard-page").click();
+  const selectedPageButton = page.locator('[data-testid^="button-select-page-"][aria-current="page"]');
+  const sourcePageTitle = (await selectedPageButton.innerText()).split("\n").map((line) => line.trim()).filter(Boolean).at(-1);
+  assert.ok(sourcePageTitle, "The new gallery page is selected");
+
+  const batchFiles = Array.from({ length: 25 }, (_, index) => ({
+    name: `continuation-${index + 1}.png`,
+    mimeType: "image/png",
+    buffer: png,
+  }));
+  await page.getByTestId("input-upload-image").setInputFiles(batchFiles);
+  const firstBatchSummary = page.getByTestId("text-moodboard-media-success");
+  await firstBatchSummary.waitFor({ timeout: 120000 });
+  const firstBatchText = await firstBatchSummary.innerText();
+  assert.match(firstBatchText, /12 images added here/);
+  assert.match(firstBatchText, /12 images added to a new page: .*\(2\)/);
+  assert.match(firstBatchText, /1 image added to a new page: .*\(3\)/);
+  await waitForMoodboardSaved(page);
+  await selectEditorPageByTitle(page, `${sourcePageTitle} (3)`);
+  await page.getByTestId("input-upload-image").setInputFiles(
+    Array.from({ length: 11 }, (_, index) => ({
+      name: `fill-continuation-${index + 1}.png`,
+      mimeType: "image/png",
+      buffer: png,
+    })),
+  );
+  const fillPageSummary = page.getByTestId("text-moodboard-media-success");
+  await fillPageSummary.waitFor({ timeout: 120000 });
+  assert.match(await fillPageSummary.innerText(), /11 images added here/);
+  await waitForMoodboardSaved(page);
+  await page.getByText("This page is full. Add to a new page?", { exact: true }).waitFor();
+  await page.getByTestId("input-upload-image").setInputFiles({
+    name: "overflow-to-new-page.png",
+    mimeType: "image/png",
+    buffer: png,
+  });
+  const overflowSummary = page.getByTestId("text-moodboard-media-success");
+  await overflowSummary.waitFor({ timeout: 120000 });
+  assert.match(await overflowSummary.innerText(), /1 image added to a new page/);
+  await waitForMoodboardSaved(page);
+
+  await selectEditorPageByTitle(page, `${sourcePageTitle} (3)`);
+  await page.getByTestId("button-add-continuation-page").click();
+  await selectEditorPageByTitle(page, `${sourcePageTitle} (5)`);
+  await waitForMoodboardSaved(page);
+
+  await selectEditorPageByTitle(page, sourcePageTitle);
+  const firstOriginalImageCard = page.locator('[data-testid^="card-moodboard-image-"]').first();
+  page.once("dialog", (dialog) => dialog.accept());
+  await firstOriginalImageCard.locator('button[data-testid^="button-delete-image-"]').click();
+  await waitForMoodboardSaved(page);
+
+  await selectEditorPageByTitle(page, `${sourcePageTitle} (4)`);
+  const moveSelector = page.locator('[data-testid^="select-move-image-"]').first();
+  await moveSelector.selectOption({ label: sourcePageTitle });
+  const moveSummary = page.getByTestId("text-moodboard-media-success");
+  await moveSummary.waitFor();
+  assert.equal(await moveSummary.innerText(), "Image moved to the selected page.");
+  await waitForMoodboardSaved(page);
+
+  await selectEditorPageByTitle(page, `${sourcePageTitle} (4)`);
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByTestId(/^button-delete-page-/).click();
+  await waitForMoodboardSaved(page);
+  await selectEditorPageByTitle(page, `${sourcePageTitle} (5)`);
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByTestId(/^button-delete-page-/).click();
+  await waitForMoodboardSaved(page);
+
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.getByTestId("tab-moodboard").waitFor();
+  await page.getByTestId("tab-moodboard").click();
+  await page.getByTestId("button-moodboard-edit").click();
+  await selectEditorPageByTitle(page, `${sourcePageTitle} (2)`);
+  await selectEditorPageByTitle(page, `${sourcePageTitle} (3)`);
+  await assert.rejects(selectEditorPageByTitle(page, `${sourcePageTitle} (4)`), /not found/);
+  await selectEditorPageByTitle(page, `${sourcePageTitle} (2)`);
+  const continuationImageCard = page.locator('[data-testid^="card-moodboard-image-"]').first();
+  await continuationImageCard.locator('input[data-testid^="input-image-caption-"]').fill("Saved continuation caption");
+  await continuationImageCard.locator('button[data-testid^="button-save-image-"]').click();
+  await waitForMoodboardSaved(page);
+  const replaceInput = page.locator('[data-testid^="input-replace-image-"]').first();
+  await replaceInput.setInputFiles({
+    name: "replacement-reference.png",
+    mimeType: "image/png",
+    buffer: png,
+  });
+  await page.getByTestId("text-moodboard-media-success").getByText("Image replaced.", { exact: true }).waitFor({ timeout: 120000 });
+  await waitForMoodboardSaved(page);
+  await page.getByTestId("button-moodboard-done").click();
 
   for (const format of ["pdf", "pptx"]) {
     const downloadPromise = page.waitForEvent("download", { timeout: 120000 });
@@ -290,7 +403,7 @@ try {
   await page.getByTestId("tab-moodboard").click();
   await page.getByTestId("button-section-wardrobe").click();
   await page.getByTestId("button-next-page").click();
-  const legacyWardrobeText = await page.locator('[data-testid="moodboard-view"] svg text').allTextContents();
+  const legacyWardrobeText = await page.locator('[data-testid="editable-moodboard-view"] svg text').allTextContents();
   assert.ok(legacyWardrobeText.some(text => /Wedding outfit references/i.test(text)),
     "A saved legacy shared wardrobe stays in a shared board without guessed ownership");
 
@@ -354,7 +467,7 @@ try {
   assert.equal(await permanentDeleteButton.isDisabled(), false);
   await permanentDeleteButton.click();
   await page.waitForURL("**/admin", { timeout: 30000 });
-  await page.getByText(/Deleted submission .* and its 3 photos/i).waitFor({ timeout: 15000 });
+  await page.getByText(/Deleted submission .* and its 41 photos/i).waitFor({ timeout: 15000 });
 
   await assertFirestoreDocumentMissing(`submissions/${submissionId}`, verifiedAdmin.idToken);
   await assertFirestoreDocumentMissing(`drafts/${cleanupResumeToken}`, verifiedAdmin.idToken);

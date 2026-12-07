@@ -6,10 +6,15 @@ import type { QuestionnaireAnswers, SubmissionRecord } from "../types/questionna
 import { buildMoodboardDocument } from "../moodboard/document.ts";
 import { buildMoodboardScene } from "../moodboard/layout.ts";
 import {
+  addMoodboardImageWithContinuation,
+  appendMoodboardContinuationPage,
   createBlankMoodboardPage,
   duplicateMoodboardPage,
+  findMoodboardContinuationTarget,
+  getMoodboardPageVisualLimit,
   isMoodboardDocumentOriginal,
   isSupportedVideoLink,
+  moveMoodboardImageToPage,
   moveMoodboardPage,
   normalizeMoodboardDocument,
   validateMoodboardDocument,
@@ -76,6 +81,156 @@ test("legacy pages normalize missing video arrays and new pages can be moved saf
   validateMoodboardDocument(withPage);
   const moved = moveMoodboardPage(withPage, page.id, -1);
   assert.equal(moved.pages.at(-2)?.id, page.id);
+});
+
+test("image overflow creates ordered same-layout pages and distributes a 25-image batch at page limits", () => {
+  const base = buildMoodboardDocument(makeSubmission());
+  const originalPage: MoodboardPage = {
+    ...base.pages[0],
+    id: "inspo-original",
+    kind: "gallery",
+    section: "inspiration",
+    title: "Inspo Pictures",
+    subtitle: "Images and captions",
+    images: Array.from({ length: 12 }, (_, index) => ({
+      id: `existing-${index + 1}`,
+      src: `https://images.example/${index + 1}.jpg`,
+      label: `Existing ${index + 1}`,
+    })),
+    videos: [],
+    lines: ["Keep this note on the source page."],
+    links: ["https://example.com/reference"],
+    linkLabels: ["Reference"],
+    people: [],
+  };
+  const fullDocument = normalizeMoodboardDocument({ ...base, pages: [originalPage] });
+  assert.equal(getMoodboardPageVisualLimit(originalPage.kind), 12);
+  assert.equal(findMoodboardContinuationTarget(fullDocument, originalPage.id), null);
+
+  const emptyContinuation = appendMoodboardContinuationPage(fullDocument, originalPage.id);
+  assert.equal(emptyContinuation.document.pages[1].title, "Inspo Pictures (2)");
+  assert.equal(emptyContinuation.page.section, originalPage.section);
+  assert.equal(emptyContinuation.page.kind, originalPage.kind);
+  assert.equal(emptyContinuation.page.subtitle, originalPage.subtitle);
+  assert.deepEqual(emptyContinuation.page.lines, []);
+  assert.deepEqual(emptyContinuation.page.links, []);
+  assert.deepEqual(emptyContinuation.page.people, []);
+
+  const firstBatchImage = { id: "batch-1", src: "https://images.example/batch-1.jpg", label: "Batch 1" };
+  const firstPlacement = addMoodboardImageWithContinuation(fullDocument, originalPage.id, firstBatchImage);
+  assert.equal(firstPlacement.page.title, "Inspo Pictures (2)");
+  assert.equal(firstPlacement.createdPage, true);
+  let document = firstPlacement.document;
+
+  for (let index = 2; index <= 25; index++) {
+    document = addMoodboardImageWithContinuation(document, originalPage.id, {
+      id: `batch-${index}`,
+      src: `https://images.example/batch-${index}.jpg`,
+      label: `Batch ${index}`,
+    }).document;
+  }
+
+  assert.equal(document.pages.length, 4);
+  assert.deepEqual(document.pages.map((page) => page.title), [
+    "Inspo Pictures",
+    "Inspo Pictures (2)",
+    "Inspo Pictures (3)",
+    "Inspo Pictures (4)",
+  ]);
+  assert.deepEqual(document.pages.map((page) => page.images.length), [12, 12, 12, 1]);
+  assert.deepEqual(document.pages[1].images.map((image) => image.id), Array.from({ length: 12 }, (_, index) => `batch-${index + 1}`));
+  assert.equal(document.pages[2].images[0].id, "batch-13");
+  assert.equal(document.pages[3].images[0].id, "batch-25");
+  assert.equal(findMoodboardContinuationTarget(document, originalPage.id)?.title, "Inspo Pictures (4)");
+  const exportedScenes = document.pages.map((page, index) => buildMoodboardScene(page, index, document.pages.length));
+  assert.equal(exportedScenes.length, 4);
+  assert.deepEqual(exportedScenes.map((scene) => scene.elements.filter((element) => element.type === "image").length), [12, 12, 12, 1]);
+  validateMoodboardDocument(document);
+});
+
+test("continuation pages preserve every supported layout and section without section-specific rules", () => {
+  const base = buildMoodboardDocument(makeSubmission());
+  const cases: Array<{ kind: MoodboardPage["kind"]; section: MoodboardPage["section"]; limit: number }> = [
+    { kind: "gallery", section: "decor", limit: 12 },
+    { kind: "gallery", section: "wardrobe", limit: 12 },
+    { kind: "gallery", section: "inspiration", limit: 12 },
+    { kind: "gallery", section: "family", limit: 12 },
+    { kind: "cover", section: "cover", limit: 6 },
+    { kind: "divider", section: "decor", limit: 6 },
+    { kind: "details", section: "wardrobe", limit: 6 },
+    { kind: "family", section: "family", limit: 6 },
+  ];
+
+  for (const { kind, section, limit } of cases) {
+    const source: MoodboardPage = {
+      ...base.pages[0],
+      id: `full-${kind}-${section}`,
+      kind,
+      section,
+      title: `${section} ${kind}`,
+      subtitle: "Continue this reference",
+      images: Array.from({ length: limit }, (_, index) => ({
+        id: `${kind}-${section}-${index}`,
+        src: `https://images.example/${kind}-${section}-${index}.jpg`,
+        label: "Existing reference",
+      })),
+      videos: [],
+      lines: [],
+      links: [],
+      linkLabels: [],
+      people: [],
+    };
+    const document = normalizeMoodboardDocument({ ...base, pages: [source] });
+    const placed = addMoodboardImageWithContinuation(document, source.id, {
+      id: `next-${kind}-${section}`,
+      src: "https://images.example/next.jpg",
+      label: "Next image",
+    });
+    assert.equal(placed.page.section, section);
+    assert.equal(placed.page.kind, kind);
+    assert.equal(placed.page.title, `${source.title} (2)`);
+    assert.equal(placed.page.images.length, 1);
+    assert.equal(placed.createdPage, true);
+    assert.equal(placed.document.pages[0].images.length, limit);
+    validateMoodboardDocument(placed.document);
+  }
+});
+
+test("images move only to a same-section, same-layout page with visual space", () => {
+  const base = buildMoodboardDocument(makeSubmission());
+  const source: MoodboardPage = {
+    ...base.pages[0],
+    id: "decor-source",
+    kind: "gallery",
+    section: "decor",
+    images: [{ id: "move-me", src: "https://images.example/move.jpg", label: "Move me" }],
+    videos: [],
+    people: [],
+  };
+  const target: MoodboardPage = {
+    ...source,
+    id: "decor-target",
+    title: "Decor references (2)",
+    continuationOf: source.id,
+    continuationIndex: 2,
+    images: [],
+  };
+  const document = normalizeMoodboardDocument({ ...base, pages: [source, target] });
+  const moved = moveMoodboardImageToPage(document, source.id, "move-me", target.id);
+  assert.equal(moved.pages[0].images.length, 0);
+  assert.equal(moved.pages[1].images[0].id, "move-me");
+
+  const fullTarget = { ...target, images: Array.from({ length: 12 }, (_, index) => ({
+    id: `target-${index}`,
+    src: `https://images.example/target-${index}.jpg`,
+    label: `Target ${index}`,
+  })) };
+  const fullDocument = normalizeMoodboardDocument({ ...base, pages: [source, fullTarget] });
+  assert.throws(() => moveMoodboardImageToPage(fullDocument, source.id, "move-me", fullTarget.id), /full/);
+
+  const otherSection = { ...target, id: "inspo-target", section: "inspiration" as const };
+  const mismatchedDocument = normalizeMoodboardDocument({ ...base, pages: [source, otherSection] });
+  assert.throws(() => moveMoodboardImageToPage(mismatchedDocument, source.id, "move-me", otherSection.id), /same section and layout/);
 });
 
 test("video links allow only supported secure providers", () => {

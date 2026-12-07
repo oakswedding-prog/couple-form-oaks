@@ -26,6 +26,16 @@ import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "
 import type { MoodboardDocument, MoodboardPage, MoodboardSection, MoodboardPerson } from "./types.ts";
 import { resolveMediaUrl } from "../lib/submissions.ts";
 import { familyGroup } from "./document.ts";
+import {
+  appendMoodboardContinuationPage,
+  getMoodboardPageVisualLimit,
+  moveMoodboardImageToPage,
+} from "./editableDocument.ts";
+
+interface MoodboardImageUploadResult {
+  message: string;
+  warning?: string;
+}
 
 export interface MoodboardDocumentEditorProps {
   document: MoodboardDocument;
@@ -39,7 +49,7 @@ export interface MoodboardDocumentEditorProps {
   canRedo: boolean;
   onSelectPage(pageId: string): void;
   onChange(nextDocument: MoodboardDocument, label: string): void;
-  onUploadImage(pageId: string, file: File, replaceImageId?: string): Promise<void>;
+  onUploadImage(pageId: string, files: File[], replaceImageId?: string): Promise<MoodboardImageUploadResult | void>;
   onUploadPersonPhoto(pageId: string, personId: string, file: File): Promise<void>;
   onAddVideoLink(pageId: string, url: string, label: string, posterFile?: File): Promise<void>;
   onUploadVideo(pageId: string, file: File, label: string): Promise<void>;
@@ -153,6 +163,7 @@ export function MoodboardDocumentEditor({
   const [videoLabel, setVideoLabel] = useState("");
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [mediaError, setMediaError] = useState("");
+  const [mediaMessage, setMediaMessage] = useState("");
   const [imageLabels, setImageLabels] = useState<Record<string, string>>({});
   const [imageSources, setImageSources] = useState<Record<string, string>>({});
   const [videoValues, setVideoValues] = useState<Record<string, { label: string; src: string; posterSrc: string }>>({});
@@ -171,8 +182,16 @@ export function MoodboardDocumentEditor({
   const noteLimit = currentPage?.kind === "details" || currentPage?.kind === "family" || currentPage?.kind === "divider" ? 1 : 3;
   const linkLimit = currentPage?.kind === "cover" || currentPage?.kind === "family" || currentPage?.kind === "divider" ? 3 : 5;
   const canAddPageLink = currentPage?.kind !== "details" || currentPage.lines.length === 0;
-  const mediaLimit = currentPage?.kind === "gallery" ? 12 : 6;
+  const mediaLimit = currentPage ? getMoodboardPageVisualLimit(currentPage.kind) : 6;
   const hasMediaSpace = Boolean(currentPage && currentPage.images.length + currentPage.videos.length < mediaLimit);
+  const moveTargets = currentPage
+    ? document.pages.filter((page) =>
+      page.id !== currentPage.id
+      && page.kind === currentPage.kind
+      && page.section === currentPage.section
+      && page.images.length + page.videos.length < getMoodboardPageVisualLimit(page.kind),
+    )
+    : [];
   const originalPage = originalDocument.pages.find((page) => page.id === currentPage?.id);
   const canResetCurrentPage = Boolean(
     originalPage && currentPage && JSON.stringify(originalPage) !== JSON.stringify(currentPage),
@@ -279,11 +298,26 @@ export function MoodboardDocumentEditor({
     onSelectPage(page.id);
   };
 
+  const addContinuationPage = () => {
+    try {
+      const continuation = appendMoodboardContinuationPage(document, currentPage.id);
+      updateDocument(continuation.document.pages, "Add moodboard continuation page");
+      onSelectPage(continuation.page.id);
+      setMediaError("");
+      setMediaMessage("A continuation page was added. Add images here or return to the previous page.");
+    } catch (error) {
+      setMediaError(error instanceof Error ? error.message : "A continuation page could not be added.");
+      setMediaMessage("");
+    }
+  };
+
   const duplicatePage = (source: MoodboardPage) => {
     const copy: MoodboardPage = {
       ...JSON.parse(JSON.stringify(source)) as MoodboardPage,
       id: `admin-page-${crypto.randomUUID()}`,
       title: `${source.title || "Untitled page"} — Copy`,
+      continuationOf: undefined,
+      continuationIndex: undefined,
       images: source.images.map((image) => ({ ...image, id: `image-${crypto.randomUUID()}` })),
       videos: source.videos.map((video) => ({ ...video, id: `video-${crypto.randomUUID()}` })),
     };
@@ -315,6 +349,20 @@ export function MoodboardDocumentEditor({
     if (from < 0 || to < 0 || to >= images.length) return;
     [images[from], images[to]] = [images[to], images[from]];
     updatePage({ ...currentPage, images }, "Reorder moodboard images");
+  };
+
+  const moveImageToPage = (imageId: string, targetPageId: string) => {
+    if (!targetPageId) return;
+    try {
+      const next = moveMoodboardImageToPage(document, currentPage.id, imageId, targetPageId);
+      updateDocument(next.pages, "Move moodboard image to another page");
+      onSelectPage(targetPageId);
+      setMediaMessage("Image moved to the selected page.");
+      setMediaError("");
+    } catch (error) {
+      setMediaError(error instanceof Error ? error.message : "The image could not be moved.");
+      setMediaMessage("");
+    }
   };
 
   const removePerson = (person: MoodboardPerson) => {
@@ -350,11 +398,16 @@ export function MoodboardDocumentEditor({
     updatePage({ ...page, [collection]: items.map((item) => item.id === id ? updater(item) : item) }, label);
   };
 
-  const runMediaAction = async (key: string, action: () => Promise<void>) => {
+  const runMediaAction = async (key: string, action: () => Promise<MoodboardImageUploadResult | void>) => {
     setBusyAction(key);
     setMediaError("");
+    setMediaMessage("");
     try {
-      await action();
+      const result = await action();
+      if (result) {
+        setMediaMessage(result.message);
+        if (result.warning) setMediaError(result.warning);
+      }
     } catch (error) {
       setMediaError(error instanceof Error ? error.message : "The media change could not be completed. Try again.");
     } finally {
@@ -638,15 +691,21 @@ export function MoodboardDocumentEditor({
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <div><SectionLabel>Visual references</SectionLabel><h3 id="moodboard-images-heading" className="mt-1 text-sm font-semibold">Images and captions</h3></div>
               <label className={`${buttonClass} cursor-pointer`}>
-                <ImagePlus className="h-4 w-4" /> Add image
-                 <input data-testid="input-upload-image" type="file" accept="image/*,.heic,.heif" className="sr-only" disabled={mediaBusy || Boolean(busyAction) || !hasMediaSpace} onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  if (file) void runMediaAction("new-image", () => onUploadImage(currentPage.id, file));
+                <ImagePlus className="h-4 w-4 shrink-0" />
+                <span className="max-w-[240px] text-left leading-tight">{hasMediaSpace ? "Add image" : "This page is full. Add to a new page?"}</span>
+                <input data-testid="input-upload-image" type="file" multiple accept="image/*,.heic,.heif" className="sr-only" disabled={mediaBusy || Boolean(busyAction)} onChange={(event) => {
+                  const files = Array.from(event.currentTarget.files || []);
+                  if (files.length) void runMediaAction("new-image", () => onUploadImage(currentPage.id, files));
                   event.currentTarget.value = "";
                 }} />
               </label>
             </div>
-            {!hasMediaSpace && <p className="mb-3 text-[10px] text-[#8A8175]">This page has reached its {mediaLimit}-reference layout limit. Add another gallery page for more.</p>}
+            {!hasMediaSpace && <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E8DFD3] bg-[#FAF7F2] px-3 py-2">
+              <p className="text-[11px] text-[#766B5F]">This page has reached its {mediaLimit}-reference limit.</p>
+              <button type="button" data-testid="button-add-continuation-page" className={buttonClass} disabled={mediaBusy || Boolean(busyAction)} onClick={addContinuationPage}>
+                <FilePlus2 className="h-3.5 w-3.5" /> Add another page
+              </button>
+            </div>}
             {currentPage.images.length ? <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {currentPage.images.map((image) => <article key={image.id} className="overflow-hidden rounded-xl border border-[#EEE6DA] bg-[#FAF7F2]" data-testid={`card-moodboard-image-${image.id}`}>
                 <div className="relative aspect-[4/3] bg-[#EDE5D8]">
@@ -673,7 +732,7 @@ export function MoodboardDocumentEditor({
                       <Upload className="h-3.5 w-3.5" /> Replace
                       <input data-testid={`input-replace-image-${image.id}`} type="file" accept="image/*,.heic,.heif" className="sr-only" disabled={mediaBusy || Boolean(busyAction)} onChange={(event) => {
                         const file = event.target.files?.[0];
-                        if (file) void runMediaAction(`replace-${image.id}`, () => onUploadImage(currentPage.id, file, image.id));
+                         if (file) void runMediaAction(`replace-${image.id}`, () => onUploadImage(currentPage.id, [file], image.id));
                         event.currentTarget.value = "";
                       }} />
                     </label>
@@ -681,6 +740,22 @@ export function MoodboardDocumentEditor({
                       if (!confirmDelete(`Delete image “${image.label || "untitled"}” from this moodboard?`)) return;
                       updatePage({ ...currentPage, images: currentPage.images.filter((item) => item.id !== image.id) }, "Delete moodboard image");
                     }}><Trash2 className="h-3.5 w-3.5" /></button>
+                    <label className="min-w-[150px] flex-1 space-y-1 text-[10px] font-medium text-[#766B5F]">
+                      <span>Move to page…</span>
+                      <select
+                        data-testid={`select-move-image-${image.id}`}
+                        aria-label={`Move image ${image.label || ""} to page`}
+                        className={inputClass}
+                        value=""
+                        disabled={!moveTargets.length || mediaBusy || Boolean(busyAction)}
+                        onChange={(event) => moveImageToPage(image.id, event.currentTarget.value)}
+                      >
+                        <option value="">{moveTargets.length ? "Choose destination" : "No same-layout page has space"}</option>
+                        {moveTargets.map((page) => (
+                          <option key={page.id} value={page.id}>{page.title || "Untitled page"}</option>
+                        ))}
+                      </select>
+                    </label>
                   </div>
                 </div>
               </article>)}
@@ -748,6 +823,7 @@ export function MoodboardDocumentEditor({
               {(mediaBusy || busyAction) && <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
               <span>{mediaProgress || (busyAction ? "Processing media…" : "Media operation in progress")}</span>
             </div>}
+            {mediaMessage && <p role="status" className="mt-3 rounded-lg border border-[#D8E6D8] bg-[#F1F7F0] px-3 py-2 text-xs text-[#55705A]" data-testid="text-moodboard-media-success">{mediaMessage}</p>}
             {mediaError && <p role="alert" className="mt-3 rounded-lg border border-[#E8C9BE] bg-[#FBF0EC] px-3 py-2 text-xs text-[#9B4F3E]" data-testid="text-moodboard-media-error">{mediaError}</p>}
           </section>
 

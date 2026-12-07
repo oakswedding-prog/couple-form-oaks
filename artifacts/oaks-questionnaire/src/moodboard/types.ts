@@ -28,6 +28,9 @@ export interface MoodboardPage {
   section: MoodboardSection;
   title: string;
   subtitle: string;
+  /** Root page ID and display order for pages created to continue a full visual page. */
+  continuationOf?: string;
+  continuationIndex?: number;
   images: MoodboardImage[];
   videos: MoodboardVideo[];
   lines: string[];
