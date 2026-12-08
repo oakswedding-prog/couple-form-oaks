@@ -52,7 +52,6 @@ import {
   resetActiveCoupleSession,
 } from "./lib/coupleSession.ts";
 import {
-  getDraftExpiryMillis,
   loadOnlineDraftWithStatus,
   saveOnlineDraft,
   saveOnlineDraftFieldPatch,
@@ -451,6 +450,9 @@ export default function App() {
   // Phase 0 Link Lock state (always active) + Feature-Flagged Split Mode state (OFF by default)
   const splitModeEnabled = isSplitModeEnabled();
   const [isLinkLocked, setIsLinkLocked] = useState<boolean>(false);
+  const [inactiveLinkReason, setInactiveLinkReason] = useState<
+    "locked" | "revoked" | "expired" | "not_found" | null
+  >(null);
   const [fillMode, setFillMode] = useState<FillMode>("together");
   const [activePartner, setActivePartner] = useState<PartnerSlot>("partnerA");
   const [togetherActiveTab, setTogetherActiveTab] = useState<PartnerSlot>("partnerA");
@@ -519,7 +521,6 @@ export default function App() {
   const lastSavedDigestRef = useRef<string>("");
   const draftOwnerUidRef = useRef<string | undefined>(undefined);
   const participantUidsRef = useRef<string[] | undefined>(undefined);
-  const draftExpiryMsRef = useRef<number | undefined>(undefined);
   const fillModeRef = useRef<FillMode>(fillMode);
   fillModeRef.current = fillMode;
   const activePartnerRef = useRef<PartnerSlot>(activePartner);
@@ -614,7 +615,6 @@ export default function App() {
           : {}),
         existingOwnerUid: draftOwnerUidRef.current,
         participantUids: participantUidsRef.current,
-        linkExpiresAtMs: draftExpiryMsRef.current,
       });
       lastSavedDigestRef.current = digest;
       setAutoSaveStatus("saved");
@@ -660,12 +660,13 @@ export default function App() {
           if (cancelled) return;
 
           if (loadResult.status === "inactive") {
-            // Link is locked, revoked, expired (> 7 days), or invalid — show ZERO answers!
+            // Inactive links show ZERO answers.
             try {
               window.history.replaceState({}, "", window.location.pathname || "/");
             } catch {
               // ignore
             }
+            setInactiveLinkReason(loadResult.reason);
             setIsLinkLocked(true);
             setIsRestoringResumeLink(false);
             setHasLoadedStorage(true);
@@ -674,10 +675,10 @@ export default function App() {
 
           const restored = loadResult.draft;
           if (!cancelled && restored) {
+            setInactiveLinkReason(null);
             const cleanAnswers = sanitizeAnswers(restored.answers);
             draftOwnerUidRef.current = restored.ownerUid;
             participantUidsRef.current = restored.participantUids;
-            draftExpiryMsRef.current = getDraftExpiryMillis(restored);
             if (restored.partnerProgress) {
               setPartnerProgress(restored.partnerProgress);
             }
@@ -965,7 +966,6 @@ export default function App() {
       (remoteDraft: DraftRecord) => {
         draftOwnerUidRef.current = remoteDraft.ownerUid;
         participantUidsRef.current = remoteDraft.participantUids;
-        draftExpiryMsRef.current = getDraftExpiryMillis(remoteDraft);
         if (remoteDraft.partnerProgress) {
           setPartnerProgress(remoteDraft.partnerProgress);
         }
@@ -1071,6 +1071,7 @@ export default function App() {
       },
       (reason) => {
         if (reason === "locked" || reason === "revoked" || reason === "expired") {
+          setInactiveLinkReason(reason);
           setIsLinkLocked(true);
         }
       }
@@ -1410,7 +1411,7 @@ export default function App() {
     setSharedConflict(null);
     draftOwnerUidRef.current = undefined;
     participantUidsRef.current = undefined;
-    draftExpiryMsRef.current = undefined;
+    setInactiveLinkReason(null);
     lastSavedDigestRef.current = "";
     clearPendingPostSubmitState();
     resetActiveCoupleSession();
@@ -1512,7 +1513,7 @@ export default function App() {
   // screen visible for that completed session instead of replacing it with the
   // inactive-link screen when the live draft listener observes the lock.
   if (shouldShowLockedLinkScreen(isLinkLocked, currentStep)) {
-    return <LockedLinkScreen />;
+    return <LockedLinkScreen reason={inactiveLinkReason} />;
   }
 
   // Separate mode invite link identity picker ("Who's opening this?")

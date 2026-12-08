@@ -12,12 +12,14 @@ import {
   ENABLE_SPLIT_MODE,
   LINK_EXPIRY_DAYS,
   LINK_EXPIRY_MS,
+  LINK_EXPIRY_POLICY_VERSION,
   LOCKED_LINK_MESSAGE,
   QUESTION_CONFIG,
   isSplitModeEnabled,
 } from "../config/splitMode.ts";
 import {
   buildPartnerProgressSnapshot,
+  computeDraftExpiryFromActivity,
   decorEventsToMap,
   decorMapToEvents,
   describeDraftPartnerStatus,
@@ -123,8 +125,9 @@ describe("Together or Separately Filling + Phase 0 Security Hardening Suite", ()
     assert.equal(QUESTION_CONFIG.find((q) => q.number === 11)?.type, "perPerson");
     assert.equal(QUESTION_CONFIG.find((q) => q.number === 20)?.type, "perPerson");
     assert.equal(QUESTION_CONFIG.find((q) => q.number === 27)?.type, "perPerson");
-    assert.equal(LINK_EXPIRY_DAYS, 7);
-    assert.equal(LINK_EXPIRY_MS, 7 * 24 * 60 * 60 * 1000);
+    assert.equal(LINK_EXPIRY_DAYS, 90);
+    assert.equal(LINK_EXPIRY_MS, 90 * 24 * 60 * 60 * 1000);
+    assert.equal(LINK_EXPIRY_POLICY_VERSION, 2);
     assert.equal(
       LOCKED_LINK_MESSAGE,
       "This link is no longer active. Please contact the studio."
@@ -186,7 +189,7 @@ describe("Together or Separately Filling + Phase 0 Security Hardening Suite", ()
     assert.equal("privateNotes" in writtenPayloads[0], false);
   });
 
-  test("3. Phase 0 #2 & #3: firestore.rules enforces adminMeta isolation, 7-day expiry, link locking, participant cap, and zero list/delete for couples + backup exists", () => {
+  test("3. Phase 0 #2 & #3: firestore.rules enforces adminMeta isolation, stored expiry, link locking, participant cap, and zero list/delete for couples + backup exists", () => {
     const rootDir = process.cwd();
     const rulesPath = path.resolve(rootDir, "../../firestore.rules");
     const backupPath = path.resolve(rootDir, "../../firestore.rules.backup");
@@ -207,7 +210,7 @@ describe("Together or Separately Filling + Phase 0 Security Hardening Suite", ()
       "moodboard corrections must stay inside the admin-only metadata path",
     );
 
-    // 7-day server-enforced expiry + linkLocked + revoked
+    // Server-enforced stored expiry + linkLocked + revoked
     assert.match(rules, /function\s+isDraftLinkActive\(draftData\)/);
     assert.match(rules, /draftData\.get\('linkLocked',\s*false\)\s*!=\s*true/);
     assert.match(rules, /draftData\.get\('revoked',\s*false\)\s*!=\s*true/);
@@ -270,7 +273,7 @@ describe("Together or Separately Filling + Phase 0 Security Hardening Suite", ()
     );
   });
 
-  test("4. Link lifecycle: active vs locked vs revoked vs expired (> 7 days) checks work accurately", () => {
+  test("4. Link lifecycle: active vs locked vs revoked vs timestamp-expired checks work accurately", () => {
     const now = Date.parse("2026-11-23T12:00:00.000Z");
     const activeDraft: Partial<DraftRecord> = {
       id: "tok_active",
@@ -297,6 +300,26 @@ describe("Together or Separately Filling + Phase 0 Security Hardening Suite", ()
       "expired"
     );
     assert.equal(getDraftLinkInactiveReason(null, now), "revoked");
+  });
+
+  test("legacy draft expiry migrates from last save, then creation time, then current time", () => {
+    const now = Date.parse("2026-11-23T12:00:00.000Z");
+    const windowMs = LINK_EXPIRY_MS;
+    assert.equal(
+      computeDraftExpiryFromActivity(
+        { updatedAt: new Date(now - 1000).toISOString(), createdAt: new Date(now - 5000).toISOString() },
+        now
+      ),
+      now - 1000 + windowMs
+    );
+    assert.equal(
+      computeDraftExpiryFromActivity({ updatedAt: "", createdAt: new Date(now - 5000).toISOString() }, now),
+      now - 5000 + windowMs
+    );
+    assert.equal(
+      computeDraftExpiryFromActivity({ updatedAt: "", createdAt: "" }, now),
+      now + windowMs
+    );
   });
 
   test("a successful submission keeps Thank You visible even after its resume link locks", () => {

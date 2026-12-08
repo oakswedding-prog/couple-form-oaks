@@ -224,6 +224,7 @@ export interface DraftRecord {
   /** Firestore Timestamp (enforced server-side by request.time < linkExpiresAt) or ISO string in tests. */
   linkExpiresAt?: unknown;
   linkExpiresAtIso?: string;
+  linkExpiryPolicyVersion?: number;
   currentStep: number;
   furthestStep: number;
   partner1: string;

@@ -9,6 +9,8 @@ import {
   Check,
   ChevronDown,
   Lock,
+  Mail,
+  MessageCircle,
   Share2,
   Smartphone,
   UserCheck,
@@ -22,10 +24,26 @@ import type { FillMode, PartnerSlot } from "../types/questionnaire.ts";
 import { getPartnerDisplayName } from "../utils/splitModeHelpers.ts";
 
 /**
- * Shown whenever a resume or invite link is locked, revoked, expired (> 7 days),
+ * Shown whenever a resume or invite link is locked, revoked, or expired,
  * or no longer active. Renders ZERO couple answers or personal details.
  */
-export const LockedLinkScreen: React.FC = () => {
+export const LockedLinkScreen: React.FC<{
+  reason?: "locked" | "revoked" | "expired" | "not_found" | null;
+}> = ({ reason }) => {
+  const expiredMessage =
+    "Your answers are safe. This link has expired. Please contact OAKS Wedding and we will send you a new one.";
+  const inactiveMessage =
+    "Your answers are safe. This link is no longer active. Please contact OAKS Wedding and we will send you a new one.";
+  const contactText =
+    "Hi OAKS Wedding, my questionnaire resume link has expired. Could you please send me a new one?";
+  const contactBody = encodeURIComponent(contactText);
+  const message =
+    reason === "expired"
+      ? expiredMessage
+      : reason === "not_found"
+        ? LOCKED_LINK_MESSAGE
+        : inactiveMessage;
+
   return (
     <div className="min-h-[100dvh] bg-white flex flex-col items-center justify-center px-6 py-12 text-center">
       <div className="max-w-md w-full space-y-6">
@@ -42,8 +60,26 @@ export const LockedLinkScreen: React.FC = () => {
             <Lock className="w-5 h-5 text-[#9A7B4F]" />
           </div>
           <p className="font-cormorant text-[24px] sm:text-[26px] text-[#1A1A1A] leading-snug">
-            {LOCKED_LINK_MESSAGE}
+            {message}
           </p>
+          <div className="grid sm:grid-cols-2 gap-2 pt-1">
+            <a
+              href={`https://wa.me/?text=${contactBody}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-11 px-4 py-2 rounded-xl bg-[#1A1A1A] text-white inline-flex items-center justify-center gap-2 text-sm font-medium"
+            >
+              <MessageCircle className="w-4 h-4" />
+              WhatsApp OAKS Wedding
+            </a>
+            <a
+              href={`mailto:mywedding@oakswedding.com?subject=${encodeURIComponent("Questionnaire link expired")}&body=${contactBody}`}
+              className="min-h-11 px-4 py-2 rounded-xl bg-white border border-[#E5DDD2] text-[#1A1A1A] inline-flex items-center justify-center gap-2 text-sm font-medium"
+            >
+              <Mail className="w-4 h-4 text-[#8C7043]" />
+              Email OAKS Wedding
+            </a>
+          </div>
         </div>
       </div>
     </div>

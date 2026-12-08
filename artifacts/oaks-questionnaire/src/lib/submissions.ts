@@ -85,7 +85,10 @@ import {
   runSubmissionDeletionPlan,
   type SubmissionDeletionResult,
 } from "../utils/submissionDeletion.ts";
-import { LINK_EXPIRY_MS } from "../config/splitMode.ts";
+import {
+  LINK_EXPIRY_MS,
+  LINK_EXPIRY_POLICY_VERSION,
+} from "../config/splitMode.ts";
 import {
   buildMissingSummaryForPartner,
   getPartnerDisplayName,
@@ -497,6 +500,7 @@ export async function ensureResumeLinkForSubmission(
     linkLocked: false,
     revoked: false,
     linkExpiresAtIso: new Date(expiresAtMs).toISOString(),
+    linkExpiryPolicyVersion: LINK_EXPIRY_POLICY_VERSION,
     ...(record.fillMode ? { fillMode: record.fillMode } : {}),
     ...(record.partnerProgress ? { partnerProgress: record.partnerProgress } : {}),
     currentStep: 28,
@@ -575,7 +579,7 @@ export async function lockSubmissionLinkNow(
 
 /**
  * Admin-only helper: Permanently kills the old resume link (`revoked: true, linkLocked: true`)
- * and creates a brand-new 192-bit resume link valid for 7 days.
+ * and creates a brand-new 192-bit resume link valid for 90 days.
  */
 export async function resetSubmissionResumeLink(
   record: SubmissionRecord,
@@ -598,6 +602,7 @@ export async function resetSubmissionResumeLink(
     linkLocked: false,
     revoked: false,
     linkExpiresAtIso: new Date(expiresAtMs).toISOString(),
+    linkExpiryPolicyVersion: LINK_EXPIRY_POLICY_VERSION,
     ...(record.fillMode ? { fillMode: record.fillMode } : {}),
     ...(record.partnerProgress ? { partnerProgress: record.partnerProgress } : {}),
     currentStep: 28,

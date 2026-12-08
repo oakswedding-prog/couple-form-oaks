@@ -428,8 +428,8 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
       setCopiedResume(true);
       setResumeCopyNotice(
         isPrivatePreviewOrigin(url)
-          ? "Link copied (valid for 7 days). Tip: Copy from your live Vercel dashboard when sharing with clients (AI Studio preview URLs only open for your Google account)."
-          : "Resume link copied (valid for 7 days) — this couple can open it on any phone or browser with no email login needed to edit answers or add photos. It locks again once they resend."
+          ? "Link copied (valid for 90 days). Tip: Copy from your live Vercel dashboard when sharing with clients (AI Studio preview URLs only open for your Google account)."
+          : "Resume link copied (valid for 90 days) — this couple can open it on any phone or browser with no email login needed to edit answers or add photos. It locks again once they resend."
       );
       window.setTimeout(() => setCopiedResume(false), 2800);
     } catch (err) {
@@ -459,7 +459,7 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
     }
   };
 
-  // Admin-only: permanently revoke old resume link and copy a brand-new 7-day link
+  // Admin-only: permanently revoke old resume link and copy a brand-new 90-day link
   const handleResetResumeLink = async () => {
     if (!submission) return;
     setResettingLink(true);
@@ -473,8 +473,8 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
       setCopiedResume(true);
       setResumeCopyNotice(
         isPrivatePreviewOrigin(url)
-          ? "Old link disabled and brand-new 7-day link copied. Tip: Copy from your live Vercel dashboard when sharing with clients."
-          : "Old link disabled permanently and brand-new 7-day resume link copied to your clipboard."
+          ? "Old link disabled and brand-new 90-day link copied. Tip: Copy from your live Vercel dashboard when sharing with clients."
+          : "Old link disabled permanently and brand-new 90-day resume link copied to your clipboard."
       );
       window.setTimeout(() => setCopiedResume(false), 2800);
     } catch (err) {
@@ -925,7 +925,7 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
           </p>
         )}
 
-        {/* Resume Link Access Controls (7-day expiry, auto-lock on resend, Lock now, Reset link) */}
+        {/* Resume Link Access Controls (90-day inactivity expiry, auto-lock on resend, Lock now, Reset link) */}
         <div className="bg-white border border-[#E5DDD2] rounded-2xl px-4 py-3 sm:px-5 flex flex-wrap items-center justify-between gap-3 text-xs print:hidden">
           <div className="flex flex-wrap items-center gap-2 text-[#5F5F5F]">
             <Link2 className="w-3.5 h-3.5 text-[#8C7043] shrink-0" />
@@ -938,7 +938,7 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
               }`}
             >
               {isResumeLinkActive
-                ? "Active (7-day window)"
+                ? "Active (90-day window)"
                 : linkInactiveReason === "expired"
                 ? "Expired"
                 : "Locked"}
@@ -978,7 +978,7 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
               disabled={resettingLink}
               onClick={() => void handleResetResumeLink()}
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl font-medium text-[#5F5F5F] bg-white hover:bg-[#FAF7F2] border border-[#E5DDD2] transition-colors cursor-pointer disabled:opacity-50"
-              title="Disable old link permanently and create a fresh 7-day link"
+              title="Disable old link permanently and create a fresh 90-day link"
             >
               <RotateCcw className="w-3.5 h-3.5 text-[#8C7043]" />
               <span>{resettingLink ? "Resetting…" : "Reset link"}</span>

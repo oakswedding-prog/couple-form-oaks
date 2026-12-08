@@ -534,6 +534,11 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
 
     const url = buildResumeUrl(token, "https://coupleform-oaks.vercel.app");
     assert.equal(url, `https://coupleform-oaks.vercel.app/?resume=${encodeURIComponent(token)}`);
+    assert.equal(
+      new URL(url).searchParams.has("expires"),
+      false,
+      "A client-side expiry query must not override a refreshed Firestore expiry"
+    );
 
     const leakedText = `Failed to load https://coupleform-oaks.vercel.app/?resume=${token} for draft`;
     const redacted = redactResumeTokens(leakedText, token);

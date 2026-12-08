@@ -11,8 +11,9 @@
  */
 export const ENABLE_SPLIT_MODE = true;
 
-export const LINK_EXPIRY_DAYS = 7;
+export const LINK_EXPIRY_DAYS = 90;
 export const LINK_EXPIRY_MS = LINK_EXPIRY_DAYS * 24 * 60 * 60 * 1000;
+export const LINK_EXPIRY_POLICY_VERSION = 2;
 
 export const LOCKED_LINK_MESSAGE =
   "This link is no longer active. Please contact the studio.";

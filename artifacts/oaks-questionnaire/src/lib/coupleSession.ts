@@ -191,7 +191,8 @@ export function buildResumeUrl(resumeToken: string, originOverride?: string): st
     getConfiguredPublicAppOrigin() ||
     (typeof window !== "undefined" ? window.location.origin : "");
   const cleanOrigin = rawOrigin.replace(/\/+$/, "");
-  return `${cleanOrigin}/?resume=${encodeURIComponent(resumeToken)}`;
+  const params = new URLSearchParams({ resume: resumeToken });
+  return `${cleanOrigin}/?${params.toString()}`;
 }
 
 /**

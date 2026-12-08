@@ -32,8 +32,12 @@ import {
   MANDATORY_QUESTION_STEPS,
 } from "../utils/questionnaireValidation.ts";
 import { logSubmissionError } from "./errorLogger.ts";
-import { LINK_EXPIRY_MS } from "../config/splitMode.ts";
 import {
+  LINK_EXPIRY_MS,
+  LINK_EXPIRY_POLICY_VERSION,
+} from "../config/splitMode.ts";
+import {
+  computeDraftExpiryFromActivity,
   computeLinkExpiryIso,
   extractTimestampMillis,
   getDraftLinkInactiveReason,
@@ -87,13 +91,12 @@ export interface SaveOnlineDraftInput {
   fieldMeta?: Record<string, FieldEditMeta>;
   existingOwnerUid?: string;
   participantUids?: string[];
-  linkExpiresAtMs?: number;
 }
 
 /**
  * Auto-saves the couple's draft to Firestore `drafts/{resumeToken}`.
  * Stores text answers + verified uploaded Storage paths ONLY (zero base64, zero unuploaded paths).
- * Sets a server-enforced 7-day `linkExpiresAt` Timestamp and preserves `participantUids`
+ * Sets a server-enforced 90-day `linkExpiresAt` Timestamp and preserves `participantUids`
  * when two partners collaborate on separate phones.
  */
 export async function saveOnlineDraft(input: SaveOnlineDraftInput): Promise<void> {
@@ -121,10 +124,7 @@ export async function saveOnlineDraft(input: SaveOnlineDraftInput): Promise<void
     authRes.uid
   );
 
-  const expiryMs =
-    typeof input.linkExpiresAtMs === "number" && input.linkExpiresAtMs > Date.now()
-      ? input.linkExpiresAtMs
-      : Date.now() + LINK_EXPIRY_MS;
+  const expiryMs = Date.now() + LINK_EXPIRY_MS;
 
   const basePayload = stripUndefinedDeep({
     id: input.resumeToken,
@@ -135,6 +135,7 @@ export async function saveOnlineDraft(input: SaveOnlineDraftInput): Promise<void
     linkLocked: false,
     revoked: false,
     linkExpiresAtIso: new Date(expiryMs).toISOString(),
+    linkExpiryPolicyVersion: LINK_EXPIRY_POLICY_VERSION,
     ...(input.fillMode ? { fillMode: input.fillMode } : {}),
     ...(input.partnerProgress ? { partnerProgress: input.partnerProgress } : {}),
     ...(input.fieldMeta ? { fieldMeta: input.fieldMeta } : {}),
@@ -200,10 +201,14 @@ export async function saveOnlineDraftFieldPatch(params: {
   assertNoBase64Images(cleanPatch as unknown as QuestionnaireAnswers);
 
   const now = new Date().toISOString();
+  const expiryMs = Date.now() + LINK_EXPIRY_MS;
   const updateBody: Record<string, unknown> = {
     ...cleanPatch,
     submissionId: params.submissionId,
     updatedAt: now,
+    linkExpiresAt: Timestamp.fromMillis(expiryMs),
+    linkExpiresAtIso: new Date(expiryMs).toISOString(),
+    linkExpiryPolicyVersion: LINK_EXPIRY_POLICY_VERSION,
   };
 
   if (params.existingOwnerUid) {
@@ -256,7 +261,7 @@ export type DraftLoadResult =
 
 /**
  * Loads an online draft via `?resume=<token>` and checks whether the link is still active
- * (not locked, not revoked, not past 7-day expiry).
+ * (not locked, not revoked, not past 90-day expiry).
  * - If locked/revoked/expired/denied: returns `{ status: "inactive", reason }` with ZERO answers.
  * - If active: joins `participantUids` (preserving Partner A's `ownerUid` for collaborative mode)
  *   and persists the couple session locally.
@@ -290,6 +295,12 @@ export async function loadOnlineDraftWithStatus(
       ...data,
       id: snap.id,
     };
+    const expiry = buildFreshExpiry();
+    const expiryPatch = {
+      linkExpiresAt: expiry.linkExpiresAt,
+      linkExpiresAtIso: expiry.linkExpiresAtIso,
+      linkExpiryPolicyVersion: LINK_EXPIRY_POLICY_VERSION,
+    };
 
     // Persist session locally so every subsequent auto-save, photo upload, and submit reuses the same ID
     setActiveCoupleSession({
@@ -303,7 +314,18 @@ export async function loadOnlineDraftWithStatus(
       (Array.isArray(restored.participantUids) &&
         restored.participantUids.includes(authRes.uid));
 
-    if (!isAlreadyParticipant) {
+    if (isAlreadyParticipant) {
+      try {
+        await updateDoc(draftRef, expiryPatch);
+      } catch (expiryErr) {
+        void logSubmissionError({
+          step: "resume_expiry_refresh",
+          error: expiryErr,
+          photoCount: countAllPhotosInAnswers(restored.answers),
+          submissionId: restored.submissionId,
+        });
+      }
+    } else {
       const nextParticipants = mergeParticipantUids(
         restored.participantUids,
         restored.ownerUid,
@@ -322,6 +344,7 @@ export async function loadOnlineDraftWithStatus(
             participantUids: nextParticipants,
             submissionId: restored.submissionId,
             updatedAt: new Date().toISOString(),
+            ...expiryPatch,
           });
           restored.participantUids = nextParticipants;
         } else {
@@ -331,6 +354,7 @@ export async function loadOnlineDraftWithStatus(
             participantUids: nextParticipants,
             submissionId: restored.submissionId,
             updatedAt: new Date().toISOString(),
+            ...expiryPatch,
           });
           restored.ownerUid = authRes.uid;
           restored.participantUids = nextParticipants;
@@ -347,6 +371,7 @@ export async function loadOnlineDraftWithStatus(
               participantUids: nextParticipants,
               submissionId: restored.submissionId,
               updatedAt: new Date().toISOString(),
+              ...expiryPatch,
             });
             restored.ownerUid = authRes.uid;
             restored.participantUids = nextParticipants;
@@ -368,6 +393,10 @@ export async function loadOnlineDraftWithStatus(
         }
       }
     }
+
+    restored.linkExpiresAt = expiry.linkExpiresAt;
+    restored.linkExpiresAtIso = expiry.linkExpiresAtIso;
+    restored.linkExpiryPolicyVersion = LINK_EXPIRY_POLICY_VERSION;
 
     return { status: "active", draft: restored };
   } catch (err: any) {
@@ -508,7 +537,7 @@ export async function lockDraftLinkNow(draftId: string): Promise<void> {
 
 /**
  * Admin: Revokes the old draft link permanently (`revoked: true, linkLocked: true`)
- * and creates a brand-new 192-bit draft link with a fresh 7-day expiry carrying
+ * and creates a brand-new 192-bit draft link with a fresh 90-day expiry carrying
  * all existing answers and progress intact.
  */
 export async function resetDraftResumeLink(
@@ -525,6 +554,7 @@ export async function resetDraftResumeLink(
     linkLocked: false,
     revoked: false,
     linkExpiresAtIso: expiry.linkExpiresAtIso,
+    linkExpiryPolicyVersion: LINK_EXPIRY_POLICY_VERSION,
     updatedAt: now,
   });
 
@@ -550,6 +580,55 @@ export async function resetDraftResumeLink(
 }
 
 /**
+ * Admin: ensures an unfinished, unlocked draft has a fresh 90-day link before
+ * the dashboard copies or sends it. Expired tokens are rotated so old URLs stay dead.
+ */
+export async function renewDraftResumeLink(
+  draft: DraftRecord
+): Promise<{
+  draft: DraftRecord;
+  token: string;
+  url: string;
+  replacedDraftId?: string;
+}> {
+  if (draft.status === "submitted" || draft.linkLocked === true || draft.revoked === true) {
+    throw new Error("This draft link is locked and cannot be shared.");
+  }
+
+  const inactiveReason = getDraftLinkInactiveReason(draft);
+  if (inactiveReason === "locked" || inactiveReason === "revoked") {
+    throw new Error("This draft link is locked and cannot be shared.");
+  }
+
+  if (inactiveReason === "expired") {
+    const reset = await resetDraftResumeLink(draft);
+    return {
+      draft: reset.newDraft,
+      token: reset.token,
+      url: reset.url,
+      replacedDraftId: draft.id,
+    };
+  }
+
+  const expiry = buildFreshExpiry();
+  await updateDoc(doc(db, "drafts", draft.id), {
+    linkExpiresAt: expiry.linkExpiresAt,
+    linkExpiresAtIso: expiry.linkExpiresAtIso,
+    linkExpiryPolicyVersion: LINK_EXPIRY_POLICY_VERSION,
+  });
+  const updatedDraft = {
+    ...draft,
+    ...expiry,
+    linkExpiryPolicyVersion: LINK_EXPIRY_POLICY_VERSION,
+  };
+  return {
+    draft: updatedDraft,
+    token: draft.id,
+    url: buildResumeUrl(draft.id),
+  };
+}
+
+/**
  * Admin: Lists ALL drafts from Firestore (both unfinished and submitted) so the admin
  * dashboard can look up resume links for existing submissions as well as unfinished drafts.
  */
@@ -563,6 +642,34 @@ export async function getAllAdminDrafts(): Promise<DraftRecord[]> {
       id: docSnap.id,
     });
   });
+
+  // One-time admin-only migration: base old unfinished draft expiry on the last
+  // saved activity, rather than the old expiry set when its first link was issued.
+  const draftsToMigrate = drafts.filter(
+    (draft) =>
+      draft.status !== "submitted" &&
+      draft.linkLocked !== true &&
+      draft.revoked !== true &&
+      draft.linkExpiryPolicyVersion !== LINK_EXPIRY_POLICY_VERSION
+  );
+  for (let index = 0; index < draftsToMigrate.length; index += 20) {
+    const batch = draftsToMigrate.slice(index, index + 20);
+    await Promise.all(
+      batch.map(async (draft) => {
+        const expiryMs = computeDraftExpiryFromActivity(draft);
+        const linkExpiresAt = Timestamp.fromMillis(expiryMs);
+        const linkExpiresAtIso = new Date(expiryMs).toISOString();
+        await updateDoc(doc(db, "drafts", draft.id), {
+          linkExpiresAt,
+          linkExpiresAtIso,
+          linkExpiryPolicyVersion: LINK_EXPIRY_POLICY_VERSION,
+        });
+        draft.linkExpiresAt = linkExpiresAt;
+        draft.linkExpiresAtIso = linkExpiresAtIso;
+        draft.linkExpiryPolicyVersion = LINK_EXPIRY_POLICY_VERSION;
+      })
+    );
+  }
 
   return drafts.sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
 }
@@ -585,6 +692,10 @@ export async function deleteAdminDraft(draftId: string): Promise<void> {
 
 export function getDraftExpiryMillis(draft: DraftRecord | null | undefined): number | undefined {
   if (!draft) return undefined;
-  return extractTimestampMillis(draft.linkExpiresAt ?? draft.linkExpiresAtIso) ?? undefined;
+  return (
+    extractTimestampMillis(draft.linkExpiresAt) ??
+    extractTimestampMillis(draft.linkExpiresAtIso) ??
+    undefined
+  );
 }
 

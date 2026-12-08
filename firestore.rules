@@ -7,7 +7,7 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    // Helper: Active link check — unlocked, unrevoked, and within server-enforced 7-day window.
+    // Helper: Active link check — unlocked, unrevoked, and before the stored server-enforced expiry.
     // Legacy drafts created before linkExpiresAt remain compatible until locked or submitted.
     function isDraftLinkActive(draftData) {
       return draftData.get('revoked', false) != true
@@ -235,7 +235,7 @@ service cloud.firestore {
     // Online Drafts (document ID = 192-bit unguessable resume/invite token):
     // - Listing is strictly admin-only (non-admins can NEVER browse or list drafts).
     // - A signed-in couple can get a single draft ONLY if they possess its unguessable token (>= 22 chars)
-    //   AND the link is active (not locked, not revoked, not past 7-day linkExpiresAt).
+    //   AND the link is active (not locked, not revoked, not past linkExpiresAt).
     // - Supports both collaborative multi-partner participantUids (<= 4 device UIDs) and legacy single-owner flow.
     match /drafts/{draftId} {
       allow list: if isAdmin();

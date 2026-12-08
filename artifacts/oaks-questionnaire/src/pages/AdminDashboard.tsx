@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { ShareLinkMenu } from "../components/ShareLinkMenu.tsx";
 import { DeleteSubmissionDialog } from "../components/DeleteSubmissionDialog.tsx";
+import { DraftAnswersDialog } from "../components/DraftAnswersDialog.tsx";
 import {
   DraftRecord,
   SubmissionDeliveryState,
@@ -54,6 +55,8 @@ import {
   deleteAdminDraft,
   lockDraftLinkNow,
   resetDraftResumeLink,
+  renewDraftResumeLink,
+  getDraftExpiryMillis,
 } from "../lib/drafts.ts";
 import {
   describeDraftPartnerStatus,
@@ -61,9 +64,10 @@ import {
 } from "../utils/splitModeHelpers.ts";
 import type { SubmissionNumberChange } from "../lib/submissionNumbering.ts";
 import { getSubmissionErrors } from "../lib/errorLogger.ts";
-import { buildResumeUrl, isPrivatePreviewOrigin } from "../lib/coupleSession.ts";
+import { isPrivatePreviewOrigin } from "../lib/coupleSession.ts";
 import { exportToPdf, exportToDocx } from "../utils/exportBrief.ts";
 import { STUDIO_NAME, STUDIO_LOGO_URL } from "../constants.ts";
+import { LINK_EXPIRY_DAYS } from "../config/splitMode.ts";
 
 interface AdminDashboardProps {
   onSelectCouple: (id: string) => void;
@@ -152,6 +156,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [deletingDraftId, setDeletingDraftId] = useState<string | null>(null);
   const [lockingDraftId, setLockingDraftId] = useState<string | null>(null);
   const [resettingDraftId, setResettingDraftId] = useState<string | null>(null);
+  const [preparingDraftLinkId, setPreparingDraftLinkId] = useState<string | null>(null);
+  const [viewingDraft, setViewingDraft] = useState<DraftRecord | null>(null);
 
   // "Needs attention" click/hover reasons popover & admin Copy Resume Link feedback
   const [openReasonsId, setOpenReasonsId] = useState<string | null>(null);
@@ -396,24 +402,63 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  // Admin-only: copy a working resume link for an unfinished draft so the couple can finish on any device
-  const handleCopyDraftResumeLink = async (draft: DraftRecord) => {
-    const url = buildResumeUrl(draft.id);
-    await copyTextToClipboard(url);
-    setCopiedResumeId(draft.id);
-    const coupleTitle =
-      draft.partner1 || draft.partner2
-        ? `${draft.partner1 || "Partner 1"} & ${draft.partner2 || "Partner 2"}`
-        : "this couple";
-    const isPrivatePreview = isPrivatePreviewOrigin(url);
-    setRecoveryNotice(
-      isPrivatePreview
-        ? `Copied link for ${coupleTitle}. Note: Open your live Vercel dashboard to copy a public link for clients (AI Studio preview URLs only open for your Google account).`
-        : `Copied resume link for ${coupleTitle} — send it via WhatsApp or email so they can continue right where they left off on any phone.`
-    );
-    window.setTimeout(() => {
-      setCopiedResumeId((cur) => (cur === draft.id ? null : cur));
-    }, 2800);
+  const replaceDraftInLists = (previousId: string, updatedDraft: DraftRecord) => {
+    setDrafts((prev) => {
+      const found = prev.some((item) => item.id === previousId);
+      return found
+        ? prev.map((item) => (item.id === previousId ? updatedDraft : item))
+        : [updatedDraft, ...prev];
+    });
+    setAllDrafts((prev) => {
+      const found = prev.some((item) => item.id === previousId);
+      return found
+        ? prev.map((item) => (item.id === previousId ? updatedDraft : item))
+        : [updatedDraft, ...prev];
+    });
+  };
+
+  // Renew an expired link before either copying it or opening the share menu.
+  const handlePrepareDraftLink = async (
+    draft: DraftRecord,
+    action: "copy" | "send"
+  ) => {
+    setPreparingDraftLinkId(draft.id);
+    setDraftsError(null);
+    try {
+      const result = await renewDraftResumeLink(draft);
+      replaceDraftInLists(draft.id, result.draft);
+      const coupleTitle =
+        draft.partner1 || draft.partner2
+          ? `${draft.partner1 || "Partner 1"} & ${draft.partner2 || "Partner 2"}`
+          : "this couple";
+      if (action === "send") {
+        setShareTarget({
+          url: result.url,
+          names: coupleTitle,
+          phone: draft.phone,
+          email: draft.email,
+        });
+        return;
+      }
+
+      await copyTextToClipboard(result.url);
+      setCopiedResumeId(result.token);
+      const isPrivatePreview = isPrivatePreviewOrigin(result.url);
+      setRecoveryNotice(
+        isPrivatePreview
+          ? `Copied link for ${coupleTitle}. Note: Open your live Vercel dashboard to copy a public link for clients.`
+          : result.replacedDraftId
+            ? `The expired link was replaced. The new 90-day resume link for ${coupleTitle} is copied.`
+            : `Copied the refreshed 90-day resume link for ${coupleTitle}.`
+      );
+      window.setTimeout(() => {
+        setCopiedResumeId((cur) => (cur === result.token ? null : cur));
+      }, 2800);
+    } catch (err: any) {
+      setDraftsError(err?.message || "Could not prepare a working resume link for this draft.");
+    } finally {
+      setPreparingDraftLinkId(null);
+    }
   };
 
   // Admin-only: immediately lock an unfinished draft's resume link
@@ -444,7 +489,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  // Admin-only: revoke old draft link and create + copy a fresh 7-day link
+  // Admin-only: revoke the previous link and copy a new 90-day link.
   const handleResetDraftLink = async (draft: DraftRecord) => {
     setResettingDraftId(draft.id);
     setDraftsError(null);
@@ -460,8 +505,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const isPrivatePreview = isPrivatePreviewOrigin(url);
       setRecoveryNotice(
         isPrivatePreview
-          ? `Reset link for ${coupleTitle} and copied new link. Old link is disabled. Tip: Open your live Vercel dashboard to copy a public client URL.`
-          : `Reset link for ${coupleTitle} — the old link is now disabled and the new 7-day link is copied to your clipboard.`
+          ? `Reset link for ${coupleTitle} and copied the new link. The old link is disabled.`
+          : `Reset link for ${coupleTitle} — the old link is disabled and the new 90-day link is copied.`
       );
       window.setTimeout(() => {
         setCopiedResumeId((cur) => (cur === newToken ? null : cur));
@@ -1314,6 +1359,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   const partnerStatusText = describeDraftPartnerStatus(draft);
                   const inactiveReason = getDraftLinkInactiveReason(draft);
                   const isLockedOrExpired = inactiveReason !== null;
+                  const expiryMs = getDraftExpiryMillis(draft);
+                  const validDays =
+                    typeof expiryMs === "number"
+                      ? Math.max(0, Math.ceil((expiryMs - Date.now()) / (24 * 60 * 60 * 1000)))
+                      : null;
+                  const linkSharingBlocked =
+                    draft.status === "submitted" ||
+                    draft.linkLocked === true ||
+                    draft.revoked === true;
 
                   return (
                     <div
@@ -1363,17 +1417,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           {draft.weddingDate && <span>· Wedding: {draft.weddingDate}</span>}
                           {draft.phone && <span>· 📞 {draft.phone}</span>}
                           {draft.email && <span>· ✉️ {draft.email}</span>}
+                          {inactiveReason === null && (
+                            <span>
+                              ·{" "}
+                              {validDays === null
+                                ? `Validity starts on next save or link refresh (${LINK_EXPIRY_DAYS} days)`
+                                : `Link valid for ${validDays} ${validDays === 1 ? "day" : "days"}`}
+                            </span>
+                          )}
                         </div>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
                         <button
                           type="button"
-                          onClick={() => void handleCopyDraftResumeLink(draft)}
-                          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium text-[#5C492A] bg-[#FAF7F2] hover:bg-[#F2ECE1] border border-[#E5DDD2] transition-colors cursor-pointer"
+                          onClick={() => void handlePrepareDraftLink(draft, "copy")}
+                          disabled={linkSharingBlocked || preparingDraftLinkId === draft.id}
+                          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium text-[#5C492A] bg-[#FAF7F2] hover:bg-[#F2ECE1] border border-[#E5DDD2] transition-colors cursor-pointer disabled:opacity-50"
                           title={`Copy resume link for ${coupleTitle}`}
                         >
-                          {copiedResumeId === draft.id ? (
+                          {preparingDraftLinkId === draft.id ? (
+                            <span>Preparing link…</span>
+                          ) : copiedResumeId === draft.id ? (
                             <>
                               <Check className="w-3.5 h-3.5 text-emerald-600" />
                               <span className="text-emerald-700">Link copied</span>
@@ -1387,19 +1452,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() =>
-                            setShareTarget({
-                              url: buildResumeUrl(draft.id),
-                              names: coupleTitle,
-                              phone: draft.phone,
-                              email: draft.email,
-                            })
-                          }
-                          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium text-[#5C492A] bg-[#FAF7F2] hover:bg-[#F2ECE1] border border-[#E5DDD2] transition-colors cursor-pointer"
+                          onClick={() => void handlePrepareDraftLink(draft, "send")}
+                          disabled={linkSharingBlocked || preparingDraftLinkId === draft.id}
+                          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium text-[#5C492A] bg-[#FAF7F2] hover:bg-[#F2ECE1] border border-[#E5DDD2] transition-colors cursor-pointer disabled:opacity-50"
                           title={`Send link to ${coupleTitle} (WhatsApp, email)`}
                         >
                           <Send className="w-3.5 h-3.5 text-[#8C7043]" />
-                          <span>Send link</span>
+                          <span>{preparingDraftLinkId === draft.id ? "Preparing…" : "Send link"}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setViewingDraft(draft)}
+                          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium text-[#5C492A] bg-white hover:bg-[#F2ECE1] border border-[#E5DDD2] transition-colors cursor-pointer"
+                          title={`View saved answers for ${coupleTitle}`}
+                        >
+                          <Eye className="w-3.5 h-3.5 text-[#8C7043]" />
+                          <span>View answers</span>
                         </button>
                         <button
                           type="button"
@@ -1416,7 +1484,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           disabled={resettingDraftId === draft.id}
                           onClick={() => void handleResetDraftLink(draft)}
                           className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl text-xs font-medium text-[#5F5F5F] bg-white hover:bg-[#FAF7F2] border border-[#E5DDD2] transition-colors cursor-pointer disabled:opacity-50"
-                          title="Disable old link and create a brand-new 7-day link"
+                          title={`Disable old link and create a brand-new ${LINK_EXPIRY_DAYS}-day link`}
                         >
                           <RotateCcw className="w-3.5 h-3.5 text-[#8C7043]" />
                           <span>{resettingDraftId === draft.id ? "Resetting…" : "Reset link"}</span>
@@ -1473,6 +1541,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         recipientName={shareTarget?.names ?? ""}
         knownPhone={shareTarget?.phone}
         knownEmail={shareTarget?.email}
+      />
+      <DraftAnswersDialog
+        draft={viewingDraft}
+        onClose={() => setViewingDraft(null)}
       />
     </div>
   );

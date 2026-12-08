@@ -876,11 +876,22 @@ export function computeLinkExpiryIso(nowMs: number = Date.now()): string {
   return new Date(nowMs + LINK_EXPIRY_MS).toISOString();
 }
 
+export function computeDraftExpiryFromActivity(
+  draft: Pick<DraftRecord, "updatedAt" | "createdAt">,
+  fallbackNowMs: number = Date.now()
+): number {
+  const lastActivityMs =
+    extractTimestampMillis(draft.updatedAt) ??
+    extractTimestampMillis(draft.createdAt) ??
+    fallbackNowMs;
+  return lastActivityMs + LINK_EXPIRY_MS;
+}
+
 export type DraftLinkInactiveReason = "revoked" | "locked" | "expired";
 
 /**
  * Pure check for whether a resume/invite link is currently active (not revoked, not locked,
- * and within its 7-day expiry window). Legacy drafts without `linkExpiresAt` remain active
+ * and within their stored 90-day expiry window). Legacy drafts without `linkExpiresAt` remain active
  * until submitted or locked.
  */
 export function getDraftLinkInactiveReason(
