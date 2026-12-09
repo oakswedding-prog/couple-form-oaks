@@ -24,6 +24,7 @@ import {
 } from "./photoIssues.ts";
 import { getSubmissionAttentionReasons } from "../lib/submissions.ts";
 import type { PhotoUploadEntry } from "../lib/photoUploadManager.ts";
+import { subscribePhotoLifecycleRetryEvents } from "../lib/photoUploadManager.ts";
 import type {
   FamilyMember,
   QuestionnaireAnswers,
@@ -308,13 +309,93 @@ describe("Photo send gate (new drafts only)", () => {
     const lostFromAnswers = issues.find((i) => i.photoValue === lostToken);
     assert.ok(lostFromAnswers);
     assert.equal(lostFromAnswers.type, "lost");
-    assert.equal(lostFromAnswers.reason, "This photo needs to be added again.");
+    assert.equal(
+      lostFromAnswers.reason,
+      "This photo is no longer available on this device. Add it again to continue."
+    );
     assert.equal(lostFromAnswers.target.eventId, "wedding");
 
     const lostFromSaved = issues.find((i) => i.id === "saved_stripped_ref");
     assert.ok(lostFromSaved);
-    assert.equal(lostFromSaved.type, "lost");
+    assert.equal(lostFromSaved.type, "failed");
     assert.equal(lostFromSaved.stepNumber, 12);
+  });
+
+  it("blocks lost photos in older drafts without adding newer photo minimums", () => {
+    const legacy = sanitizeAnswers({
+      partner1: "Legacy",
+      partner2: "Couple",
+      requirementsVersion: 1,
+      couplePhotoUrl: "pending_photo:sub_legacy:couple_lost",
+    });
+    delete legacy.photoSendGate;
+
+    const issues = getPhotoIssues(legacy, "together", "partnerA", {
+      entryLookup: () => undefined,
+    });
+    assert.equal(usesPhotoSendGate(legacy), false);
+    assert.ok(issues.some((issue) => issue.type === "lost"));
+    assert.equal(
+      issues.some((issue) => issue.type === "missing_required"),
+      false,
+      "Legacy drafts keep their original minimum-photo rules"
+    );
+
+    const failedIssues = getPhotoIssues(legacy, "together", "partnerA", {
+      savedPhotoStatuses: {
+        old_failed: {
+          id: "old_failed",
+          category: "couple_photo",
+          status: "failed",
+          errorCode: "storage/unauthorized",
+          errorReason: "The upload was blocked by the current account permissions.",
+          updatedAt: "2026-12-09T10:00:00.000Z",
+        },
+      },
+    });
+    assert.ok(failedIssues.some((issue) => issue.type === "failed"));
+    assert.equal(failedIssues.some((issue) => issue.type === "missing_required"), false);
+  });
+
+  it("retries queued uploads when online or when the page returns to the foreground", () => {
+    const windowEvents = new Map<string, () => void>();
+    const documentEvents = new Map<string, () => void>();
+    let visibilityState: DocumentVisibilityState = "hidden";
+    let retryCount = 0;
+    const windowTarget = {
+      addEventListener: (type: string, listener: EventListenerOrEventListenerObject) => {
+        windowEvents.set(type, listener as () => void);
+      },
+      removeEventListener: (type: string) => windowEvents.delete(type),
+    } as unknown as Window;
+    const documentTarget = {
+      get visibilityState() {
+        return visibilityState;
+      },
+      addEventListener: (type: string, listener: EventListenerOrEventListenerObject) => {
+        documentEvents.set(type, listener as () => void);
+      },
+      removeEventListener: (type: string) => documentEvents.delete(type),
+    } as unknown as Document;
+
+    const unsubscribe = subscribePhotoLifecycleRetryEvents(
+      windowTarget,
+      documentTarget,
+      () => retryCount++
+    );
+
+    windowEvents.get("online")?.();
+    windowEvents.get("pageshow")?.();
+    documentEvents.get("visibilitychange")?.();
+    assert.equal(retryCount, 2, "A hidden page should not start a foreground retry.");
+
+    visibilityState = "visible";
+    documentEvents.get("visibilitychange")?.();
+    assert.equal(retryCount, 3);
+
+    unsubscribe();
+    assert.equal(windowEvents.size, 0);
+    assert.equal(documentEvents.size, 0);
   });
 
   it("blocks Send while uploads are still running, then allows Send once uploaded", () => {

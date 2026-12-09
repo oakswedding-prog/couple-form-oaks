@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   ArrowLeft,
   Send,
@@ -31,7 +31,10 @@ import { STUDIO_NAME, ACCENT_COLOR, STORAGE_KEY } from "../constants.ts";
 import {
   createSubmission,
   PhotoSendBlockedError,
+  SubmissionConfirmationError,
+  SubmissionRepairUnavailableError,
   SubmissionResult,
+  type SubmitProgress,
 } from "../lib/submissions.ts";
 import {
   extractShortErrorCode,
@@ -48,11 +51,8 @@ import {
   retryBackgroundPhotoUpload,
   usePhotoUploadStatus,
   usePhotoUploadVersion,
+  waitForSelectedPhotoUploads,
 } from "../lib/photoUploadManager.ts";
-import {
-  ALLOW_SEND_WITH_MISSING_PHOTOS,
-  usesPhotoSendGate,
-} from "../config/questionnaireRequirements.ts";
 import {
   getPhotoIssues,
   removePhotoForIssue,
@@ -115,11 +115,13 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSavingMyPart, setIsSavingMyPart] = useState(false);
   const [confirmSendIncomplete, setConfirmSendIncomplete] = useState(false);
-  const [confirmSendWithMissingPhotos, setConfirmSendWithMissingPhotos] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [failureCode, setFailureCode] = useState<string | null>(null);
+  const [submitProgress, setSubmitProgress] = useState<SubmitProgress | null>(null);
   const [showShareBackup, setShowShareBackup] = useState(false);
   const [copiedBackup, setCopiedBackup] = useState(false);
+  const submitInFlightRef = useRef(false);
+  const savePartInFlightRef = useRef(false);
 
   // Re-evaluate live photo health whenever any background upload changes state
   usePhotoUploadVersion();
@@ -133,13 +135,11 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
   const myDone = Boolean(partnerProgress?.[activePartner]?.done);
   const otherDone = Boolean(partnerProgress?.[otherPartnerSlot]?.done);
 
-  const photoSendGateActive = usesPhotoSendGate(answers);
+  const photoSendGateActive = true;
   const effectiveMode: FillMode = isSeparateMode ? "separate" : "together";
-  const photoIssues = photoSendGateActive
-    ? getPhotoIssues(answers, effectiveMode, activePartner, {
-        savedPhotoStatuses,
-      })
-    : [];
+  const photoIssues = getPhotoIssues(answers, effectiveMode, activePartner, {
+    savedPhotoStatuses,
+  });
   const photoSummary = summarizePhotoIssues(photoIssues, answers);
 
   const hasPhotoProblems =
@@ -157,7 +157,8 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
     ? getMissingMandatoryQuestionsForPartner(answers, activePartner)
     : getMissingMandatoryQuestions(answers);
   const hasMissingMandatory = missingMandatorySteps.length > 0;
-  const isBlockedByGate = hasMissingMandatory || hasPhotoProblems;
+  const isBlockedByGate =
+    hasMissingMandatory || nonUploadingProblemCount > 0;
 
   const photoGateReasonText = onlyUploadingPhotos
     ? `Uploading photos: ${photoSummary.blockingUploadedCount} of ${photoSummary.blockingTotalTrackedCount}. Please keep this page open.`
@@ -260,13 +261,9 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
     overrideOptions?: {
       submittedIncompletePartner?: string;
       nextProgress?: PartnerProgressMap;
-      allowSendWithMissingPhotos?: boolean;
-    }
+    },
+    deadlineAt = Date.now() + 60_000
   ) => {
-    const allowMissingOverride =
-      ALLOW_SEND_WITH_MISSING_PHOTOS &&
-      Boolean(overrideOptions?.allowSendWithMissingPhotos);
-
     // Always block if the sender's OWN mandatory questions are incomplete
     // (including "Send now anyway", which may only skip the OTHER partner's unfinished part).
     if (
@@ -280,25 +277,26 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
       return;
     }
 
-    if (photoSendGateActive && !allowMissingOverride && hasPhotoProblems) {
+    if (photoSendGateActive && isBlockedByGate && nonUploadingProblemCount > 0) {
       logBlockedPhotoSendAttempt(
         overrideOptions?.submittedIncompletePartner
           ? "send_now_anyway"
           : "send"
       );
       setErrorMessage(
-        onlyUploadingPhotos
-          ? `Uploading photos: ${photoSummary.blockingUploadedCount} of ${photoSummary.blockingTotalTrackedCount}. Please keep this page open until they finish.`
-          : "To send your questionnaire, please fix the photos highlighted at the top of this screen."
+        "To send your questionnaire, please fix the photos highlighted at the top of this screen."
       );
       setFailureCode(null);
       window.scrollTo({ top: 0, behavior: "smooth" });
       return;
     }
 
+    if (submitInFlightRef.current) return;
+    submitInFlightRef.current = true;
     setIsSubmitting(true);
     setErrorMessage(null);
     setFailureCode(null);
+    setSubmitProgress(null);
 
     try {
       const result = await createSubmission(answers, {
@@ -313,10 +311,31 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
             }
           : {}),
         savedPhotoStatuses,
-        allowSendWithMissingPhotos: allowMissingOverride,
+        deadlineAt,
+        onProgress: setSubmitProgress,
       });
 
-      // Main record is confirmed saved! Clear local draft quietly (never blocks Thank You screen)
+      if (!result.completionReady) {
+        setIsSubmitting(false);
+        setSubmitProgress(null);
+        setFailureCode(
+          result.pendingPhotoCount > 0 ||
+            result.lostPhotoCount > 0 ||
+            result.failedPhotoCount > 0
+            ? "send/photos-blocked"
+            : "submission/confirmation-incomplete"
+        );
+        setErrorMessage(
+          result.pendingPhotoCount > 0 ||
+            result.lostPhotoCount > 0 ||
+            result.failedPhotoCount > 0
+            ? "Some photos still need attention. Your answers are preserved; fix the photo issues and try again."
+            : "We saved your answers but could not confirm every required step. Your answers are preserved; retry to finish securely."
+        );
+        return;
+      }
+
+      // Only clear the local recovery copy after the record, ticket, and draft state are confirmed.
       try {
         localStorage.removeItem(STORAGE_KEY);
       } catch {
@@ -325,6 +344,7 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
 
       // Transition immediately to Thank You screen (already preloaded in main bundle)
       setIsSubmitting(false);
+      setSubmitProgress(null);
       onSubmitted(result);
 
       // Celebratory confetti runs quietly after transition; never triggers an error
@@ -341,6 +361,7 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
         .catch(() => {});
     } catch (err: any) {
       setIsSubmitting(false);
+      setSubmitProgress(null);
       if (err instanceof PhotoSendBlockedError || err?.code === "send/photos-blocked") {
         setFailureCode("send/photos-blocked");
         setErrorMessage(
@@ -349,12 +370,32 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
         window.scrollTo({ top: 0, behavior: "smooth" });
         return;
       }
+      if (err instanceof SubmissionConfirmationError || err?.code === "submission/confirmation-timeout") {
+        setFailureCode("submission/confirmation-timeout");
+        setErrorMessage(
+          err.message ||
+            "We couldn't confirm every save within one minute. Your answers are preserved; retry to continue."
+        );
+        return;
+      }
+      if (
+        err instanceof SubmissionRepairUnavailableError ||
+        err?.code === "submission/repair-locked"
+      ) {
+        setFailureCode("submission/repair-locked");
+        setErrorMessage(err.message);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        return;
+      }
       setFailureCode(extractShortErrorCode(err, "send/failed"));
       setErrorMessage("We couldn't send this just now. Your answers are safe.");
+    } finally {
+      submitInFlightRef.current = false;
     }
   };
 
   const handleDoneWithMyPart = async () => {
+    if (savePartInFlightRef.current || submitInFlightRef.current) return;
     if (hasMissingMandatory) {
       setErrorMessage(
         "Please complete your highlighted required questions above before marking your part done."
@@ -362,36 +403,79 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
       setFailureCode(null);
       return;
     }
-    if (photoSendGateActive && hasPhotoProblems) {
+    if (photoSendGateActive && nonUploadingProblemCount > 0) {
       logBlockedPhotoSendAttempt("done_with_my_part");
-      setErrorMessage(
-        onlyUploadingPhotos
-          ? `Uploading photos: ${photoSummary.blockingUploadedCount} of ${photoSummary.blockingTotalTrackedCount}. Please keep this page open until they finish.`
-          : "Please fix your photos highlighted at the top before marking your part done."
-      );
+      setErrorMessage("Please fix your photos highlighted at the top before marking your part done.");
       setFailureCode(null);
       window.scrollTo({ top: 0, behavior: "smooth" });
       return;
     }
+    const deadlineAt = Date.now() + 60_000;
+    savePartInFlightRef.current = true;
     setIsSavingMyPart(true);
     setErrorMessage(null);
     setFailureCode(null);
+    setSubmitProgress(null);
     try {
+      const photoWait = await waitForSelectedPhotoUploads(
+        answers,
+        deadlineAt,
+        (state) =>
+          setSubmitProgress({
+            phase: "photos",
+            uploadedPhotos: state.uploaded,
+            totalPhotos: state.total,
+            message: "Waiting for your selected photos to finish uploading…",
+          })
+      );
+      const currentIssues = summarizePhotoIssues(
+        getPhotoIssues(answers, effectiveMode, activePartner, {
+          savedPhotoStatuses,
+        }),
+        answers
+      );
+      if (photoWait.timedOut || photoWait.uploading > 0) {
+        throw new SubmissionConfirmationError(
+          "Photo uploads are still running. Your answers are preserved; retry when the connection is stable."
+        );
+      }
+      if (
+        photoWait.lost > 0 ||
+        photoWait.failed > 0 ||
+        currentIssues.blockingIssues.length > 0
+      ) {
+        throw new PhotoSendBlockedError(currentIssues.blockingIssues);
+      }
       if (onMarkMyPartDone) {
         const res = await onMarkMyPartDone(activePartner);
         setIsSavingMyPart(false);
+        setSubmitProgress(null);
         if (res.bothDone) {
           // Both partners have finished — send the complete combined submission automatically!
-          await handleSend({ nextProgress: res.nextProgress });
+          await handleSend({ nextProgress: res.nextProgress }, deadlineAt);
         }
       } else {
         setIsSavingMyPart(false);
-        await handleSend();
+        setSubmitProgress(null);
+        await handleSend(undefined, deadlineAt);
       }
     } catch (err: any) {
       setIsSavingMyPart(false);
-      setFailureCode(extractShortErrorCode(err, "save/failed"));
-      setErrorMessage("We couldn't save your completion right now. Please try again.");
+      setSubmitProgress(null);
+      if (err instanceof PhotoSendBlockedError) {
+        setFailureCode("send/photos-blocked");
+        setErrorMessage(
+          "Some selected photos are still uploading or need attention. Your answers are preserved; fix the photo issues before continuing."
+        );
+      } else if (err instanceof SubmissionConfirmationError) {
+        setFailureCode("submission/confirmation-timeout");
+        setErrorMessage(err.message);
+      } else {
+        setFailureCode(extractShortErrorCode(err, "save/failed"));
+        setErrorMessage("We couldn't save your completion right now. Please try again.");
+      }
+    } finally {
+      savePartInFlightRef.current = false;
     }
   };
 
@@ -451,7 +535,7 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
         </p>
       </div>
 
-      {/* Photo health panel (new drafts with photoSendGate) */}
+      {/* Photo health panel */}
       {photoSendGateActive && (
         <ReviewPhotoIssuesPanel
           coupleName={`${p1} & ${p2}`}
@@ -461,6 +545,22 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
           onRemovePhoto={handleRemovePhotoInline}
           onGoToIssue={handleGoToPhotoIssue}
         />
+      )}
+
+      {(isSubmitting || isSavingMyPart) && submitProgress && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="mt-5 rounded-xl border border-[#E5DDD2] bg-[#FAF7F2] px-4 py-3 text-sm text-[#4A453E]"
+        >
+          <p className="font-medium">{submitProgress.message}</p>
+          {submitProgress.phase === "photos" && submitProgress.totalPhotos > 0 && (
+            <p className="mt-1 text-xs">
+              {submitProgress.uploadedPhotos} of {submitProgress.totalPhotos} photos confirmed.
+              The page will continue when uploads and secure saves finish.
+            </p>
+          )}
+        </div>
       )}
 
       {/* Chapter 1: Your Story */}
@@ -1312,12 +1412,14 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
           ) : (
             <div className="space-y-2.5">
               {photoSendGateActive && onlyUploadingPhotos && (
-                <div className="px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs sm:text-sm text-amber-900 font-medium flex items-center justify-center gap-2">
+                <div className="px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 text-xs sm:text-sm text-amber-900 font-medium flex items-start justify-center gap-2">
                   <Loader2 className="w-4 h-4 animate-spin text-amber-700 shrink-0" />
-                  <span>
+                  <span className="space-y-1">
                     Uploading photos: {photoSummary.blockingUploadedCount} of{" "}
-                    {photoSummary.blockingTotalTrackedCount}. Please keep this page
-                    open.
+                    {photoSummary.blockingTotalTrackedCount}.
+                    <span className="block text-[11px] font-normal leading-relaxed">
+                      Keep this page open until your photos finish. If you switch apps or lock your phone, uploads pause and continue when you come back.
+                    </span>
                   </span>
                 </div>
               )}
@@ -1344,7 +1446,7 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
                 ) : photoSendGateActive && hasPhotoProblems ? (
                   <span>
                     {onlyUploadingPhotos
-                      ? `Uploading photos (${photoSummary.blockingUploadedCount} of ${photoSummary.blockingTotalTrackedCount})...`
+                      ? "Send now; we’ll wait for photo uploads"
                       : `Fix ${nonUploadingProblemCount} ${nonUploadingProblemCount === 1 ? "photo" : "photos"} to continue`}
                   </span>
                 ) : hasMissingMandatory ? (
@@ -1371,12 +1473,14 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
         ) : (
           <div className="space-y-2.5">
             {photoSendGateActive && onlyUploadingPhotos && (
-              <div className="px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs sm:text-sm text-amber-900 font-medium flex items-center justify-center gap-2">
+              <div className="px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 text-xs sm:text-sm text-amber-900 font-medium flex items-start justify-center gap-2">
                 <Loader2 className="w-4 h-4 animate-spin text-amber-700 shrink-0" />
-                <span>
+                <span className="space-y-1">
                   Uploading photos: {photoSummary.blockingUploadedCount} of{" "}
-                  {photoSummary.blockingTotalTrackedCount}. Please keep this page
-                  open.
+                  {photoSummary.blockingTotalTrackedCount}.
+                  <span className="block text-[11px] font-normal leading-relaxed">
+                    Keep this page open until your photos finish. If you switch apps or lock your phone, uploads pause and continue when you come back.
+                  </span>
                 </span>
               </div>
             )}
@@ -1398,7 +1502,7 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
               ) : photoSendGateActive && hasPhotoProblems ? (
                 <span>
                   {onlyUploadingPhotos
-                    ? `Uploading photos (${photoSummary.blockingUploadedCount} of ${photoSummary.blockingTotalTrackedCount})...`
+                    ? "Send now; we’ll wait for photo uploads"
                     : `Fix ${nonUploadingProblemCount} ${nonUploadingProblemCount === 1 ? "photo" : "photos"} to send`}
                 </span>
               ) : hasMissingMandatory ? (
@@ -1411,46 +1515,6 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
               )}
             </button>
 
-            {ALLOW_SEND_WITH_MISSING_PHOTOS &&
-              photoSendGateActive &&
-              hasPhotoProblems &&
-              !hasMissingMandatory && (
-                <div className="text-center pt-1">
-                  {!confirmSendWithMissingPhotos ? (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmSendWithMissingPhotos(true)}
-                      className="text-xs text-[#7A756D] hover:text-[#1A1A1A] underline cursor-pointer"
-                    >
-                      Send anyway without missing photos
-                    </button>
-                  ) : (
-                    <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-2 text-left">
-                      <p className="text-xs text-amber-950 font-medium">
-                        Some photos are missing or haven&apos;t finished uploading. Send anyway?
-                      </p>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void handleSend({ allowSendWithMissingPhotos: true })
-                          }
-                          className="px-3 py-1.5 rounded-lg bg-[#1A1A1A] text-white text-xs font-medium cursor-pointer"
-                        >
-                          Yes, send anyway
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmSendWithMissingPhotos(false)}
-                          className="px-3 py-1.5 rounded-lg bg-white border border-[#E8E8E8] text-xs font-medium text-[#4A453E] cursor-pointer"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
           </div>
         )}
       </div>

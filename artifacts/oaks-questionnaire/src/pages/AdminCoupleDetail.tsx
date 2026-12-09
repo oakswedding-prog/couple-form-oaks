@@ -1260,7 +1260,9 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
                 </p>
               </div>
 
-              {photoReport.failedCount === 0 && photoReport.uploadingCount === 0 && (
+              {photoReport.failedCount === 0 &&
+                photoReport.lostCount === 0 &&
+                photoReport.uploadingCount === 0 && (
                 <button
                   type="button"
                   onClick={() => setShowAllPhotoStatuses((v) => !v)}
@@ -1273,6 +1275,7 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
 
             {(showAllPhotoStatuses ||
               photoReport.failedCount > 0 ||
+              photoReport.lostCount > 0 ||
               photoReport.uploadingCount > 0) && (
               <div className="divide-y divide-[#F0E9DF] border border-[#EFE9E0] rounded-xl overflow-hidden">
                 {photoReport.items.map((entry) => (
@@ -1290,10 +1293,33 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
                       >
                         {entry.label}
                       </p>
-                      {entry.status === "failed" && entry.errorCode && (
-                        <p className="text-[11px] font-mono text-red-700 mt-0.5">
-                          Error code: {entry.errorCode}
-                        </p>
+                      {(entry.status === "failed" || entry.status === "lost") && (
+                        <div className="mt-1 space-y-0.5 text-[11px] text-red-800">
+                          <p>
+                            Reason: {entry.errorReason || "Reason not recorded (older submission)."}
+                          </p>
+                          {entry.errorCode && (
+                            <p className="font-mono">Error code: {entry.errorCode}</p>
+                          )}
+                          {entry.errorMessage && (
+                            <p>Technical detail: {entry.errorMessage}</p>
+                          )}
+                          {(entry.attempts !== undefined ||
+                            entry.fileSizeBytes !== undefined ||
+                            entry.contentType) && (
+                            <p className="text-[#6B655D]">
+                              {entry.attempts !== undefined
+                                ? `${entry.attempts} attempts`
+                                : ""}
+                              {entry.fileSizeBytes !== undefined
+                                ? `${entry.attempts !== undefined ? " · " : ""}${(entry.fileSizeBytes / 1024 / 1024).toFixed(1)} MB`
+                                : ""}
+                              {entry.contentType
+                                ? `${entry.attempts !== undefined || entry.fileSizeBytes !== undefined ? " · " : ""}${entry.contentType}`
+                                : ""}
+                            </p>
+                          )}
+                        </div>
                       )}
                     </div>
 
@@ -1305,13 +1331,15 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
                           ? "bg-amber-50 text-amber-900 border-amber-200"
                           : entry.status === "not_added"
                           ? "bg-[#F4F2EE] text-[#6B655D] border-[#E2DDD5]"
-                          : "bg-red-50 text-red-800 border-red-200"
+                        : "bg-red-50 text-red-800 border-red-200"
                       }`}
                     >
                       {entry.status === "uploaded" && <CheckCircle2 className="w-3 h-3" />}
                       {entry.status === "uploading" && <Clock className="w-3 h-3" />}
                       {entry.status === "not_added" && <CircleDashed className="w-3 h-3" />}
-                      {entry.status === "failed" && <AlertCircle className="w-3 h-3" />}
+                      {(entry.status === "failed" || entry.status === "lost") && (
+                        <AlertCircle className="w-3 h-3" />
+                      )}
                       <span>{entry.statusLabel}</span>
                     </span>
                   </div>

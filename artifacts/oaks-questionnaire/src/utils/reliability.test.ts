@@ -351,6 +351,7 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
     assert.equal(result.id, submissionId);
     assert.equal(result.pendingPhotoCount, 0);
     assert.equal(result.failedPhotoCount, 0);
+    assert.equal(result.completionReady, true);
     assert.equal(writtenDocs.length, 1);
     assert.equal(writtenDocs[0].id, submissionId);
     assert.equal(writtenDocs[0].payload.submissionState, "submitted");
@@ -409,6 +410,39 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
     assert.ok(serialized.length < 25_000, `Expected tiny Firestore doc (<25 KB), got ${serialized.length} bytes`);
   });
 
+  it("preserves the Firebase error and safe diagnostics on failed photo status", () => {
+    const failedToken = `${PENDING_PHOTO_PREFIX}error_details`;
+    __setPhotoEntryForTest({
+      localToken: failedToken,
+      targetStoragePath: "submissions/sub_error/uid/error.jpg",
+      previewUrl: "blob:error",
+      category: "bride_outfit",
+      status: "error",
+      progress: 0,
+      blob: new Blob(["safe test bytes"], { type: "image/jpeg" }),
+      contentType: "image/jpeg",
+      error: "The photo did not finish uploading. Check the connection and retry.",
+      errorCode: "storage/unauthorized",
+      errorReason: "The upload was blocked by the current account permissions.",
+      diagnosticMessage: "Storage rejected the request for [filename].",
+      attempts: 5,
+      updatedAt: "2026-12-09T10:00:00.000Z",
+    });
+
+    const sanitized = sanitizeAnswersForFirestore(
+      makeSampleAnswers({ couplePhotoUrl: failedToken })
+    );
+    const status = sanitized.photoStatuses[failedToken];
+    assert.equal(status.status, "failed");
+    assert.equal(status.errorCode, "storage/unauthorized");
+    assert.equal(status.errorReason, "The upload was blocked by the current account permissions.");
+    assert.equal(status.errorMessage, "Storage rejected the request for [filename].");
+    assert.equal(status.attempts, 5);
+    assert.equal(status.fileSizeBytes, 15);
+    assert.equal(status.contentType, "image/jpeg");
+    assert.equal(JSON.stringify(status).includes("error.jpg"), false);
+  });
+
   // Scenario 3: iPhone HEIC photos — detected and NEVER mislabeled as image/jpeg if conversion fails
   it("3. iPhone HEIC: detects .heic/.heif and refuses to mislabel unconverted HEIC as image/jpeg", () => {
     const heicByExt = { name: "IMG_4821.HEIC", type: "" };
@@ -433,8 +467,8 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
     assert.equal(fallback.extension, "jpg");
   });
 
-  // Scenario 4: Slow connection / offline moment during Send — auto-retries same ID & never blocked by pending/failed photos
-  it("4. Slow/offline Send: retries up to 3 times reusing same submissionId & submits even with pending/failed photos", async () => {
+  // Scenario 4: retries preserve one stable ID but unresolved photos cannot count as complete
+  it("4. Slow/offline Send: retries the same submissionId and reports unresolved photos as incomplete", async () => {
     const submissionId = generateStableSubmissionId();
     const pendingToken = `${PENDING_PHOTO_PREFIX}slow_1`;
     const failedToken = `${PENDING_PHOTO_PREFIX}failed_2`;
@@ -498,6 +532,7 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
     assert.equal(result.id, submissionId);
     assert.equal(result.pendingPhotoCount, 1);
     assert.equal(result.failedPhotoCount, 1);
+    assert.equal(result.completionReady, false);
     // Unuploaded/failed photo tokens MUST NOT be saved as Storage paths in answers
     const savedAnswers = savedPayloads[0].answers as QuestionnaireAnswers;
     assert.deepEqual(savedAnswers.q12_references.images, []);
@@ -552,6 +587,27 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
     });
     assert.equal(JSON.stringify(errorPayload).includes(token), false, "submissionErrors payload must never leak resumeToken");
     assert.equal("answers" in errorPayload, false, "submissionErrors must never include couple answers");
+
+    const photoErrorPayload = buildSafeSubmissionErrorPayload({
+      step: "photo_upload",
+      error: {
+        code: "storage/upload-failed",
+        message: "Upload stopped before the file completed.",
+      },
+      submissionId: "sub_photo_diagnostic",
+      photoCount: 1,
+      question: "Bride's Wardrobe Photo (Q13)",
+      connectionType: "4g",
+      attempts: 5,
+      fileSizeBytes: 1_234_567,
+      contentType: "image/jpeg",
+    });
+    assert.equal(photoErrorPayload.attempts, 5);
+    assert.equal(photoErrorPayload.fileSizeBytes, 1_234_567);
+    assert.equal(photoErrorPayload.contentType, "image/jpeg");
+    assert.equal(photoErrorPayload.question, "Bride's Wardrobe Photo (Q13)");
+    assert.equal(photoErrorPayload.connectionType, "4g");
+    assert.equal(JSON.stringify(photoErrorPayload).includes("test.jpg"), false);
   });
 
   // Scenario 7: Close half-way and reopen — Step 0 MUST NEVER overwrite saved step
@@ -610,6 +666,68 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
       "The held email should be recorded for admin attention"
     );
     assert.equal(emailSent, false, "Do not send a studio alert without the assigned number");
+    assert.equal(result.completionReady, false);
+  });
+
+  it("waits for ticket, draft, and finalization confirmation but never waits for email", async () => {
+    const order: string[] = [];
+    const result = await executeBulletproofSubmit(
+      {
+        submissionId: generateStableSubmissionId(),
+        ownerUid: "anon_barrier_test",
+        answers: makeSampleAnswers(),
+      },
+      {
+        writeSubmissionDoc: async () => order.push("record"),
+        assignDisplayNumber: async () => {
+          order.push("ticket");
+          return { sequenceNumber: 31, displayId: "#031" };
+        },
+        markDraftDone: async () => {
+          order.push("draft");
+        },
+        finalizeSubmission: async () => {
+          order.push("finalized");
+        },
+        notifyStudioAndCouple: async () => {
+          order.push("email");
+          return new Promise<void>(() => {});
+        },
+        retryDelaysMs: [],
+      }
+    );
+
+    assert.equal(result.completionReady, true);
+    assert.deepEqual(order, ["record", "ticket", "email", "draft", "finalized"]);
+  });
+
+  it("keeps submission incomplete when required finalization exceeds the shared deadline", async () => {
+    let finalized = false;
+    const result = await executeBulletproofSubmit(
+      {
+        submissionId: generateStableSubmissionId(),
+        ownerUid: "anon_deadline_test",
+        answers: makeSampleAnswers(),
+        deadlineAt: Date.now() + 5,
+      },
+      {
+        writeSubmissionDoc: async () => {},
+        assignDisplayNumber: async () => ({
+          sequenceNumber: 32,
+          displayId: "#032",
+        }),
+        markDraftDone: async () =>
+          new Promise<void>((resolve) => setTimeout(resolve, 30)),
+        finalizeSubmission: async () => {
+          finalized = true;
+        },
+        retryDelaysMs: [],
+      }
+    );
+
+    assert.equal(result.completionReady, false);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(finalized, false);
   });
 
   // Scenario 9: Dashboard visibility for submissions missing sequenceNumber, displayId, or status
@@ -1348,7 +1466,7 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
     assert.equal(report.uploadingCount, 0);
     assert.equal(
       report.summaryLine,
-      "Photos: 7 uploaded, 3 not added by couple, 0 failed, 0 uploading"
+      "Photos: 7 uploaded, 3 not added by couple, 0 lost, 0 failed, 0 uploading"
     );
     assert.equal(
       report.emailSummaryLine,
@@ -1451,7 +1569,7 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
     assert.equal(report.notAddedCount, 6);
     assert.equal(
       report.summaryLine,
-      "Photos: 1 uploaded, 6 not added by couple, 1 failed, 1 uploading"
+      "Photos: 1 uploaded, 6 not added by couple, 0 lost, 1 failed, 1 uploading"
     );
 
     const failedRow = report.items.find((i) => i.status === "failed");
@@ -1485,6 +1603,41 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
     };
     assert.deepEqual(getSubmissionAttentionReasons(afterRetryFixed), []);
     assert.equal(getSubmissionDeliveryState(afterRetryFixed), "photos_pending");
+  });
+
+  it("keeps lost-photo diagnostics distinct and privacy-safe", () => {
+    const photoStatuses = {
+      lost_photo: {
+        id: "lost_photo",
+        category: "bride_outfit",
+        status: "lost" as const,
+        errorCode: "storage/upload-interrupted",
+        errorReason: "This photo is no longer available on this device. Add it again to continue.",
+        errorMessage: "Upload stopped before the file completed.",
+        attempts: 4,
+        fileSizeBytes: 123_456,
+        contentType: "image/jpeg",
+      },
+    };
+    const report = buildNormalizedPhotoReport(undefined, photoStatuses);
+    assert.equal(report.lostCount, 1);
+    assert.equal(report.failedCount, 0);
+    assert.equal(report.items.find((item) => item.status === "lost")?.attempts, 4);
+    assert.equal(
+      report.items.find((item) => item.status === "lost")?.contentType,
+      "image/jpeg"
+    );
+    assert.ok(
+      getSubmissionAttentionReasons({
+        id: "sub_lost_photo",
+        displayId: "#033",
+        sequenceNumber: 33,
+        status: "new",
+        emailNotificationStatus: "sent",
+        photoStatuses,
+      }).includes("1 photo is no longer available")
+    );
+    assert.equal(JSON.stringify(report.items).includes("secret-photo-name.jpg"), false);
   });
 
   // Scenario 21 (Option 1): Cross-device resume links work for any client/phone with no email login required

@@ -46,10 +46,6 @@ import {
   PartnerSlot,
 } from "../types/questionnaire.ts";
 import {
-  ALLOW_SEND_WITH_MISSING_PHOTOS,
-  usesPhotoSendGate,
-} from "../config/questionnaireRequirements.ts";
-import {
   getPhotoIssues,
   summarizePhotoIssues,
   type PhotoIssue,
@@ -67,17 +63,15 @@ import {
 } from "../utils/coupleLetterGenerator.ts";
 import {
   countAllPhotosInAnswers,
-  kickOffPendingPhotoRetries,
   resetDraftUploadFolder,
   resumePendingUploadsFromIndexedDb,
   sanitizeAnswersForFirestore,
   subscribePhotoUploadComplete,
-  waitBrieflyForActiveUploads,
+  waitForSelectedPhotoUploads,
 } from "./photoUploadManager.ts";
 import {
   clearPendingPostSubmitState,
   PendingPostSubmitState,
-  savePendingPostSubmitState,
 } from "./photoIndexedDb.ts";
 import { assertNoBase64Images } from "../utils/submissionSizeGuard.ts";
 import {
@@ -85,6 +79,7 @@ import {
   ensureCoupleAnonymousAuth,
   generateResumeToken,
   getOrCreateCoupleSession,
+  isValidResumeToken,
   resetActiveCoupleSession,
 } from "./coupleSession.ts";
 import { logSubmissionError } from "./errorLogger.ts";
@@ -390,7 +385,36 @@ export interface SubmissionResult {
   uploadedPhotoCount: number;
   totalPhotoCount: number;
   pendingPhotoCount: number;
+  lostPhotoCount: number;
   failedPhotoCount: number;
+  completionReady: boolean;
+}
+
+export interface SubmitProgress {
+  phase: "photos" | "record" | "finalizing";
+  uploadedPhotos: number;
+  totalPhotos: number;
+  message: string;
+}
+
+export class SubmissionConfirmationError extends Error {
+  code = "submission/confirmation-timeout";
+
+  constructor(message = "We couldn't confirm every save within one minute.") {
+    super(message);
+    this.name = "SubmissionConfirmationError";
+  }
+}
+
+export class SubmissionRepairUnavailableError extends Error {
+  code = "submission/repair-locked";
+
+  constructor() {
+    super(
+      "This submission is already finalized and locked. The photo issues remain listed above, but this resume link cannot update the locked record. Please ask the studio to reopen it."
+    );
+    this.name = "SubmissionRepairUnavailableError";
+  }
 }
 
 /**
@@ -408,6 +432,11 @@ export function getSubmissionAttentionReasons(
     reasons.push("1 photo failed to upload");
   } else if (photoReport.failedCount > 1) {
     reasons.push(`${photoReport.failedCount} photos failed to upload`);
+  }
+  if (photoReport.lostCount === 1) {
+    reasons.push("1 photo is no longer available");
+  } else if (photoReport.lostCount > 1) {
+    reasons.push(`${photoReport.lostCount} photos are no longer available`);
   }
 
   if (!record.displayId || typeof record.sequenceNumber !== "number") {
@@ -789,9 +818,29 @@ export interface CoreSubmitDeps {
   notifyStudioAndCouple?: (payload: Record<string, unknown>) => Promise<void>;
   updateEmailStatus?: (submissionId: string, status: "sent" | "failed") => Promise<void>;
   finalizeSubmission?: (submissionId: string) => Promise<void>;
+  completeSubmission?: (
+    resumeToken: string | undefined,
+    submissionId: string,
+    submittedAt: string
+  ) => Promise<void>;
   logError?: (step: string, err: unknown, submissionId: string, photoCount: number) => Promise<void>;
   retryDelaysMs?: number[];
   notificationRetryDelaysMs?: number[];
+}
+
+const activeCompletionBySubmissionId = new Map<string, Promise<boolean>>();
+const confirmedCompletionBySubmissionId = new Map<string, SubmissionResult>();
+
+export function getConfirmedSubmissionCompletion(
+  submissionId: string
+): SubmissionResult | null {
+  return confirmedCompletionBySubmissionId.get(submissionId) || null;
+}
+
+export function getActiveSubmissionCompletion(
+  submissionId: string
+): Promise<boolean> | null {
+  return activeCompletionBySubmissionId.get(submissionId) || null;
 }
 
 function isRetryableFirestoreReadError(error: unknown): boolean {
@@ -868,14 +917,36 @@ function isRetryableNotificationError(error: unknown): boolean {
   return error instanceof TypeError || code === "unavailable";
 }
 
+async function awaitBeforeDeadline<T>(
+  work: Promise<T>,
+  deadlineAt?: number
+): Promise<T> {
+  if (deadlineAt === undefined) return work;
+  const remainingMs = deadlineAt - Date.now();
+  if (remainingMs <= 0) throw new SubmissionConfirmationError();
+
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<T>((_, reject) => {
+        timeoutId = setTimeout(
+          () => reject(new SubmissionConfirmationError()),
+          remainingMs
+        );
+      }),
+    ]);
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+}
+
 /**
  * Core save-main-record-first orchestrator (injectable for deterministic automated tests):
  * 1. Reuses ONE stable `submissionId` across up to 3 attempts (no duplicates, no burned numbers).
  * 2. Writes the main submission record to Firestore FIRST without deep-merging stale photoStatuses.
- * 3. Immediately resolves success once Firestore confirms the main write.
- * 4. Runs post-save tasks (studio + couple emails right away with "Photos: X of Y uploaded",
- *    display number transaction, and draft completion) quietly afterwards; any post-save failure
- *    is logged to `submissionErrors` and NEVER turns a saved submission into an error.
+ * 3. Confirms ticket numbering, draft locking, and record finalization before returning success.
+ * 4. Sends email notifications in the background; email delivery does not gate completion.
  */
 export async function executeBulletproofSubmit(
   params: {
@@ -889,6 +960,8 @@ export async function executeBulletproofSubmit(
     partnerProgress?: PartnerProgressMap;
     participantUids?: string[];
     submittedIncompletePartner?: string;
+    deadlineAt?: number;
+    onProgress?: (progress: SubmitProgress) => void;
   },
   deps: CoreSubmitDeps
 ): Promise<SubmissionResult> {
@@ -903,7 +976,11 @@ export async function executeBulletproofSubmit(
     partnerProgress,
     participantUids,
     submittedIncompletePartner,
+    deadlineAt,
+    onProgress,
   } = params;
+  const alreadyConfirmed = getConfirmedSubmissionCompletion(submissionId);
+  if (alreadyConfirmed) return { ...alreadyConfirmed };
   const sanitized = sanitizeAnswersForFirestore(answers);
   assertNoBase64Images(sanitized.answers);
 
@@ -936,10 +1013,10 @@ export async function executeBulletproofSubmit(
           return summary ? { missingSummary: summary } : {};
         })()
       : {}),
-    finalized: false, // Flipped to true after post-save numbering & any pending photo sync finish
-    linkLocked: false, // Locked automatically on draft markDraftSubmitted + after post-submit sync
+    finalized: false,
+    linkLocked: false,
     submissionState:
-      photoReport.failedCount > 0
+      photoReport.failedCount > 0 || photoReport.lostCount > 0
         ? "needs_attention"
         : photoReport.uploadingCount > 0
         ? "photos_pending"
@@ -967,16 +1044,30 @@ export async function executeBulletproofSubmit(
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      await deps.writeSubmissionDoc(submissionId, {
+      onProgress?.({
+        phase: "record",
+        uploadedPhotos: sanitized.uploadedCount,
+        totalPhotos: sanitized.totalCount,
+        message: "Saving your answers securely…",
+      });
+      await awaitBeforeDeadline(deps.writeSubmissionDoc(submissionId, {
         ...submissionData,
         createdAt: serverTimestamp(),
-      });
+      }), deadlineAt);
       lastError = null;
       break;
     } catch (err) {
       lastError = err;
-      if (attempt < maxAttempts) {
-        await new Promise((r) => setTimeout(r, retryDelays[attempt - 1]));
+      if (
+        attempt < maxAttempts &&
+        (deadlineAt === undefined || deadlineAt - Date.now() > 0)
+      ) {
+        const requestedDelay = retryDelays[attempt - 1];
+        const delay =
+          deadlineAt === undefined
+            ? requestedDelay
+            : Math.min(requestedDelay, Math.max(0, deadlineAt - Date.now()));
+        if (delay > 0) await new Promise((r) => setTimeout(r, delay));
       }
     }
   }
@@ -984,7 +1075,12 @@ export async function executeBulletproofSubmit(
   if (lastError) {
     if (deps.verifySubmissionWrite) {
       try {
-        if (await deps.verifySubmissionWrite(submissionId, submissionData)) {
+        if (
+          await awaitBeforeDeadline(
+            deps.verifySubmissionWrite(submissionId, submissionData),
+            deadlineAt
+          )
+        ) {
           lastError = null;
         }
       } catch {
@@ -997,18 +1093,30 @@ export async function executeBulletproofSubmit(
     }
   }
 
-  // MAIN RECORD IS NOW CONFIRMED SAVED!
-  // Number first so both studio and couple emails use the Firestore-assigned number.
-  // None of these post-save tasks can turn a saved submission into an error for the couple.
-  const runPostSave = async () => {
-    let assignedDisplayId = existingDisplayId || "";
-    let numberingFailed = false;
+  let assignedDisplayId = existingDisplayId || "";
+  const photosConfirmed =
+    sanitized.pendingCount === 0 &&
+    sanitized.lostCount === 0 &&
+    sanitized.failedCount === 0;
+  let completionReady = false;
+  onProgress?.({
+    phase: "finalizing",
+    uploadedPhotos: sanitized.uploadedCount,
+    totalPhotos: sanitized.totalCount,
+    message: "Confirming your submission and securing the resume link…",
+  });
+
+  const coreCompletion = (async () => {
+    let numberingConfirmed = !deps.assignDisplayNumber;
     if (deps.assignDisplayNumber) {
       try {
-        const assigned = await deps.assignDisplayNumber(submissionId);
+        const assigned = await awaitBeforeDeadline(
+          deps.assignDisplayNumber(submissionId),
+          deadlineAt
+        );
         assignedDisplayId = assigned?.displayId || "";
-        if (!assignedDisplayId) {
-          numberingFailed = true;
+        numberingConfirmed = Boolean(assignedDisplayId);
+        if (!numberingConfirmed) {
           await deps.logError?.(
             "post_save_assign_number",
             new Error("The numbering service returned no submission number."),
@@ -1017,7 +1125,6 @@ export async function executeBulletproofSubmit(
           );
         }
       } catch (err) {
-        numberingFailed = true;
         await deps.logError?.(
           "post_save_assign_number",
           err,
@@ -1027,22 +1134,7 @@ export async function executeBulletproofSubmit(
       }
     }
 
-    const emailTask = (async () => {
-      if (!deps.notifyStudioAndCouple) return;
-      if (notificationsAlreadySent) return;
-      if (numberingFailed || (deps.assignDisplayNumber && !assignedDisplayId)) {
-        const error = new Error(
-          "Email was held because a submission number could not be assigned."
-        );
-        await deps.logError?.(
-          "post_save_notify_missing_number",
-          error,
-          submissionId,
-          sanitized.totalCount
-        );
-        await deps.updateEmailStatus?.(submissionId, "failed").catch(() => {});
-        return;
-      }
+    if (deps.notifyStudioAndCouple && !notificationsAlreadySent) {
       const notifyPayload = {
         submissionId,
         displayId: assignedDisplayId,
@@ -1054,19 +1146,25 @@ export async function executeBulletproofSubmit(
         submittedAt,
         uploadedPhotoCount: photoReport.uploadedCount,
         notAddedPhotoSlotCount: photoReport.notAddedCount,
-        failedPhotoCount: photoReport.failedCount,
+        failedPhotoCount: photoReport.failedCount + photoReport.lostCount,
+        lostPhotoCount: photoReport.lostCount,
         uploadingPhotoCount: photoReport.uploadingCount,
         totalPhotoCount: sanitized.totalCount,
         pendingPhotoCount: photoReport.uploadingCount,
       };
-      const notificationRetryDelays = deps.notificationRetryDelaysMs ?? [1000, 2200];
-      let notificationError: unknown;
-      for (let attempt = 0; attempt <= notificationRetryDelays.length; attempt++) {
-        try {
-          await deps.notifyStudioAndCouple(notifyPayload);
-          notificationError = null;
+      const emailTask = (async () => {
+        if (!numberingConfirmed) {
+          const numberError = new Error(
+            "Email was held because a submission number could not be assigned."
+          );
+          await deps.logError?.(
+            "post_save_notify_missing_number",
+            numberError,
+            submissionId,
+            sanitized.totalCount
+          );
           try {
-            await deps.updateEmailStatus?.(submissionId, "sent");
+            await deps.updateEmailStatus?.(submissionId, "failed");
           } catch (statusError) {
             await deps.logError?.(
               "post_save_notify_email",
@@ -1075,78 +1173,139 @@ export async function executeBulletproofSubmit(
               sanitized.totalCount
             );
           }
-          break;
-        } catch (err) {
-          notificationError = err;
-          if (
-            attempt >= notificationRetryDelays.length ||
-            !isRetryableNotificationError(err)
-          ) {
-            break;
-          }
-          await new Promise((resolve) =>
-            setTimeout(resolve, notificationRetryDelays[attempt])
-          );
+          return;
         }
-      }
-      if (notificationError) {
-        await deps.logError?.(
-          "post_save_notify_email",
-          notificationError,
-          submissionId,
-          sanitized.totalCount
-        );
-        try {
-          await deps.updateEmailStatus?.(submissionId, "failed");
-        } catch (statusError) {
+        const notificationRetryDelays = deps.notificationRetryDelaysMs ?? [1000, 2200];
+        let notificationError: unknown;
+        for (let attempt = 0; attempt <= notificationRetryDelays.length; attempt++) {
+          try {
+            await deps.notifyStudioAndCouple!(notifyPayload);
+            notificationError = null;
+            try {
+              await deps.updateEmailStatus?.(submissionId, "sent");
+            } catch (statusError) {
+              await deps.logError?.(
+                "post_save_notify_email",
+                statusError,
+                submissionId,
+                sanitized.totalCount
+              );
+            }
+            break;
+          } catch (err) {
+            notificationError = err;
+            if (
+              attempt >= notificationRetryDelays.length ||
+              !isRetryableNotificationError(err)
+            ) break;
+            await new Promise((resolve) =>
+              setTimeout(resolve, notificationRetryDelays[attempt])
+            );
+          }
+        }
+        if (notificationError) {
           await deps.logError?.(
             "post_save_notify_email",
-            statusError,
+            notificationError,
             submissionId,
             sanitized.totalCount
           );
+          try {
+            await deps.updateEmailStatus?.(submissionId, "failed");
+          } catch (statusError) {
+            await deps.logError?.(
+              "post_save_notify_email",
+              statusError,
+              submissionId,
+              sanitized.totalCount
+            );
+          }
         }
-      }
-    })();
+      })();
+      void emailTask.catch(() => {});
+    }
 
-    const draftTask = (async () => {
-      if (!deps.markDraftDone) return;
-      try {
-        await deps.markDraftDone(resumeToken, submissionId, submittedAt);
-      } catch (err) {
-        await deps.logError?.("post_save_mark_draft", err, submissionId, sanitized.totalCount);
-      }
-    })();
-
-    await Promise.allSettled([emailTask, draftTask]);
-    if (
-      deps.finalizeSubmission &&
-      !numberingFailed &&
-      sanitized.pendingCount === 0 &&
-      sanitized.failedCount === 0 &&
-      (!deps.assignDisplayNumber || Boolean(assignedDisplayId))
-    ) {
-      try {
-        await deps.finalizeSubmission(submissionId);
-      } catch (err) {
-        await deps.logError?.(
-          "post_save_finalize",
-          err,
-          submissionId,
-          sanitized.totalCount
+    if (!numberingConfirmed || !photosConfirmed) return false;
+    try {
+      if (deps.completeSubmission) {
+        await awaitBeforeDeadline(
+          deps.completeSubmission(resumeToken, submissionId, submittedAt),
+          deadlineAt
+        );
+      } else {
+        await awaitBeforeDeadline(
+          Promise.resolve(deps.markDraftDone?.(resumeToken, submissionId, submittedAt)),
+          deadlineAt
+        );
+        await awaitBeforeDeadline(
+          Promise.resolve(deps.finalizeSubmission?.(submissionId)),
+          deadlineAt
         );
       }
+    } catch (err) {
+      await deps.logError?.(
+        "post_save_finalize",
+        err,
+        submissionId,
+        sanitized.totalCount
+      );
+      return false;
+    }
+    return true;
+  })();
+
+  const completionTracked = coreCompletion.then((ready) => {
+    if (ready) {
+      confirmedCompletionBySubmissionId.set(submissionId, {
+        id: submissionId,
+        ...(assignedDisplayId ? { displayId: assignedDisplayId } : {}),
+        uploadedPhotoCount: sanitized.uploadedCount,
+        totalPhotoCount: sanitized.totalCount,
+        pendingPhotoCount: sanitized.pendingCount,
+        lostPhotoCount: sanitized.lostCount,
+        failedPhotoCount: sanitized.failedCount,
+        completionReady: true,
+      });
+    }
+    return ready;
+  });
+  activeCompletionBySubmissionId.set(submissionId, completionTracked);
+  const clearActiveCompletion = () => {
+    if (activeCompletionBySubmissionId.get(submissionId) === completionTracked) {
+      activeCompletionBySubmissionId.delete(submissionId);
     }
   };
+  void completionTracked.then(clearActiveCompletion, clearActiveCompletion);
 
-  void runPostSave();
+  try {
+    completionReady = await awaitBeforeDeadline(completionTracked, deadlineAt);
+  } catch (err) {
+    if (err instanceof SubmissionConfirmationError) {
+      await deps.logError?.(
+        "post_save_confirmation_timeout",
+        err,
+        submissionId,
+        sanitized.totalCount
+      );
+    } else {
+      await deps.logError?.(
+        "post_save_confirmation",
+        err,
+        submissionId,
+        sanitized.totalCount
+      );
+    }
+  }
 
   return {
     id: submissionId,
+    ...(assignedDisplayId ? { displayId: assignedDisplayId } : {}),
     uploadedPhotoCount: sanitized.uploadedCount,
     totalPhotoCount: sanitized.totalCount,
     pendingPhotoCount: sanitized.pendingCount,
+    lostPhotoCount: sanitized.lostCount,
     failedPhotoCount: sanitized.failedCount,
+    completionReady,
   };
 }
 
@@ -1162,7 +1321,12 @@ let activePostSubmitSyncSubmissionId: string | null = null;
 export function watchPendingPhotosAfterSubmit(
   submissionId: string,
   originalAnswers: QuestionnaireAnswers,
-  onSyncUpdated?: (counts: { uploaded: number; pending: number; failed: number }) => void
+  onSyncUpdated?: (counts: {
+    uploaded: number;
+    pending: number;
+    lost: number;
+    failed: number;
+  }) => void
 ): void {
   if (activePostSubmitPhotoUnsub) {
     activePostSubmitPhotoUnsub();
@@ -1172,12 +1336,16 @@ export function watchPendingPhotosAfterSubmit(
 
   const pushLatestSnapshotToFirestore = () => {
     const nextSanitized = sanitizeAnswersForFirestore(originalAnswers);
-    const allDone = nextSanitized.pendingCount === 0 && nextSanitized.failedCount === 0;
+    const allDone =
+      nextSanitized.pendingCount === 0 &&
+      nextSanitized.lostCount === 0 &&
+      nextSanitized.failedCount === 0;
     const now = new Date().toISOString();
 
     onSyncUpdated?.({
       uploaded: nextSanitized.uploadedCount,
       pending: nextSanitized.pendingCount,
+      lost: nextSanitized.lostCount,
       failed: nextSanitized.failedCount,
     });
 
@@ -1186,7 +1354,7 @@ export function watchPendingPhotosAfterSubmit(
       photoStatuses: stripUndefinedDeep(nextSanitized.photoStatuses),
       pendingPhotoCount: nextSanitized.pendingCount,
       submissionState:
-        nextSanitized.failedCount > 0
+        nextSanitized.failedCount > 0 || nextSanitized.lostCount > 0
           ? "needs_attention"
           : nextSanitized.pendingCount > 0
           ? "photos_pending"
@@ -1222,7 +1390,11 @@ export function watchPendingPhotosAfterSubmit(
 
   // Also check immediately in case resumed IndexedDB uploads already finished
   const immediate = sanitizeAnswersForFirestore(originalAnswers);
-  if (immediate.pendingCount === 0 && immediate.failedCount === 0) {
+  if (
+    immediate.pendingCount === 0 &&
+    immediate.lostCount === 0 &&
+    immediate.failedCount === 0
+  ) {
     pushLatestSnapshotToFirestore();
   }
 }
@@ -1289,7 +1461,8 @@ export interface CreateSubmissionOptions {
   participantUids?: string[];
   submittedIncompletePartner?: string;
   savedPhotoStatuses?: Record<string, PhotoStatusEntry> | null;
-  allowSendWithMissingPhotos?: boolean;
+  deadlineAt?: number;
+  onProgress?: (progress: SubmitProgress) => void;
 }
 
 export async function createSubmission(
@@ -1297,33 +1470,38 @@ export async function createSubmission(
   options?: CreateSubmissionOptions
 ): Promise<SubmissionResult> {
   const session = getOrCreateCoupleSession();
-  const isNewPhotoGatedDraft = usesPhotoSendGate(answers);
-  const bypassGate =
-    ALLOW_SEND_WITH_MISSING_PHOTOS && Boolean(options?.allowSendWithMissingPhotos);
+  const clearConfirmedLocalState = (submissionId: string) => {
+    clearPendingPostSubmitState();
+    resetActiveCoupleSession();
+    resetDraftUploadFolder(submissionId);
+    confirmedCompletionBySubmissionId.delete(submissionId);
+  };
+  const deadlineAt = options?.deadlineAt ?? Date.now() + 60_000;
+  const mode = options?.fillMode || answers.fillMode || "together";
+  const activePartner = options?.activePartner || "partnerA";
 
-  if (isNewPhotoGatedDraft && !bypassGate) {
-    const mode = options?.fillMode || answers.fillMode || "together";
-    const activePartner = options?.activePartner || "partnerA";
-    const issues = getPhotoIssues(answers, mode, activePartner, {
-      savedPhotoStatuses: options?.savedPhotoStatuses,
-    });
-    const summary = summarizePhotoIssues(issues, answers);
-    if (summary.blockingIssues.length > 0) {
-      const firstIssue = summary.blockingIssues[0];
-      void logSubmissionError({
-        step: "send_blocked_photos",
-        error: {
-          code: firstIssue.reasonCode,
-          message: `Blocked send on Q${firstIssue.stepNumber}: ${firstIssue.reasonCode} (${summary.blockingIssues.length} issue${summary.blockingIssues.length === 1 ? "" : "s"})`,
-        },
-        photoCount: countAllPhotosInAnswers(answers),
-        submissionId: session.submissionId,
-      });
-      throw new PhotoSendBlockedError(summary.blockingIssues);
+  const confirmedResult = getConfirmedSubmissionCompletion(session.submissionId);
+  if (confirmedResult) {
+    clearConfirmedLocalState(session.submissionId);
+    return { ...confirmedResult };
+  }
+  const priorCompletion = getActiveSubmissionCompletion(session.submissionId);
+  if (priorCompletion) {
+    try {
+      const priorResult = await awaitBeforeDeadline(priorCompletion, deadlineAt);
+      const reconciled = getConfirmedSubmissionCompletion(session.submissionId);
+      if (priorResult && reconciled) {
+        clearConfirmedLocalState(session.submissionId);
+        return { ...reconciled };
+      }
+    } catch {
+      throw new SubmissionConfirmationError(
+        "We are still confirming the previous save. Your answers are preserved; retry shortly."
+      );
     }
   }
 
-  const authRes = await ensureCoupleAnonymousAuth();
+  const authRes = await awaitBeforeDeadline(ensureCoupleAnonymousAuth(), deadlineAt);
   if (!authRes?.uid) {
     const authErr: any = new Error(
       "Could not start a secure session. Please make sure Anonymous Sign-In is enabled."
@@ -1338,27 +1516,73 @@ export async function createSubmission(
     throw authErr;
   }
 
-  // Older drafts (or explicit override) keep the legacy 2.5s wait-and-strip behavior.
-  // New photo-gated drafts already verified every blocking photo is uploaded above.
-  if (!isNewPhotoGatedDraft || bypassGate) {
-    kickOffPendingPhotoRetries();
-    await waitBrieflyForActiveUploads(2500);
+  const requiredIssues = getPhotoIssues(answers, mode, activePartner, {
+    savedPhotoStatuses: options?.savedPhotoStatuses,
+  }).filter((issue) => issue.type === "missing_required" && issue.blocksActivePartner);
+  if (requiredIssues.length > 0) {
+    throw new PhotoSendBlockedError(requiredIssues);
+  }
+
+  const initialLostIssues = getPhotoIssues(answers, "together", activePartner, {
+    savedPhotoStatuses: options?.savedPhotoStatuses,
+  }).filter((issue) => issue.type === "lost");
+  if (initialLostIssues.length > 0) {
+    throw new PhotoSendBlockedError(initialLostIssues);
+  }
+
+  const photoWait = await waitForSelectedPhotoUploads(
+    answers,
+    deadlineAt,
+    (state) => options?.onProgress?.({
+      phase: "photos",
+      uploadedPhotos: state.uploaded,
+      totalPhotos: state.total,
+      message: "Waiting for every selected photo to finish uploading…",
+    })
+  );
+  if (photoWait.timedOut || photoWait.uploading > 0) {
+    throw new SubmissionConfirmationError(
+      "Photo uploads are still running. Your answers are preserved; retry when the connection is stable."
+    );
+  }
+
+  const allAssetIssues = getPhotoIssues(answers, "together", activePartner, {
+    savedPhotoStatuses: options?.savedPhotoStatuses,
+  }).filter((issue) =>
+    issue.type === "failed" || issue.type === "lost" || issue.type === "uploading"
+  );
+  const remainingRequiredIssues = getPhotoIssues(answers, mode, activePartner, {
+    savedPhotoStatuses: options?.savedPhotoStatuses,
+  }).filter((issue) => issue.type === "missing_required" && issue.blocksActivePartner);
+  const remainingIssues = [...allAssetIssues, ...remainingRequiredIssues];
+  if (photoWait.failed > 0 || photoWait.lost > 0 || remainingIssues.length > 0) {
+    throw new PhotoSendBlockedError(remainingIssues);
   }
 
   const sanitizedPreview = sanitizeAnswersForFirestore(answers);
-  const hasPendingOrFailed =
-    sanitizedPreview.pendingCount > 0 || sanitizedPreview.failedCount > 0;
+  if (
+    sanitizedPreview.pendingCount > 0 ||
+    sanitizedPreview.lostCount > 0 ||
+    sanitizedPreview.failedCount > 0
+  ) {
+    throw new SubmissionConfirmationError(
+      "A selected photo could not be confirmed. Re-add any photo marked as lost or failed, then retry."
+    );
+  }
 
   // Check if this submission already exists (e.g., couple reopened resume link OR partner just auto-sent at the same second)
   const docRef = doc(db, "submissions", session.submissionId);
   let existingSubmissionData: Partial<SubmissionRecord> | null;
   try {
-    existingSubmissionData = await readExistingSubmissionWithRetry(async () => {
-      const existingDocSnap = await getDoc(docRef);
-      return existingDocSnap.exists()
-        ? (existingDocSnap.data() as Partial<SubmissionRecord>)
-        : null;
-    });
+    existingSubmissionData = await awaitBeforeDeadline(
+      readExistingSubmissionWithRetry(async () => {
+        const existingDocSnap = await getDoc(docRef);
+        return existingDocSnap.exists()
+          ? (existingDocSnap.data() as Partial<SubmissionRecord>)
+          : null;
+      }),
+      deadlineAt
+    );
   } catch (err) {
     void logSubmissionError({
       step: "send_existing_read",
@@ -1367,6 +1591,33 @@ export async function createSubmission(
       submissionId: session.submissionId,
     });
     throw err;
+  }
+  if (existingSubmissionData?.finalized && existingSubmissionData?.linkLocked) {
+    const unresolvedPhotoIssues = getPhotoIssues(answers, "together", activePartner, {
+      savedPhotoStatuses: options?.savedPhotoStatuses,
+    }).filter((issue) =>
+      issue.type === "failed" || issue.type === "lost" || issue.type === "uploading"
+    );
+    if (unresolvedPhotoIssues.length > 0) {
+      throw new SubmissionRepairUnavailableError();
+    }
+    const alreadySaved = sanitizeAnswersForFirestore(answers);
+    clearConfirmedLocalState(session.submissionId);
+    return {
+      id: session.submissionId,
+      ...(existingSubmissionData.displayId
+        ? { displayId: existingSubmissionData.displayId }
+        : {}),
+      ...(existingSubmissionData.sequenceNumber
+        ? { sequenceNumber: existingSubmissionData.sequenceNumber }
+        : {}),
+      uploadedPhotoCount: alreadySaved.uploadedCount,
+      totalPhotoCount: alreadySaved.totalCount,
+      pendingPhotoCount: alreadySaved.pendingCount,
+      lostPhotoCount: alreadySaved.lostCount,
+      failedPhotoCount: alreadySaved.failedCount,
+      completionReady: true,
+    };
   }
   const mergedParticipants = Array.from(
     new Set([
@@ -1389,6 +1640,8 @@ export async function createSubmission(
       partnerProgress: options?.partnerProgress,
       participantUids: mergedParticipants,
       submittedIncompletePartner: options?.submittedIncompletePartner,
+      deadlineAt,
+      onProgress: options?.onProgress,
     },
     {
       writeSubmissionDoc: async (id, payload) => {
@@ -1408,10 +1661,8 @@ export async function createSubmission(
             ...(existingSubmissionData.resumeToken
               ? { resumeToken: existingSubmissionData.resumeToken }
               : {}),
-            // Keep the couple record readable until post-save notifications and status
-            // updates complete. The draft link is locked separately after the save.
-            finalized: false,
-            linkLocked: false,
+            finalized: Boolean(existingSubmissionData.finalized),
+            linkLocked: Boolean(existingSubmissionData.linkLocked),
           });
         } else {
           // Brand new document — full overwrite (NO { merge: true } that could inherit old photoStatuses)
@@ -1431,9 +1682,6 @@ export async function createSubmission(
         // another admin may have deleted and renumbered an earlier record.
         if (existingSubmissionData) return assignNumberForSubmission(id);
         return assignSequentialDisplayNumber(id);
-      },
-      markDraftDone: async (token, id, submittedAt) => {
-        await markDraftSubmitted(token, id, submittedAt);
       },
       // Every submission (together, or each partner separately) alerts the studio.
       notifyStudioAndCouple: async (body) => {
@@ -1461,12 +1709,57 @@ export async function createSubmission(
           });
         });
       },
-      finalizeSubmission: async (id) => {
-        await updateDoc(doc(db, "submissions", id), {
-          finalized: true,
-          linkLocked: true,
-          updatedAt: new Date().toISOString(),
-        });
+      completeSubmission: async (token, id, submittedAt) => {
+        const submissionRef = doc(db, "submissions", id);
+        const draftRef = isValidResumeToken(token)
+          ? doc(db, "drafts", token)
+          : null;
+        try {
+          await runTransaction(db, async (transaction) => {
+            const submissionSnap = await transaction.get(submissionRef);
+            if (!submissionSnap.exists()) {
+              throw new Error("The saved submission could not be found.");
+            }
+            const draftSnap = draftRef ? await transaction.get(draftRef) : null;
+            const submission = submissionSnap.data() as Partial<SubmissionRecord>;
+
+            if (
+              draftSnap?.exists() &&
+              !(draftSnap.data().status === "submitted" &&
+                draftSnap.data().linkLocked === true)
+            ) {
+              if (draftSnap.data().submissionId !== id) {
+                throw new Error("The linked draft belongs to a different submission.");
+              }
+              transaction.update(draftRef!, {
+                status: "submitted",
+                linkLocked: true,
+                submissionId: id,
+                submittedAt,
+                updatedAt: submittedAt,
+              });
+            }
+
+            if (!(submission.finalized === true && submission.linkLocked === true)) {
+              transaction.update(submissionRef, {
+                finalized: true,
+                linkLocked: true,
+                updatedAt: submittedAt,
+              });
+            }
+          });
+        } catch (error) {
+          const code = String((error as { code?: unknown })?.code || "");
+          if (!draftRef || !code.includes("permission-denied")) throw error;
+          // Legacy photo repairs can point at a draft already locked by the prior submit flow.
+          // The couple-owned submission remains independently writable while unfinalized; closing
+          // it here preserves that existing draft lock without weakening either Firestore rule.
+          await updateDoc(submissionRef, {
+            finalized: true,
+            linkLocked: true,
+            updatedAt: submittedAt,
+          });
+        }
       },
       logError: async (step, err, id, photoCount) => {
         await logSubmissionError({ step, error: err, submissionId: id, photoCount });
@@ -1474,20 +1767,10 @@ export async function createSubmission(
     }
   );
 
-  if (result.pendingPhotoCount > 0 || result.failedPhotoCount > 0) {
-    savePendingPostSubmitState({
-      submissionId: session.submissionId,
-      resumeToken: session.resumeToken,
-      answers,
-      submittedAt: new Date().toISOString(),
-    });
-    watchPendingPhotosAfterSubmit(session.submissionId, answers);
-  } else {
+  if (result.completionReady) {
     // Fully complete: clear pending sync, IndexedDB queue, and reset session so the next
     // submission in this browser ALWAYS gets a brand new submissionId & resumeToken.
-    clearPendingPostSubmitState();
-    resetActiveCoupleSession();
-    resetDraftUploadFolder(session.submissionId);
+    clearConfirmedLocalState(session.submissionId);
   }
 
   return result;

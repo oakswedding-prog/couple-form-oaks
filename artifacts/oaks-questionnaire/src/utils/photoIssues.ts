@@ -274,7 +274,7 @@ export function getPhotoIssues(
         stepNumber: params.stepNumber,
         questionLabel: params.questionLabel,
         label: params.label,
-        reason: "This photo needs to be added again.",
+        reason: "This photo is no longer available on this device. Add it again to continue.",
         reasonCode: "photo/lost-on-refresh",
         type: "lost",
         thumbnailUrl,
@@ -547,7 +547,7 @@ export function getPhotoIssues(
       if (!ps || ps.status === "uploaded") return;
       if (ps.storagePath && seenPhotoValues.has(ps.storagePath)) return;
       if (seenPhotoValues.has(key)) return;
-      const liveEntry = lookupEntry(key);
+      const liveEntry = lookupEntry(ps.id || key);
       if (liveEntry && liveEntry.status === "uploaded") return;
 
       const stepNum = getPhotoStepNumber(ps.category || "photo");
@@ -571,9 +571,9 @@ export function getPhotoIssues(
           ps.errorReason ||
           (ps.status === "failed"
             ? "This photo didn't upload. Check your connection and try again."
-            : "This photo needs to be added again."),
+            : "This photo is no longer available on this device. Add it again to continue."),
         reasonCode: ps.errorCode || "photo/lost-on-refresh",
-        type: "lost",
+        type: ps.status === "failed" ? "failed" : "lost",
         target: {
           stepNumber: stepNum,
           kind,
@@ -583,9 +583,9 @@ export function getPhotoIssues(
         owner,
         blocksActivePartner: blocks,
         waitingForPartnerName: waitingFor,
-        canRetry: false,
-        canReplace: false,
-        canRemove: false,
+        canRetry: Boolean(liveEntry && liveEntry.status === "error"),
+        canReplace: blocks,
+        canRemove: blocks,
       });
     });
   }

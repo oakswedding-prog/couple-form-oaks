@@ -13,6 +13,7 @@ import {
   deleteDoc,
   onSnapshot,
   Timestamp,
+  runTransaction,
 } from "firebase/firestore";
 import { db } from "./firebase.ts";
 import {
@@ -99,7 +100,7 @@ export interface SaveOnlineDraftInput {
  * Sets a server-enforced 90-day `linkExpiresAt` Timestamp and preserves `participantUids`
  * when two partners collaborate on separate phones.
  */
-export async function saveOnlineDraft(input: SaveOnlineDraftInput): Promise<void> {
+export async function saveOnlineDraft(input: SaveOnlineDraftInput): Promise<string> {
   if (!isValidResumeToken(input.resumeToken)) {
     throw new Error("Invalid resume token");
   }
@@ -160,22 +161,88 @@ export async function saveOnlineDraft(input: SaveOnlineDraftInput): Promise<void
   };
 
   const draftRef = doc(db, "drafts", input.resumeToken);
+  // A brand-new resume token has no readable draft yet under the existing rules.
+  // Create/merge it once, then the caller retains the owner UID so later saves use
+  // the guarded transaction path below.
+  if (!input.existingOwnerUid) {
+    await setDoc(draftRef, payloadWithTimestamp, { merge: true });
+    return effectiveOwnerUid;
+  }
+
   try {
-    await setDoc(draftRef, payloadWithTimestamp);
+    await runTransaction(db, async (transaction) => {
+      const current = await transaction.get(draftRef);
+      if (current.exists()) {
+        const existing = current.data() as Partial<DraftRecord>;
+        if (
+          existing.status === "submitted" ||
+          existing.linkLocked === true ||
+          existing.revoked === true
+        ) {
+          const lockedError: any = new Error(
+            "This draft has already been submitted and cannot be overwritten."
+          );
+          lockedError.code = "draft/already-submitted";
+          throw lockedError;
+        }
+        if (
+          existing.submissionId &&
+          existing.submissionId !== input.submissionId
+        ) {
+          const mismatchError: any = new Error(
+            "The saved draft belongs to a different submission."
+          );
+          mismatchError.code = "draft/submission-mismatch";
+          throw mismatchError;
+        }
+        const { createdAt: _preserveCreatedAt, ...updatePayload } =
+          payloadWithTimestamp;
+        transaction.update(draftRef, updatePayload);
+        return;
+      }
+      transaction.set(draftRef, payloadWithTimestamp);
+    });
   } catch (err: any) {
     // Graceful fallback if new multi-partner rules are not deployed yet in Firebase Console
     const isPermDenied =
       err?.code === "permission-denied" ||
       String(err?.message || "").toLowerCase().includes("insufficient permissions");
     if (isPermDenied && effectiveOwnerUid !== authRes.uid) {
-      await setDoc(draftRef, {
-        ...payloadWithTimestamp,
-        ownerUid: authRes.uid,
+      await runTransaction(db, async (transaction) => {
+        const current = await transaction.get(draftRef);
+        if (current.exists()) {
+          const existing = current.data() as Partial<DraftRecord>;
+          if (
+            existing.status === "submitted" ||
+            existing.linkLocked === true ||
+            existing.revoked === true ||
+            (existing.submissionId &&
+              existing.submissionId !== input.submissionId)
+          ) {
+            const lockedError: any = new Error(
+              "The existing draft is no longer available for editing."
+            );
+            lockedError.code = "draft/not-editable";
+            throw lockedError;
+          }
+          const { createdAt: _preserveCreatedAt, ...updatePayload } =
+            payloadWithTimestamp;
+          transaction.update(draftRef, {
+            ...updatePayload,
+            ownerUid: authRes.uid,
+          });
+          return;
+        }
+        transaction.set(draftRef, {
+          ...payloadWithTimestamp,
+          ownerUid: authRes.uid,
+        });
       });
-      return;
+      return authRes.uid;
     }
     throw err;
   }
+  return effectiveOwnerUid;
 }
 
 /**
@@ -519,6 +586,7 @@ export async function markDraftSubmitted(
       error: err,
       submissionId,
     });
+    throw err;
   }
 }
 

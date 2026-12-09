@@ -55,6 +55,8 @@ export interface PhotoUploadEntry {
   progress: number;
   attempts: number;
   error?: string;
+  errorReason?: string;
+  diagnosticMessage?: string;
   errorCode?: string;
   downloadUrl?: string;
   updatedAt: string;
@@ -65,8 +67,81 @@ export interface MissingPhotoSlot {
   category: string;
   label: string;
   stepNumber: number;
-  status: "pending" | "failed";
+  status: "pending" | "lost" | "failed";
   errorCode?: string;
+}
+
+export interface PhotoUploadWaitState {
+  total: number;
+  uploaded: number;
+  uploading: number;
+  lost: number;
+  failed: number;
+  timedOut: boolean;
+}
+
+function collectPendingTokens(value: unknown, tokens = new Set<string>()): Set<string> {
+  if (typeof value === "string" && isPendingPhotoToken(value)) {
+    tokens.add(value);
+  } else if (Array.isArray(value)) {
+    value.forEach((item) => collectPendingTokens(item, tokens));
+  } else if (value && typeof value === "object") {
+    Object.values(value as Record<string, unknown>).forEach((item) =>
+      collectPendingTokens(item, tokens)
+    );
+  }
+  return tokens;
+}
+
+function safePhotoDiagnosticMessage(
+  error: unknown,
+  entry: PhotoUploadEntry
+): string | undefined {
+  const raw =
+    error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : "";
+  const safe = raw
+    .replace(entry.fileName || "\u0000", "[filename]")
+    .replace(entry.localToken, "[photo-token]")
+    .replace(/pending_photo:[^\s,)]+/g, "[photo-token]")
+    .replace(/submissions\/[^\s,)]+/g, "[storage-path]")
+    .replace(/data:image\/[a-zA-Z0-9.+_-]+;base64,[A-Za-z0-9+/=]+/g, "[image]")
+    .trim()
+    .slice(0, 240);
+  return safe || undefined;
+}
+
+function safePhotoFailureReason(errorCode: string): string {
+  if (errorCode === "storage/unauthorized" || errorCode === "firestore/permission-denied") {
+    return "The upload was blocked by the current account permissions.";
+  }
+  if (errorCode === "storage/quota-exceeded") {
+    return "Storage could not accept the photo. Try again later.";
+  }
+  if (errorCode === "storage/upload-timeout" || errorCode === "network/timeout") {
+    return "The upload stopped making progress before it finished.";
+  }
+  if (errorCode === "storage/canceled") {
+    return "The upload was canceled before it finished.";
+  }
+  if (errorCode.startsWith("photo/")) {
+    return "The photo could not be prepared. Try selecting it again.";
+  }
+  return "The photo did not finish uploading. Check the connection and retry.";
+}
+
+function getConnectionType(): string | undefined {
+  if (typeof navigator === "undefined") return undefined;
+  const connection = (
+    navigator as Navigator & {
+      connection?: { effectiveType?: string };
+    }
+  ).connection;
+  const value = connection?.effectiveType;
+  return value && /^(slow-2g|2g|3g|4g)$/i.test(value) ? value : undefined;
 }
 
 export function createRestoredPhotoUploadEntry(
@@ -564,17 +639,16 @@ async function preparePendingPhotoIfNeeded(
 function markPhotoPreparationFailed(localToken: string, error: unknown): void {
   const latest = entriesMap.get(localToken);
   if (!latest) return;
-  const message =
-    error instanceof Error && error.message
-      ? error.message
-      : "Photo preparation failed. Tap retry.";
+  const errorCode = extractShortErrorCode(error, "photo/prepare-failed");
   entriesMap.set(localToken, {
     ...latest,
     status: "error",
     phase: "preparing",
     waitingForAuth: false,
-    error: message,
-    errorCode: extractShortErrorCode(error, "photo/prepare-failed"),
+    error: safePhotoFailureReason(errorCode),
+    errorReason: safePhotoFailureReason(errorCode),
+    diagnosticMessage: safePhotoDiagnosticMessage(error, latest),
+    errorCode,
     updatedAt: new Date().toISOString(),
   });
   notifyListeners();
@@ -601,16 +675,29 @@ function runUploadWithRetries(localToken: string): Promise<string> {
       if (!readyEntry) return "";
     } catch (err) {
       markPhotoPreparationFailed(localToken, err);
+      const failedEntry = entriesMap.get(localToken);
+      const errorCode = extractShortErrorCode(err, "photo/prepare-failed");
+      const diagnosticMessage = failedEntry
+        ? safePhotoDiagnosticMessage(err, failedEntry)
+        : undefined;
       void logSubmissionError({
         step: "photo_prepare",
-        error: err,
+        question: getPhotoCategoryLabel(failedEntry?.category || "photo"),
+        error: {
+          code: errorCode,
+          message: diagnosticMessage || safePhotoFailureReason(errorCode),
+        },
         photoCount: entriesMap.size,
-        submissionId: entriesMap.get(localToken)?.submissionId,
+        submissionId: failedEntry?.submissionId,
+        attempts: failedEntry?.attempts,
+        fileSizeBytes: failedEntry?.blob.size,
+        contentType: failedEntry?.contentType,
+        connectionType: getConnectionType(),
       });
       throw err;
     }
 
-    const backoffMs = [1500, 3500, 7000];
+    const backoffMs = [1500, 5000, 12000, 25000];
     let lastError: unknown;
 
     for (let attempt = 1; attempt <= backoffMs.length + 1; attempt++) {
@@ -626,6 +713,8 @@ function runUploadWithRetries(localToken: string): Promise<string> {
         phase: "queued",
         attempts: attempt,
         error: undefined,
+        errorReason: undefined,
+        diagnosticMessage: undefined,
         errorCode: undefined,
         updatedAt: new Date().toISOString(),
       });
@@ -660,14 +749,19 @@ function runUploadWithRetries(localToken: string): Promise<string> {
 
     const latest = entriesMap.get(localToken);
     const errorCode = extractShortErrorCode(lastError, "storage/upload-failed");
-    const errorMsg = "Upload paused. Will retry — or tap retry.";
+    const errorReason = safePhotoFailureReason(errorCode);
+    const diagnosticMessage = latest
+      ? safePhotoDiagnosticMessage(lastError, latest)
+      : undefined;
     if (latest) {
       entriesMap.set(localToken, {
         ...latest,
         status: "error",
         phase: "uploading",
         waitingForAuth: false,
-        error: errorMsg,
+        error: errorReason,
+        errorReason,
+        diagnosticMessage,
         errorCode,
         updatedAt: new Date().toISOString(),
       });
@@ -676,12 +770,20 @@ function runUploadWithRetries(localToken: string): Promise<string> {
 
     void logSubmissionError({
       step: "photo_upload",
-      error: lastError,
+      question: getPhotoCategoryLabel(latest?.category || "photo"),
+      error: {
+        code: errorCode,
+        message: diagnosticMessage || safePhotoFailureReason(errorCode),
+      },
       photoCount: entriesMap.size,
       submissionId: latest?.submissionId,
+      attempts: latest?.attempts,
+      fileSizeBytes: latest?.blob.size,
+      contentType: latest?.contentType,
+      connectionType: getConnectionType(),
     });
 
-    throw lastError instanceof Error ? lastError : new Error(errorMsg);
+    throw lastError instanceof Error ? lastError : new Error(errorReason);
   })().finally(() => {
     activePromisesMap.delete(localToken);
   });
@@ -826,7 +928,8 @@ export function findMissingPhotoSlots(
         category,
         label: getPhotoCategoryLabel(category),
         stepNumber: getPhotoStepNumber(category),
-        status: "pending",
+        status: "lost",
+        errorCode: "storage/upload-interrupted",
       });
     }
   };
@@ -879,7 +982,12 @@ export function findMissingPhotoSlots(
           category: ps.category || "photo",
           label: ps.label || getPhotoCategoryLabel(ps.category || "photo"),
           stepNumber: getPhotoStepNumber(ps.category || "photo"),
-          status: ps.status === "failed" ? "failed" : "pending",
+          status:
+            ps.status === "failed"
+              ? "failed"
+              : ps.status === "lost"
+                ? "lost"
+                : "pending",
           errorCode: ps.errorCode,
         });
       }
@@ -902,6 +1010,8 @@ export function retryBackgroundPhotoUpload(tokenOrPath: string): Promise<string>
     status: "uploading",
     progress: Math.max(5, entry.progress),
     error: undefined,
+    errorReason: undefined,
+    diagnosticMessage: undefined,
     errorCode: undefined,
     updatedAt: new Date().toISOString(),
   });
@@ -923,6 +1033,41 @@ export function kickOffPendingPhotoRetries(): void {
   });
 }
 
+let lifecycleRetryListenersInstalled = false;
+
+export function subscribePhotoLifecycleRetryEvents(
+  windowTarget: Pick<Window, "addEventListener" | "removeEventListener">,
+  documentTarget: Pick<Document, "addEventListener" | "removeEventListener" | "visibilityState">,
+  retry: () => void
+): () => void {
+  const onRetry = () => retry();
+  const onVisibilityChange = () => {
+    if (documentTarget.visibilityState === "visible") retry();
+  };
+  windowTarget.addEventListener("online", onRetry);
+  windowTarget.addEventListener("pageshow", onRetry);
+  documentTarget.addEventListener("visibilitychange", onVisibilityChange);
+  return () => {
+    windowTarget.removeEventListener("online", onRetry);
+    windowTarget.removeEventListener("pageshow", onRetry);
+    documentTarget.removeEventListener("visibilitychange", onVisibilityChange);
+  };
+}
+
+function installPhotoUploadLifecycleRetries(): void {
+  if (
+    lifecycleRetryListenersInstalled ||
+    typeof window === "undefined" ||
+    typeof document === "undefined"
+  ) {
+    return;
+  }
+  lifecycleRetryListenersInstalled = true;
+  subscribePhotoLifecycleRetryEvents(window, document, kickOffPendingPhotoRetries);
+}
+
+installPhotoUploadLifecycleRetries();
+
 export function removeBackgroundPhotoEntry(tokenOrPath: string): void {
   const entry = getPhotoUploadEntry(tokenOrPath);
   if (entry) {
@@ -939,18 +1084,98 @@ export function removeBackgroundPhotoEntry(tokenOrPath: string): void {
   }
 }
 
-/**
- * Waits briefly (default 2.5s) for nearly-finished active uploads when Send is clicked,
- * WITHOUT ever throwing or blocking submission if photos are slow or offline.
- */
-export async function waitBrieflyForActiveUploads(maxWaitMs = 2500): Promise<void> {
-  const promises = Array.from(activePromisesMap.values());
-  if (promises.length === 0) return;
+export async function waitForSelectedPhotoUploads(
+  answers: QuestionnaireAnswers,
+  deadlineAt: number,
+  onProgress?: (state: PhotoUploadWaitState) => void
+): Promise<PhotoUploadWaitState> {
+  const tokens = Array.from(collectPendingTokens(answers));
+  const wakeWaiter: { current: (() => void) | null } = { current: null };
+  let timedOut = false;
 
-  await Promise.race([
-    Promise.allSettled(promises),
-    new Promise<void>((resolve) => setTimeout(resolve, maxWaitMs)),
-  ]);
+  const readState = (): PhotoUploadWaitState => {
+    let uploaded = 0;
+    let uploading = 0;
+    let lost = 0;
+    let failed = 0;
+    for (const token of tokens) {
+      const entry = getPhotoUploadEntry(token);
+      if (!entry) lost++;
+      else if (entry.status === "uploaded" && entry.uploadedStoragePath) uploaded++;
+      else if (entry.status === "error") failed++;
+      else uploading++;
+    }
+    return { total: tokens.length, uploaded, uploading, lost, failed, timedOut };
+  };
+
+  const notifyProgress = () => {
+    onProgress?.(readState());
+    wakeWaiter.current?.();
+    wakeWaiter.current = null;
+  };
+
+  const unsubscribe = subscribePhotoUploads(notifyProgress);
+  try {
+    tokens.forEach((token) => {
+      const entry = getPhotoUploadEntry(token);
+      if (entry && entry.status !== "uploaded") {
+        void retryBackgroundPhotoUpload(token).catch(() => {});
+      }
+    });
+    kickOffPendingPhotoRetries();
+    notifyProgress();
+
+    while (true) {
+      const state = readState();
+      onProgress?.(state);
+      if (
+        state.total === state.uploaded ||
+        state.lost > 0 ||
+        state.failed > 0
+      ) {
+        return state;
+      }
+
+      const remainingMs = deadlineAt - Date.now();
+      if (remainingMs <= 0) {
+        timedOut = true;
+        return readState();
+      }
+
+      const active = tokens
+        .map((token) => activePromisesMap.get(token))
+        .filter((promise): promise is Promise<string> => Boolean(promise));
+      const stateChange = new Promise<void>((resolve) => {
+        wakeWaiter.current = resolve;
+      });
+      const latestState = readState();
+      if (
+        latestState.uploaded !== state.uploaded ||
+        latestState.uploading !== state.uploading ||
+        latestState.lost !== state.lost ||
+        latestState.failed !== state.failed
+      ) {
+        wakeWaiter.current?.();
+        wakeWaiter.current = null;
+      }
+      let timeoutId: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<"timeout">((resolve) => {
+        timeoutId = setTimeout(() => resolve("timeout"), remainingMs);
+      });
+      const waiters: Promise<unknown>[] = [stateChange, timeout];
+      if (active.length > 0) {
+        waiters.push(Promise.allSettled(active));
+      }
+      const result = await Promise.race(waiters);
+      if (timeoutId) clearTimeout(timeoutId);
+      if (result === "timeout") {
+        timedOut = true;
+        return readState();
+      }
+    }
+  } finally {
+    unsubscribe();
+  }
 }
 
 /**
@@ -981,6 +1206,7 @@ export interface SanitizedFirestorePhotoResult {
   photoStatuses: Record<string, PhotoStatusEntry>;
   uploadedCount: number;
   pendingCount: number;
+  lostCount: number;
   failedCount: number;
   totalCount: number;
 }
@@ -1000,10 +1226,17 @@ export function sanitizeAnswersForFirestore(
   const photoStatuses: Record<string, PhotoStatusEntry> = {};
   let uploadedCount = 0;
   let pendingCount = 0;
+  let lostCount = 0;
   let failedCount = 0;
   const now = new Date().toISOString();
 
   const seenUploadedPaths = new Set<string>();
+  const entryDetails = (entry: PhotoUploadEntry) => ({
+    attempts: entry.attempts,
+    fileSizeBytes: entry.blob.size,
+    contentType: entry.contentType,
+    ...(entry.diagnosticMessage ? { errorMessage: entry.diagnosticMessage } : {}),
+  });
 
   const recordUploadedStatus = (
     statusKey: string,
@@ -1023,6 +1256,10 @@ export function sanitizeAnswersForFirestore(
       label: getPhotoCategoryLabel(category),
       status: "uploaded",
       storagePath,
+      ...(() => {
+        const entry = lookupEntry(statusKey);
+        return entry ? entryDetails(entry) : {};
+      })(),
       updatedAt,
     };
   };
@@ -1039,12 +1276,15 @@ export function sanitizeAnswersForFirestore(
     // Never allow base64 or raw blob URLs into Firestore (only occurs if an actual selected photo failed to upload)
     if (trimmed.startsWith("data:image/") || trimmed.startsWith("blob:")) {
       failedCount++;
+        const entry = lookupEntry(trimmed);
       photoStatuses[slotKey] = {
         id: slotKey,
         category,
         label: getPhotoCategoryLabel(category),
         status: "failed",
         errorCode: "storage/upload-failed",
+          errorReason: "This photo has no confirmed uploaded file. Re-add it to continue.",
+          ...(entry ? entryDetails(entry) : {}),
         updatedAt: now,
       };
       return undefined;
@@ -1069,7 +1309,8 @@ export function sanitizeAnswersForFirestore(
           label: getPhotoCategoryLabel(entry.category || category),
           status: "failed",
           errorCode: entry.errorCode || "storage/upload-failed",
-          ...(entry.error ? { errorReason: entry.error } : {}),
+          errorReason: entry.errorReason || safePhotoFailureReason(entry.errorCode || "storage/upload-failed"),
+          ...entryDetails(entry),
           updatedAt: entry.updatedAt || now,
         };
         return undefined;
@@ -1082,18 +1323,20 @@ export function sanitizeAnswersForFirestore(
           category: entry.category || category,
           label: getPhotoCategoryLabel(entry.category || category),
           status: "pending",
+          ...entryDetails(entry),
           updatedAt: entry.updatedAt || now,
         };
         return undefined;
       }
       // Pending token has no active upload in RAM/IndexedDB (e.g., browser cleared before upload finished)
-      failedCount++;
+      lostCount++;
       photoStatuses[trimmed] = {
         id: trimmed,
         category,
         label: getPhotoCategoryLabel(category),
-        status: "failed",
+        status: "lost",
         errorCode: "storage/upload-interrupted",
+        errorReason: "This photo is no longer available on this device. Re-add it to continue.",
         updatedAt: now,
       };
       return undefined;
@@ -1110,6 +1353,8 @@ export function sanitizeAnswersForFirestore(
           label: getPhotoCategoryLabel(tracked.category || category),
           status: "failed",
           errorCode: tracked.errorCode || "storage/upload-failed",
+          errorReason: tracked.errorReason || safePhotoFailureReason(tracked.errorCode || "storage/upload-failed"),
+          ...entryDetails(tracked),
           updatedAt: tracked.updatedAt || now,
         };
       } else {
@@ -1119,6 +1364,7 @@ export function sanitizeAnswersForFirestore(
           category: tracked.category || category,
           label: getPhotoCategoryLabel(tracked.category || category),
           status: "pending",
+          ...entryDetails(tracked),
           updatedAt: tracked.updatedAt || now,
         };
       }
@@ -1292,8 +1538,9 @@ export function sanitizeAnswersForFirestore(
     photoStatuses,
     uploadedCount,
     pendingCount,
+    lostCount,
     failedCount,
-    totalCount: uploadedCount + pendingCount + failedCount,
+    totalCount: uploadedCount + pendingCount + lostCount + failedCount,
   };
 }
 

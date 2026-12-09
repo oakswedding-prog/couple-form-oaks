@@ -251,8 +251,10 @@ export interface DraftRecord {
 export interface SubmissionErrorRecord {
   id: string;
   step: string;
+  question?: string;
   errorCode: string;
   message: string;
+  connectionType?: string;
   deviceBrowser: string;
   timestamp: string;
   photoCount: number;

@@ -11,12 +11,14 @@ import type {
 export type NormalizedPhotoState =
   | "uploaded"
   | "uploading"
+  | "lost"
   | "not_added"
   | "failed";
 
 export type NormalizedPhotoStateLabel =
   | "Uploaded"
   | "Still uploading"
+  | "Photo lost"
   | "Not added by couple"
   | "Upload failed";
 
@@ -29,6 +31,11 @@ export interface NormalizedPhotoItem {
   statusLabel: NormalizedPhotoStateLabel;
   storagePath?: string;
   errorCode?: string;
+  errorReason?: string;
+  errorMessage?: string;
+  attempts?: number;
+  fileSizeBytes?: number;
+  contentType?: string;
   updatedAt?: string;
 }
 
@@ -36,6 +43,7 @@ export interface NormalizedPhotoReport {
   items: NormalizedPhotoItem[];
   uploadedCount: number;
   notAddedCount: number;
+  lostCount: number;
   failedCount: number;
   uploadingCount: number;
   summaryLine: string;
@@ -45,6 +53,7 @@ export interface NormalizedPhotoReport {
 const STATE_LABEL_MAP: Record<NormalizedPhotoState, NormalizedPhotoStateLabel> = {
   uploaded: "Uploaded",
   uploading: "Still uploading",
+  lost: "Photo lost",
   not_added: "Not added by couple",
   failed: "Upload failed",
 };
@@ -170,6 +179,11 @@ interface InternalEntry {
   storagePath?: string;
   normalizedPath?: string;
   errorCode?: string;
+  errorReason?: string;
+  errorMessage?: string;
+  attempts?: number;
+  fileSizeBytes?: number;
+  contentType?: string;
   updatedAt?: string;
 }
 
@@ -313,6 +327,7 @@ export function buildNormalizedPhotoReport(
   const uploadedByPath = new Map<string, InternalEntry>();
   const uploadedById = new Map<string, InternalEntry>();
   const uploadingById = new Map<string, InternalEntry>();
+  const lostById = new Map<string, InternalEntry>();
   const failedById = new Map<string, InternalEntry>();
 
   // 1. Ingest photoStatuses sorted oldest -> newest so latest update always wins
@@ -339,6 +354,9 @@ export function buildNormalizedPhotoReport(
         status: "uploaded",
         storagePath: raw.storagePath,
         normalizedPath,
+        attempts: raw.attempts,
+        fileSizeBytes: raw.fileSizeBytes,
+        contentType: raw.contentType,
         updatedAt: raw.updatedAt,
       };
       if (normalizedPath) {
@@ -348,6 +366,7 @@ export function buildNormalizedPhotoReport(
       }
       // Uploaded photo supersedes any earlier pending/failed entry for the same photo id
       uploadingById.delete(id);
+      lostById.delete(id);
       failedById.delete(id);
     } else if (raw.status === "pending") {
       if (!uploadedById.has(id) && !(normalizedPath && uploadedByPath.has(normalizedPath))) {
@@ -362,6 +381,31 @@ export function buildNormalizedPhotoReport(
           updatedAt: raw.updatedAt,
         });
         failedById.delete(id);
+        lostById.delete(id);
+      }
+    } else if (raw.status === "lost") {
+      if (
+        !uploadedById.has(id) &&
+        !(normalizedPath && uploadedByPath.has(normalizedPath))
+      ) {
+        uploadingById.delete(id);
+        failedById.delete(id);
+        lostById.set(id, {
+          id,
+          slotKey,
+          category,
+          label,
+          status: "lost",
+          storagePath: raw.storagePath,
+          normalizedPath,
+          errorCode: raw.errorCode,
+          errorReason: raw.errorReason,
+          errorMessage: raw.errorMessage,
+          attempts: raw.attempts,
+          fileSizeBytes: raw.fileSizeBytes,
+          contentType: raw.contentType,
+          updatedAt: raw.updatedAt,
+        });
       }
     } else if (raw.status === "failed") {
       // Legacy "photo/not-uploaded" (or blank error code) is NOT a real upload failure
@@ -370,9 +414,10 @@ export function buildNormalizedPhotoReport(
       }
       if (
         !uploadedById.has(id) &&
-        !uploadingById.has(id) &&
         !(normalizedPath && uploadedByPath.has(normalizedPath))
       ) {
+        uploadingById.delete(id);
+        lostById.delete(id);
         failedById.set(id, {
           id,
           slotKey,
@@ -382,6 +427,11 @@ export function buildNormalizedPhotoReport(
           storagePath: raw.storagePath,
           normalizedPath,
           errorCode: raw.errorCode,
+          errorReason: raw.errorReason,
+          errorMessage: raw.errorMessage,
+          attempts: raw.attempts,
+          fileSizeBytes: raw.fileSizeBytes,
+          contentType: raw.contentType,
           updatedAt: raw.updatedAt,
         });
       }
@@ -416,6 +466,11 @@ export function buildNormalizedPhotoReport(
       uploadingById.delete(id);
     }
   }
+  for (const [id, entry] of Array.from(lostById.entries())) {
+    if (entry.normalizedPath && uploadedByPath.has(entry.normalizedPath)) {
+      lostById.delete(id);
+    }
+  }
   for (const [id, entry] of Array.from(failedById.entries())) {
     if (entry.normalizedPath && uploadedByPath.has(entry.normalizedPath)) {
       failedById.delete(id);
@@ -427,6 +482,7 @@ export function buildNormalizedPhotoReport(
     ...uploadedByPath.values(),
     ...uploadedById.values(),
     ...uploadingById.values(),
+    ...lostById.values(),
     ...failedById.values(),
   ];
 
@@ -443,12 +499,13 @@ export function buildNormalizedPhotoReport(
   const finalItems: NormalizedPhotoItem[] = [];
 
   const appendSlotItems = (itemsForSlot: InternalEntry[]) => {
-    // Sort within slot: failed first, then uploading, then uploaded
+    // Keep problems first so they remain visible before successful photos.
     const rank: Record<NormalizedPhotoState, number> = {
       failed: 0,
-      uploading: 1,
-      uploaded: 2,
-      not_added: 3,
+      lost: 1,
+      uploading: 2,
+      uploaded: 3,
+      not_added: 4,
     };
     const sorted = [...itemsForSlot].sort((a, b) => rank[a.status] - rank[b.status]);
 
@@ -474,7 +531,15 @@ export function buildNormalizedPhotoReport(
         status: item.status,
         statusLabel: STATE_LABEL_MAP[item.status],
         storagePath: item.storagePath,
-        errorCode: item.status === "failed" ? item.errorCode : undefined,
+        errorCode:
+          item.status === "failed" || item.status === "lost"
+            ? item.errorCode
+            : undefined,
+        errorReason: item.errorReason,
+        errorMessage: item.errorMessage,
+        attempts: item.attempts,
+        fileSizeBytes: item.fileSizeBytes,
+        contentType: item.contentType,
         updatedAt: item.updatedAt,
       });
     }
@@ -504,16 +569,18 @@ export function buildNormalizedPhotoReport(
 
   const uploadedCount = finalItems.filter((i) => i.status === "uploaded").length;
   const notAddedCount = finalItems.filter((i) => i.status === "not_added").length;
+  const lostCount = finalItems.filter((i) => i.status === "lost").length;
   const failedCount = finalItems.filter((i) => i.status === "failed").length;
   const uploadingCount = finalItems.filter((i) => i.status === "uploading").length;
 
-  const summaryLine = `Photos: ${uploadedCount} uploaded, ${notAddedCount} not added by couple, ${failedCount} failed, ${uploadingCount} uploading`;
-  const emailSummaryLine = `Photos: ${uploadedCount} uploaded, ${notAddedCount} not added by couple, ${failedCount} failed`;
+  const summaryLine = `Photos: ${uploadedCount} uploaded, ${notAddedCount} not added by couple, ${lostCount} lost, ${failedCount} failed, ${uploadingCount} uploading`;
+  const emailSummaryLine = `Photos: ${uploadedCount} uploaded, ${notAddedCount} not added by couple, ${lostCount + failedCount} failed`;
 
   return {
     items: finalItems,
     uploadedCount,
     notAddedCount,
+    lostCount,
     failedCount,
     uploadingCount,
     summaryLine,

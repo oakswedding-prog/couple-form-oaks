@@ -396,7 +396,7 @@ export default function App() {
         setPartnerProgress(nextProgress);
       }
 
-      await saveOnlineDraft({
+      const savedOwnerUid = await saveOnlineDraft({
         resumeToken: session.resumeToken,
         submissionId: session.submissionId,
         answers: splitModeEnabled
@@ -415,6 +415,7 @@ export default function App() {
         existingOwnerUid: draftOwnerUidRef.current,
         participantUids: participantUidsRef.current,
       });
+      draftOwnerUidRef.current = savedOwnerUid;
       lastSavedDigestRef.current = digest;
       setAutoSaveStatus("saved");
       return true;
@@ -1055,16 +1056,14 @@ export default function App() {
   const handleMarkMyPartDone = async (
     slot: PartnerSlot
   ): Promise<{ bothDone: boolean; nextProgress: PartnerProgressMap }> => {
-    if (usesPhotoSendGate(answersRef.current)) {
-      const issues = getPhotoIssues(answersRef.current, "separate", slot, {
-        savedPhotoStatuses,
-      });
-      const summary = summarizePhotoIssues(issues, answersRef.current);
-      if (summary.blockingIssues.length > 0) {
-        throw new Error(
-          "Please fix your photos before marking your part done."
-        );
-      }
+    const issues = getPhotoIssues(answersRef.current, "separate", slot, {
+      savedPhotoStatuses,
+    });
+    const summary = summarizePhotoIssues(issues, answersRef.current);
+    if (summary.blockingIssues.length > 0) {
+      throw new Error(
+        "Please fix your photos before marking your part done."
+      );
     }
     const existingWithDone: PartnerProgressMap = {
       partnerA: { ...(partnerProgressRef.current?.partnerA || { done: false, answeredCount: 0 }) },
@@ -1510,7 +1509,9 @@ export default function App() {
         }}
         onBack={() => setCurrentStep(27)}
         onSubmitted={(result) => {
-          const remaining = result.pendingPhotoCount + result.failedPhotoCount;
+          if (!result.completionReady) return;
+          const remaining =
+            result.pendingPhotoCount + result.lostPhotoCount + result.failedPhotoCount;
           setPendingPhotosAfterSend(remaining);
           if (remaining === 0) {
             setResumeToken(null);
