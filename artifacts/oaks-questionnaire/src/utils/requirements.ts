@@ -100,13 +100,15 @@ function countFilled(list: readonly string[] | undefined): number {
     : 0;
 }
 
-export function isVipMemberComplete(member: FamilyMember | undefined | null): boolean {
+export function isVipMemberComplete(
+  member: FamilyMember | undefined | null,
+  statusLookup?: RequirementPhotoStatusLookup
+): boolean {
   return Boolean(
     member &&
       member.name?.trim() &&
       member.relationship?.trim() &&
-      typeof member.photoUrl === "string" &&
-      member.photoUrl.trim()
+      isRequirementPhotoCountable(member.photoUrl, statusLookup)
   );
 }
 
@@ -130,11 +132,12 @@ export function checkCouplePhoto(
 /** Question 10: at least MIN_VIP_PER_SIDE saved people (name, relationship AND photo) on one side. */
 export function checkVipSide(
   answers: QuestionnaireAnswers,
-  slot: PartnerSlot
+  slot: PartnerSlot,
+  statusLookup?: RequirementPhotoStatusLookup
 ): RequirementCheck {
   const grouped = getGroupedQ10People(answers.q10_people);
   const members = slot === "partnerA" ? grouped.bride.members : grouped.groom.members;
-  const count = members.filter(isVipMemberComplete).length;
+  const count = members.filter((m) => isVipMemberComplete(m, statusLookup)).length;
   const progress = `${Math.min(count, MIN_VIP_PER_SIDE)} of ${MIN_VIP_PER_SIDE} people added`;
   if (count >= MIN_VIP_PER_SIDE) {
     return { complete: true, message: null, progress };

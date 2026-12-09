@@ -45,6 +45,8 @@ interface DecorQuestionProps {
   requireMinimums?: boolean;
   /** Version 3: all event boards are shared and each active event is required. */
   updatedRequirements?: boolean;
+  /** Optional deep-link target from ReviewScreen to open a specific event tab & highlight a photo. */
+  focusTarget?: { eventId?: string; photoValue?: string; nonce: number } | null;
 }
 
 export const DecorQuestion: React.FC<DecorQuestionProps> = ({
@@ -58,6 +60,7 @@ export const DecorQuestion: React.FC<DecorQuestionProps> = ({
   activePartner = "partnerA",
   requireMinimums = false,
   updatedRequirements = false,
+  focusTarget = null,
 }) => {
   const sanitizedEvents = sanitizeDecorEvents(decorEvents, legacyDecorMoodBoard);
   const events = updatedRequirements
@@ -94,6 +97,14 @@ export const DecorQuestion: React.FC<DecorQuestionProps> = ({
       setActiveEventId(resolvedActiveEvent.id);
     }
   }, [activeEventId, resolvedActiveEvent]);
+
+  // Honor deep-link from ReviewScreen to a specific decor event tab
+  useEffect(() => {
+    if (focusTarget?.eventId && events.some((ev) => ev.id === focusTarget.eventId)) {
+      setActiveEventId(focusTarget.eventId);
+      scrollTabIntoView(focusTarget.eventId);
+    }
+  }, [focusTarget?.eventId, focusTarget?.nonce]);
 
   // Close add sheet on Escape key
   useEffect(() => {
@@ -673,6 +684,12 @@ export const DecorQuestion: React.FC<DecorQuestionProps> = ({
               columns={2}
               uploadCategory={`decor_${resolvedActiveEvent.id}`}
               buttonLabel="Add decor mood photos"
+              highlightPhotoValue={
+                !focusTarget?.eventId || focusTarget.eventId === resolvedActiveEvent.id
+                  ? focusTarget?.photoValue
+                  : undefined
+              }
+              highlightNonce={focusTarget?.nonce}
             />
           </div>
 

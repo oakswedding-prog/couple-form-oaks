@@ -48,6 +48,8 @@ interface WardrobeQuestionProps {
   requireMinimums?: boolean;
   /** Version 3: link validation, upload-aware counts, and optional notes. */
   updatedRequirements?: boolean;
+  /** Optional deep-link target from ReviewScreen to open a specific side tab & highlight a photo. */
+  focusTarget?: { side?: "bride" | "groom"; photoValue?: string; nonce: number } | null;
 }
 
 export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
@@ -62,6 +64,7 @@ export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
   activePartner = "partnerA",
   requireMinimums = false,
   updatedRequirements = false,
+  focusTarget = null,
 }) => {
   const [activeTab, setActiveTab] = useState<WardrobeSideKey>(() =>
     splitModeEnabled && fillMode === "separate" && activePartner === "partnerB"
@@ -74,6 +77,12 @@ export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
       setActiveTab(activePartner === "partnerB" ? "groom" : "bride");
     }
   }, [splitModeEnabled, fillMode, activePartner]);
+
+  useEffect(() => {
+    if (focusTarget?.side) {
+      setActiveTab(focusTarget.side);
+    }
+  }, [focusTarget?.side, focusTarget?.nonce]);
 
   const brideTabLabel =
     splitModeEnabled && partner1?.trim() ? `${partner1.trim()}'s Wardrobe` : "Bride";
@@ -470,6 +479,12 @@ export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
             columns={2}
             uploadCategory={activeTab === "bride" ? "bride_outfit" : "groom_outfit"}
             buttonLabel="Add outfit photos or references"
+            highlightPhotoValue={
+              !focusTarget?.side || focusTarget.side === activeTab
+                ? focusTarget?.photoValue
+                : undefined
+            }
+            highlightNonce={focusTarget?.nonce}
           />
           {activeSideData.photos.length > 0 && (
             <div className="space-y-2 pt-2">

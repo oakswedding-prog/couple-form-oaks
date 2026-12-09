@@ -43,7 +43,17 @@ import {
   FileDetailEntry,
   FillMode,
   PartnerProgressMap,
+  PartnerSlot,
 } from "../types/questionnaire.ts";
+import {
+  ALLOW_SEND_WITH_MISSING_PHOTOS,
+  usesPhotoSendGate,
+} from "../config/questionnaireRequirements.ts";
+import {
+  getPhotoIssues,
+  summarizePhotoIssues,
+  type PhotoIssue,
+} from "../utils/photoIssues.ts";
 import {
   buildCustomEventDeleteChecklistData,
   buildCustomEventUpsertChecklistData,
@@ -420,6 +430,21 @@ export function getSubmissionAttentionReasons(
     (record.emailNotificationStatus === "failed" || hasLoggedEmailError)
   ) {
     reasons.push("Email not sent");
+  }
+
+  const blockedSendError =
+    record.id && Array.isArray(submissionErrors)
+      ? submissionErrors.find(
+          (err) =>
+            err.submissionId === record.id && err.step === "send_blocked_photos"
+        )
+      : undefined;
+  if (blockedSendError) {
+    reasons.push(
+      blockedSendError.errorCode
+        ? `Blocked send: photo problem (${blockedSendError.errorCode})`
+        : "Blocked send: photo problem"
+    );
   }
 
   return reasons;
@@ -1244,11 +1269,27 @@ async function assignSequentialDisplayNumber(
  * - Fires studio + couple emails right away (validating full JSON response & logging Resend errors)
  * - Resets couple session once fully finished so a second submission in the same browser never reuses old IDs/photoStatuses
  */
+export class PhotoSendBlockedError extends Error {
+  code = "send/photos-blocked";
+  issues: PhotoIssue[];
+
+  constructor(issues: PhotoIssue[]) {
+    super(
+      "Some photos still need your attention before sending. Please review them on the review screen."
+    );
+    this.name = "PhotoSendBlockedError";
+    this.issues = issues;
+  }
+}
+
 export interface CreateSubmissionOptions {
   fillMode?: FillMode;
+  activePartner?: PartnerSlot;
   partnerProgress?: PartnerProgressMap;
   participantUids?: string[];
   submittedIncompletePartner?: string;
+  savedPhotoStatuses?: Record<string, PhotoStatusEntry> | null;
+  allowSendWithMissingPhotos?: boolean;
 }
 
 export async function createSubmission(
@@ -1256,6 +1297,32 @@ export async function createSubmission(
   options?: CreateSubmissionOptions
 ): Promise<SubmissionResult> {
   const session = getOrCreateCoupleSession();
+  const isNewPhotoGatedDraft = usesPhotoSendGate(answers);
+  const bypassGate =
+    ALLOW_SEND_WITH_MISSING_PHOTOS && Boolean(options?.allowSendWithMissingPhotos);
+
+  if (isNewPhotoGatedDraft && !bypassGate) {
+    const mode = options?.fillMode || answers.fillMode || "together";
+    const activePartner = options?.activePartner || "partnerA";
+    const issues = getPhotoIssues(answers, mode, activePartner, {
+      savedPhotoStatuses: options?.savedPhotoStatuses,
+    });
+    const summary = summarizePhotoIssues(issues, answers);
+    if (summary.blockingIssues.length > 0) {
+      const firstIssue = summary.blockingIssues[0];
+      void logSubmissionError({
+        step: "send_blocked_photos",
+        error: {
+          code: firstIssue.reasonCode,
+          message: `Blocked send on Q${firstIssue.stepNumber}: ${firstIssue.reasonCode} (${summary.blockingIssues.length} issue${summary.blockingIssues.length === 1 ? "" : "s"})`,
+        },
+        photoCount: countAllPhotosInAnswers(answers),
+        submissionId: session.submissionId,
+      });
+      throw new PhotoSendBlockedError(summary.blockingIssues);
+    }
+  }
+
   const authRes = await ensureCoupleAnonymousAuth();
   if (!authRes?.uid) {
     const authErr: any = new Error(
@@ -1271,9 +1338,12 @@ export async function createSubmission(
     throw authErr;
   }
 
-  // Give almost-finished uploads a brief window, and trigger background retries for any paused ones
-  kickOffPendingPhotoRetries();
-  await waitBrieflyForActiveUploads(2500);
+  // Older drafts (or explicit override) keep the legacy 2.5s wait-and-strip behavior.
+  // New photo-gated drafts already verified every blocking photo is uploaded above.
+  if (!isNewPhotoGatedDraft || bypassGate) {
+    kickOffPendingPhotoRetries();
+    await waitBrieflyForActiveUploads(2500);
+  }
 
   const sanitizedPreview = sanitizeAnswersForFirestore(answers);
   const hasPendingOrFailed =

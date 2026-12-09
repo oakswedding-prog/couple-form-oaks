@@ -4,20 +4,24 @@
  */
 
 import React, { useState, useRef, useEffect, useId } from "react";
-import { ImagePlus, X, Loader2, RotateCcw, CloudCheck } from "lucide-react";
+import { ImagePlus, X, Loader2, RotateCcw, CloudCheck, Upload } from "lucide-react";
 import {
   isSupportedPhotoFile,
   TOO_LARGE_PHOTO_ERROR,
-  validatePhotoFileBeforeCompression,
+  validatePhotoFileWithDetails,
 } from "../utils/imageCompressor.ts";
 import {
   getPhotoPreviewSrc,
+  isPendingPhotoToken,
   removeBackgroundPhotoEntry,
   retryBackgroundPhotoUpload,
   startBackgroundPhotoUpload,
+  usePhotoIndexedDbUnavailable,
   usePhotoUploadStatus,
 } from "../lib/photoUploadManager.ts";
 import { registerPhotoSelections } from "../lib/photoSelection.ts";
+import { logSubmissionError } from "../lib/errorLogger.ts";
+import { toPlainPhotoFailureReason } from "../utils/photoIssues.ts";
 
 interface ImageUploaderProps {
   images: string[];
@@ -27,21 +31,41 @@ interface ImageUploaderProps {
   buttonLabel?: string;
   columns?: 2 | 3;
   uploadCategory?: string;
+  highlightPhotoValue?: string;
+  highlightNonce?: number;
 }
 
 interface ThumbnailTileProps {
   imgValue: string;
   index: number;
+  isHighlighted: boolean;
   onRemove: (index: number) => void;
+  onReplace: (index: number) => void;
+  onRetryFailed: (message: string) => void;
 }
 
 const ThumbnailTile: React.FC<ThumbnailTileProps> = ({
   imgValue,
   index,
+  isHighlighted,
   onRemove,
+  onReplace,
+  onRetryFailed,
 }) => {
   const uploadEntry = usePhotoUploadStatus(imgValue);
   const previewSrc = getPhotoPreviewSrc(imgValue);
+  const tileRef = useRef<HTMLDivElement | null>(null);
+  const [retrying, setRetrying] = useState(false);
+
+  const isLost = isPendingPhotoToken(imgValue) && !uploadEntry;
+  const isFailed = uploadEntry?.status === "error" || isLost;
+
+  useEffect(() => {
+    if (isHighlighted && tileRef.current) {
+      tileRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [isHighlighted]);
+
   const isRenderableSrc =
     Boolean(previewSrc) &&
     (previewSrc!.startsWith("blob:") ||
@@ -49,8 +73,30 @@ const ThumbnailTile: React.FC<ThumbnailTileProps> = ({
       previewSrc!.startsWith("https://") ||
       previewSrc!.startsWith("data:image/"));
 
+  const handleRetry = async () => {
+    setRetrying(true);
+    try {
+      await retryBackgroundPhotoUpload(imgValue);
+    } catch {
+      onRetryFailed(
+        "Retry didn't succeed. Please check your connection, try again, or replace this photo."
+      );
+    } finally {
+      setRetrying(false);
+    }
+  };
+
   return (
-    <div className="group relative aspect-4/3 rounded-xl overflow-hidden border border-[#E8E8E8] bg-[#FAFAFA] shadow-2xs">
+    <div
+      ref={tileRef}
+      className={`group relative aspect-4/3 rounded-xl overflow-hidden bg-[#FAFAFA] shadow-2xs transition-all ${
+        isFailed
+          ? "border-2 border-red-500 ring-2 ring-red-200"
+          : isHighlighted
+            ? "border-2 border-[#B08D57] ring-2 ring-[#B08D57]/35"
+            : "border border-[#E8E8E8]"
+      }`}
+    >
       {isRenderableSrc ? (
         <img
           src={previewSrc}
@@ -95,33 +141,55 @@ const ThumbnailTile: React.FC<ThumbnailTileProps> = ({
         </div>
       )}
 
-      {/* Upload error & retry overlay */}
-      {uploadEntry?.status === "error" && (
-        <div className="absolute inset-0 bg-[#1A1A1A]/70 flex flex-col items-center justify-center gap-1.5 p-2 text-center">
-          <span className="text-[11px] font-medium text-white leading-tight">
-            {uploadEntry.error || "Upload failed"}
+      {/* Upload error / lost overlay with Try again, Replace, and Remove */}
+      {isFailed && (
+        <div className="absolute inset-0 bg-red-950/80 flex flex-col items-center justify-center gap-1.5 p-2 text-center">
+          <span className="text-[11px] font-medium text-white leading-tight line-clamp-2">
+            {isLost
+              ? "This photo needs to be added again."
+              : toPlainPhotoFailureReason(uploadEntry)}
           </span>
-          <button
-            type="button"
-            onClick={() => {
-              void retryBackgroundPhotoUpload(imgValue).catch(() => {});
-            }}
-            className="min-h-[34px] px-3 py-1 rounded-lg bg-white text-[#1A1A1A] text-xs font-semibold inline-flex items-center gap-1 hover:bg-[#FAF8F5] cursor-pointer"
-          >
-            <RotateCcw className="w-3 h-3" />
-            <span>Retry</span>
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-1">
+            {!isLost && (
+              <button
+                type="button"
+                disabled={retrying}
+                onClick={() => void handleRetry()}
+                className="min-h-[30px] px-2.5 py-1 rounded-lg bg-white text-[#1A1A1A] text-[11px] font-semibold inline-flex items-center gap-1 hover:bg-[#FAF8F5] cursor-pointer disabled:opacity-60"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>{retrying ? "Retrying…" : "Try again"}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onReplace(index)}
+              className="min-h-[30px] px-2.5 py-1 rounded-lg bg-[#FAF8F5] text-[#1A1A1A] text-[11px] font-semibold inline-flex items-center gap-1 hover:bg-white cursor-pointer"
+            >
+              <Upload className="w-3 h-3" />
+              <span>Replace</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onRemove(index)}
+              className="min-h-[30px] px-2 py-1 rounded-lg bg-red-600 text-white text-[11px] font-semibold hover:bg-red-700 cursor-pointer"
+            >
+              Remove
+            </button>
+          </div>
         </div>
       )}
 
-      <button
-        type="button"
-        onClick={() => onRemove(index)}
-        className="absolute top-1.5 right-1.5 min-w-[36px] min-h-[36px] w-9 h-9 rounded-full bg-[#1A1A1A]/85 text-white hover:bg-[#1A1A1A] flex items-center justify-center transition-all shadow-xs cursor-pointer"
-        aria-label={`Remove photo ${index + 1}`}
-      >
-        <X className="w-4 h-4" />
-      </button>
+      {!isFailed && (
+        <button
+          type="button"
+          onClick={() => onRemove(index)}
+          className="absolute top-1.5 right-1.5 min-w-[36px] min-h-[36px] w-9 h-9 rounded-full bg-[#1A1A1A]/85 text-white hover:bg-[#1A1A1A] flex items-center justify-center transition-all shadow-xs cursor-pointer"
+          aria-label={`Remove photo ${index + 1}`}
+        >
+          <X className="w-4 h-4" />
+        </button>
+      )}
     </div>
   );
 };
@@ -134,21 +202,35 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
   buttonLabel = "Add images",
   columns = 3,
   uploadCategory = "photo",
+  highlightPhotoValue,
+  highlightNonce,
 }) => {
   const inputId = useId();
   const [dragOver, setDragOver] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [replacingIndex, setReplacingIndex] = useState<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const replaceInputRef = useRef<HTMLInputElement | null>(null);
   const latestImagesRef = useRef(images);
   latestImagesRef.current = images;
+  const idbUnavailable = usePhotoIndexedDbUnavailable();
+
+  const hasUploading = images.some(
+    (img) => isPendingPhotoToken(img)
+  );
+
+  const logRejectedFile = (reasonCode: string) => {
+    void logSubmissionError({
+      step: `photo_reject_${uploadCategory}`,
+      error: { code: reasonCode, message: reasonCode },
+      photoCount: latestImagesRef.current.length,
+    });
+  };
 
   const processFiles = (fileList: FileList | File[]) => {
-    const candidateFiles = Array.from(fileList).filter((f) =>
-      isSupportedPhotoFile(f) || f.size > 0
-    );
+    const candidateFiles = Array.from(fileList);
     if (candidateFiles.length === 0) return;
 
-    setErrorMessage(null);
     const remainingSlots = Math.max(0, maxImages - latestImagesRef.current.length);
     if (remainingSlots === 0) return;
 
@@ -156,9 +238,10 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
     let firstError: string | null = null;
 
     for (const file of candidateFiles) {
-      const check = validatePhotoFileBeforeCompression(file);
+      const check = validatePhotoFileWithDetails(file);
       if (!check.ok) {
         if (!firstError) firstError = check.message;
+        logRejectedFile(check.reasonCode);
         continue;
       }
       validSizedFiles.push(file);
@@ -178,6 +261,9 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
     if (registered.images.length > latestImagesRef.current.length) {
       latestImagesRef.current = registered.images;
       onChange(registered.images);
+      if (!firstError) {
+        setErrorMessage(null);
+      }
     }
     if (!firstError && registered.errors.length > 0) {
       const error = registered.errors[0];
@@ -194,6 +280,38 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
       void processFiles(e.target.files);
     }
     if (fileInputRef.current) fileInputRef.current.value = "";
+  };
+
+  const handleTriggerReplace = (index: number) => {
+    setReplacingIndex(index);
+    replaceInputRef.current?.click();
+  };
+
+  const handleReplaceFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const targetIdx = replacingIndex;
+    const file = e.target.files?.[0];
+    if (replaceInputRef.current) replaceInputRef.current.value = "";
+    setReplacingIndex(null);
+    if (targetIdx === null || !file) return;
+
+    const check = validatePhotoFileWithDetails(file);
+    if (!check.ok) {
+      setErrorMessage(check.message);
+      logRejectedFile(check.reasonCode);
+      return;
+    }
+
+    const oldVal = latestImagesRef.current[targetIdx];
+    const newToken = startBackgroundPhotoUpload(file, uploadCategory);
+    if (oldVal) {
+      removeBackgroundPhotoEntry(oldVal);
+    }
+    const next = latestImagesRef.current.map((val, i) =>
+      i === targetIdx ? newToken : val
+    );
+    latestImagesRef.current = next;
+    onChange(next);
+    setErrorMessage(null);
   };
 
   const handleRemove = (index: number) => {
@@ -245,6 +363,22 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
         </div>
       )}
 
+      {/* Gentle IndexedDB unavailable note */}
+      {idbUnavailable && hasUploading && (
+        <div className="px-3.5 py-2 rounded-xl border border-[#E8DFD3] bg-[#FAF8F5] text-xs text-[#5C492A]">
+          Please keep this page open until your photos finish uploading.
+        </div>
+      )}
+
+      {/* Hidden single-file input for inline Replace */}
+      <input
+        ref={replaceInputRef}
+        type="file"
+        accept="image/*,.heic,.heif"
+        onChange={handleReplaceFileSelect}
+        className="hidden"
+      />
+
       {/* Thumbnails grid */}
       {images.length > 0 && (
         <div
@@ -257,7 +391,12 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
               key={`${imgVal}_${idx}`}
               imgValue={imgVal}
               index={idx}
+              isHighlighted={Boolean(
+                highlightPhotoValue && imgVal === highlightPhotoValue && highlightNonce
+              )}
               onRemove={handleRemove}
+              onReplace={handleTriggerReplace}
+              onRetryFailed={(msg) => setErrorMessage(msg)}
             />
           ))}
         </div>

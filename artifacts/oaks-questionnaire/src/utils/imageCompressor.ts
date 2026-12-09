@@ -72,6 +72,42 @@ export function validatePhotoFileBeforeCompression(
   return { ok: true };
 }
 
+export type PhotoRejectionReasonCode =
+  | "photo/too-large"
+  | "photo/empty-file"
+  | "photo/unsupported-type";
+
+export function validatePhotoFileWithDetails(
+  file: Pick<File, "size" | "type" | "name">
+):
+  | { ok: true }
+  | { ok: false; reasonCode: PhotoRejectionReasonCode; message: string } {
+  if (file.size <= 0) {
+    return {
+      ok: false,
+      reasonCode: "photo/empty-file",
+      message: "This photo file is empty. Please choose another photo.",
+    };
+  }
+  if (file.size > MAX_PHOTO_UPLOAD_BYTES) {
+    const mb = Math.max(16, Math.round(file.size / (1024 * 1024)));
+    return {
+      ok: false,
+      reasonCode: "photo/too-large",
+      message: `This photo is too big (${mb} MB). The limit is 15 MB.`,
+    };
+  }
+  if (!isSupportedPhotoFile(file)) {
+    return {
+      ok: false,
+      reasonCode: "photo/unsupported-type",
+      message:
+        "We can't use this file type. Please choose a JPEG, PNG, WebP or HEIC photo.",
+    };
+  }
+  return { ok: true };
+}
+
 export type AllowedUploadMimeType = "image/jpeg" | "image/png" | "image/webp";
 export type AllowedUploadExtension = "jpg" | "png" | "webp";
 

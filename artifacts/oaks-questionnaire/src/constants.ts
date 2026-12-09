@@ -12,6 +12,11 @@ export const STUDIO_LOGO_URL =
 export const SUBMIT_ENDPOINT = "";
 export const ACCENT_COLOR = "#B08D57";
 
+// Optional studio help contact links shown under the Review photo-problem list.
+// Leave empty to show "Please contact the studio."
+export const STUDIO_CONTACT_WHATSAPP = "";
+export const STUDIO_CONTACT_EMAIL = "";
+
 // Local storage key for persistent auto-saving
 export const STORAGE_KEY = "our_story_questionnaire_v1";
 

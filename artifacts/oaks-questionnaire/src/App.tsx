@@ -113,6 +113,13 @@ import {
   watchPendingPhotosAfterSubmit,
 } from "./lib/submissions.ts";
 import { logSubmissionError } from "./lib/errorLogger.ts";
+import { usesPhotoSendGate } from "./config/questionnaireRequirements.ts";
+import {
+  getPhotoIssues,
+  summarizePhotoIssues,
+  type PhotoIssueTarget,
+} from "./utils/photoIssues.ts";
+import type { PhotoStatusEntry } from "./types/questionnaire.ts";
 
 const FamilyTreeBuilder = React.lazy(() =>
   import("./components/FamilyTreeBuilder.tsx").then((m) => ({ default: m.FamilyTreeBuilder }))
@@ -229,6 +236,12 @@ export default function App() {
   const [siteUpdatingNotice, setSiteUpdatingNotice] = useState<boolean>(false);
   const [pendingPhotosAfterSend, setPendingPhotosAfterSend] = useState<number>(0);
   const [missingPhotoSlots, setMissingPhotoSlots] = useState<MissingPhotoSlot[]>([]);
+  const [savedPhotoStatuses, setSavedPhotoStatuses] = useState<
+    Record<string, PhotoStatusEntry> | null
+  >(null);
+  const [reviewDeepLink, setReviewDeepLink] = useState<
+    (PhotoIssueTarget & { nonce: number }) | null
+  >(null);
 
   // Phase 0 Link Lock state (always active) + Feature-Flagged Split Mode state (OFF by default)
   const splitModeEnabled = isSplitModeEnabled();
@@ -478,6 +491,10 @@ export default function App() {
             if (splitModeEnabled) {
               setFillMode(restoredMode);
             }
+
+            // Reset in-memory upload entries from any prior session before restoring this draft
+            resetDraftUploadFolder();
+            setSavedPhotoStatuses(restored.photoStatuses ?? null);
 
             // Resume any unfinished photo blobs still in IndexedDB on this device
             // and identify any missing slots that need to be re-added on a new device.
@@ -1038,6 +1055,17 @@ export default function App() {
   const handleMarkMyPartDone = async (
     slot: PartnerSlot
   ): Promise<{ bothDone: boolean; nextProgress: PartnerProgressMap }> => {
+    if (usesPhotoSendGate(answersRef.current)) {
+      const issues = getPhotoIssues(answersRef.current, "separate", slot, {
+        savedPhotoStatuses,
+      });
+      const summary = summarizePhotoIssues(issues, answersRef.current);
+      if (summary.blockingIssues.length > 0) {
+        throw new Error(
+          "Please fix your photos before marking your part done."
+        );
+      }
+    }
     const existingWithDone: PartnerProgressMap = {
       partnerA: { ...(partnerProgressRef.current?.partnerA || { done: false, answeredCount: 0 }) },
       partnerB: { ...(partnerProgressRef.current?.partnerB || { done: false, answeredCount: 0 }) },
@@ -1228,6 +1256,8 @@ export default function App() {
     setResumeToken(null);
     setPendingPhotosAfterSend(0);
     setMissingPhotoSlots([]);
+    setSavedPhotoStatuses(null);
+    setReviewDeepLink(null);
     setResumeBanner(null);
     setIsLinkLocked(false);
     setFillMode("together");
@@ -1448,10 +1478,35 @@ export default function App() {
     return (
       <ReviewScreen
         answers={answers}
+        savedPhotoStatuses={savedPhotoStatuses}
         resumeToken={resumeToken}
         onEditQuestion={(stepNum) => {
+          setReviewDeepLink(null);
           setEditingFromReview(true);
           setCurrentStep(stepNum);
+        }}
+        onGoToPhotoIssue={(target) => {
+          setReviewDeepLink({ ...target, nonce: Date.now() });
+          if (
+            target.kind === "q27_one_last_thing" &&
+            target.partnerSlot &&
+            fillMode === "together"
+          ) {
+            setTogetherActiveTab(target.partnerSlot);
+          }
+          setEditingFromReview(true);
+          setCurrentStep(target.stepNumber);
+        }}
+        onUpdateAnswers={(updater) => {
+          setAnswers((prev) => updater(prev));
+        }}
+        onClearSavedPhotoStatus={(key) => {
+          setSavedPhotoStatuses((prev) => {
+            if (!prev || !(key in prev)) return prev;
+            const next = { ...prev };
+            delete next[key];
+            return Object.keys(next).length > 0 ? next : null;
+          });
         }}
         onBack={() => setCurrentStep(27)}
         onSubmitted={(result) => {
@@ -1460,6 +1515,7 @@ export default function App() {
           if (remaining === 0) {
             setResumeToken(null);
             setMissingPhotoSlots([]);
+            setSavedPhotoStatuses(null);
           }
           setCurrentStep(29);
         }}
@@ -1503,18 +1559,9 @@ export default function App() {
         canGoBack={true}
         editingFromReview={editingFromReview}
         onReturnToReview={() => {
-          if (
-            !validateQuestionStepForContext(
-              currentStep,
-              answersRef.current,
-              activeFillMode,
-              activePartnerRef.current
-            ).isComplete
-          ) {
-            return;
-          }
           setCurrentStep(28);
           setEditingFromReview(false);
+          setReviewDeepLink(null);
         }}
         autoSaveStatus={autoSaveStatus}
         resumeToken={resumeToken}
@@ -1542,6 +1589,27 @@ export default function App() {
         onChangeActivePartner={setActivePartner}
         onPartnerInvited={() => setInvitedAlready(true)}
       />
+
+      {editingFromReview && (
+        <div className="sticky top-[64px] z-20 bg-[#FAF7F2]/95 backdrop-blur-xs border-b border-[#E8DFD3] px-4 py-2">
+          <div className="max-w-[640px] mx-auto flex items-center justify-between gap-3">
+            <span className="text-xs text-[#5C492A]">
+              Fixing Question {currentStep} — your changes update the review list automatically.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setCurrentStep(28);
+                setEditingFromReview(false);
+                setReviewDeepLink(null);
+              }}
+              className="px-3 py-1.5 rounded-lg bg-[#1A1A1A] hover:bg-[#333333] text-white text-xs font-semibold shrink-0 cursor-pointer"
+            >
+              Back to review
+            </button>
+          </div>
+        </div>
+      )}
 
       {siteUpdatingNotice && (
         <div className="bg-[#FAF7F2] border-b border-[#E8DFD3] px-4 py-2 text-center text-xs text-[#5C492A]">
@@ -1725,6 +1793,16 @@ export default function App() {
                   maxImages={1}
                   uploadCategory="couple_photo"
                   buttonLabel="Add a couple photo"
+                  highlightPhotoValue={
+                    reviewDeepLink?.stepNumber === 1
+                      ? reviewDeepLink.photoValue
+                      : undefined
+                  }
+                  highlightNonce={
+                    reviewDeepLink?.stepNumber === 1
+                      ? reviewDeepLink.nonce
+                      : undefined
+                  }
                 />
               </div>
             </div>
@@ -2130,6 +2208,22 @@ export default function App() {
                   fillMode={fillMode}
                   activePartner={activePartner}
                   requireMinimums
+                  focusTarget={
+                    reviewDeepLink?.stepNumber === 10
+                      ? {
+                          side: reviewDeepLink.side,
+                          kind:
+                            reviewDeepLink.kind === "q10_vip" ||
+                            reviewDeepLink.kind === "q10_side_photo" ||
+                            reviewDeepLink.kind === "q10_legacy_tree"
+                              ? reviewDeepLink.kind
+                              : undefined,
+                          memberId: reviewDeepLink.memberId,
+                          photoId: reviewDeepLink.photoId,
+                          nonce: reviewDeepLink.nonce,
+                        }
+                      : null
+                  }
                   onChange={(nextQ10) =>
                     setAnswers((prev) => ({
                       ...prev,
@@ -2367,6 +2461,16 @@ export default function App() {
                   maxImages={6}
                   uploadCategory="reference"
                   buttonLabel="Add reference photos or screenshots"
+                  highlightPhotoValue={
+                    reviewDeepLink?.stepNumber === 12
+                      ? reviewDeepLink.photoValue
+                      : undefined
+                  }
+                  highlightNonce={
+                    reviewDeepLink?.stepNumber === 12
+                      ? reviewDeepLink.nonce
+                      : undefined
+                  }
                 />
               </div>
 
@@ -2413,6 +2517,15 @@ export default function App() {
                   activePartner={activePartner}
                   requireMinimums={usesNewRequirements(answers)}
                   updatedRequirements={usesLatestRequirements(answers)}
+                  focusTarget={
+                    reviewDeepLink?.stepNumber === 13
+                      ? {
+                          side: reviewDeepLink.side,
+                          photoValue: reviewDeepLink.photoValue,
+                          nonce: reviewDeepLink.nonce,
+                        }
+                      : null
+                  }
                   onChange={(nextWardrobe) =>
                     setAnswers((prev) => ({
                       ...prev,
@@ -2451,6 +2564,15 @@ export default function App() {
                   activePartner={activePartner}
                   requireMinimums={usesNewRequirements(answers)}
                   updatedRequirements={usesLatestRequirements(answers)}
+                  focusTarget={
+                    reviewDeepLink?.stepNumber === 14
+                      ? {
+                          eventId: reviewDeepLink.eventId,
+                          photoValue: reviewDeepLink.photoValue,
+                          nonce: reviewDeepLink.nonce,
+                        }
+                      : null
+                  }
                   decorEvents={answers.decorEvents}
                   legacyDecorMoodBoard={answers.decorMoodBoard}
                   onChange={(nextEvents) =>
@@ -3260,6 +3382,16 @@ export default function App() {
                     uploadCategory="last_thing"
                     label="Optional photos or mood references"
                     buttonLabel="Add photos"
+                    highlightPhotoValue={
+                      reviewDeepLink?.stepNumber === 27
+                        ? reviewDeepLink.photoValue
+                        : undefined
+                    }
+                    highlightNonce={
+                      reviewDeepLink?.stepNumber === 27
+                        ? reviewDeepLink.nonce
+                        : undefined
+                    }
                   />
                 </div>
               </div>

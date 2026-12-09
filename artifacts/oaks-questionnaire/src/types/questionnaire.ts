@@ -186,6 +186,8 @@ export interface QuestionnaireAnswers {
   fieldMeta?: Record<string, FieldEditMeta>;
   /** Stamped on new drafts; absent on older records, which keep the older (lighter) rules. */
   requirementsVersion?: number;
+  /** Stamped on new drafts to enable photo send-gating; absent on older drafts/submissions. */
+  photoSendGate?: boolean;
 }
 
 export type SubmissionStatus = "new" | "reviewed" | "shared";
@@ -199,6 +201,7 @@ export interface PhotoStatusEntry {
   status: PhotoRecordStatus;
   storagePath?: string;
   errorCode?: string;
+  errorReason?: string;
   updatedAt: string;
 }
 

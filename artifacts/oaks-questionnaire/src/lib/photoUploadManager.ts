@@ -17,7 +17,9 @@ import {
   clearPendingPhotosForSubmissionIdb,
   deletePendingPhotoFromIdb,
   getAllPendingPhotosFromIdb,
+  isPhotoIndexedDbUnavailable,
   savePendingPhotoToIdb,
+  subscribePhotoIndexedDbStatus,
 } from "./photoIndexedDb.ts";
 import type { PersistedPendingPhoto } from "./photoIndexedDb.ts";
 import type {
@@ -233,6 +235,35 @@ export function usePhotoUploadStatus(
   }, []);
 
   return getPhotoUploadEntry(tokenOrPath);
+}
+
+/**
+ * Subscribes a component to every photo upload status update (used by ReviewScreen).
+ */
+export function usePhotoUploadVersion(): number {
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    return subscribePhotoUploads(() => {
+      setVersion((v) => v + 1);
+    });
+  }, []);
+  return version;
+}
+
+/**
+ * Returns true if IndexedDB failed or is unavailable in this browser session.
+ */
+export function usePhotoIndexedDbUnavailable(): boolean {
+  const [unavailable, setUnavailable] = useState(() =>
+    isPhotoIndexedDbUnavailable()
+  );
+  useEffect(() => {
+    setUnavailable(isPhotoIndexedDbUnavailable());
+    return subscribePhotoIndexedDbStatus(() => {
+      setUnavailable(isPhotoIndexedDbUnavailable());
+    });
+  }, []);
+  return unavailable;
 }
 
 /**
@@ -1038,6 +1069,7 @@ export function sanitizeAnswersForFirestore(
           label: getPhotoCategoryLabel(entry.category || category),
           status: "failed",
           errorCode: entry.errorCode || "storage/upload-failed",
+          ...(entry.error ? { errorReason: entry.error } : {}),
           updatedAt: entry.updatedAt || now,
         };
         return undefined;

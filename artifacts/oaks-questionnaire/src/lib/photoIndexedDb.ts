@@ -36,9 +36,41 @@ function isIndexedDbAvailable(): boolean {
 }
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
+let idbUnavailableFlag = false;
+const idbStatusListeners = new Set<() => void>();
+
+function markIndexedDbUnavailable(): void {
+  if (idbUnavailableFlag) return;
+  idbUnavailableFlag = true;
+  idbStatusListeners.forEach((fn) => {
+    try {
+      fn();
+    } catch {
+      // ignore
+    }
+  });
+}
+
+export function isPhotoIndexedDbUnavailable(): boolean {
+  return idbUnavailableFlag || !isIndexedDbAvailable();
+}
+
+export function subscribePhotoIndexedDbStatus(listener: () => void): () => void {
+  idbStatusListeners.add(listener);
+  return () => {
+    idbStatusListeners.delete(listener);
+  };
+}
+
+export function __resetPhotoIndexedDbStatusForTest(): void {
+  idbUnavailableFlag = false;
+}
 
 function openPhotoQueueDb(): Promise<IDBDatabase | null> {
-  if (!isIndexedDbAvailable()) return Promise.resolve(null);
+  if (!isIndexedDbAvailable()) {
+    markIndexedDbUnavailable();
+    return Promise.resolve(null);
+  }
   if (dbPromise) return dbPromise;
 
   dbPromise = new Promise<IDBDatabase | null>((resolve) => {
@@ -54,10 +86,12 @@ function openPhotoQueueDb(): Promise<IDBDatabase | null> {
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => {
         dbPromise = null;
+        markIndexedDbUnavailable();
         resolve(null);
       };
     } catch {
       dbPromise = null;
+      markIndexedDbUnavailable();
       resolve(null);
     }
   });
@@ -73,16 +107,26 @@ export async function savePendingPhotoToIdb(
   record: PersistedPendingPhoto
 ): Promise<boolean> {
   const db = await openPhotoQueueDb();
-  if (!db) return false;
+  if (!db) {
+    markIndexedDbUnavailable();
+    return false;
+  }
 
   return new Promise<boolean>((resolve) => {
     try {
       const tx = db.transaction(STORE_NAME, "readwrite");
       tx.objectStore(STORE_NAME).put(record);
       tx.oncomplete = () => resolve(true);
-      tx.onerror = () => resolve(false);
-      tx.onabort = () => resolve(false);
+      tx.onerror = () => {
+        markIndexedDbUnavailable();
+        resolve(false);
+      };
+      tx.onabort = () => {
+        markIndexedDbUnavailable();
+        resolve(false);
+      };
     } catch {
+      markIndexedDbUnavailable();
       resolve(false);
     }
   });

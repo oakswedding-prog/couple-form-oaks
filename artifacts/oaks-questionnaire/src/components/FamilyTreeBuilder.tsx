@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Camera,
   Check,
@@ -13,6 +13,7 @@ import {
   Plus,
   RotateCcw,
   Star,
+  Upload,
   User,
   X,
 } from "lucide-react";
@@ -27,19 +28,31 @@ import type {
 import {
   isSupportedPhotoFile,
   TOO_LARGE_PHOTO_ERROR,
-  validatePhotoFileBeforeCompression,
+  validatePhotoFileWithDetails,
 } from "../utils/imageCompressor.ts";
 import {
   getPhotoPreviewSrc,
+  isPendingPhotoToken,
   removeBackgroundPhotoEntry,
   retryBackgroundPhotoUpload,
   startBackgroundPhotoUpload,
+  usePhotoIndexedDbUnavailable,
   usePhotoUploadStatus,
 } from "../lib/photoUploadManager.ts";
+import { logSubmissionError } from "../lib/errorLogger.ts";
+import { toPlainPhotoFailureReason } from "../utils/photoIssues.ts";
 import { getGroupedQ10People } from "../utils/familyPeople.ts";
 import { MIN_VIP_PER_SIDE } from "../config/questionnaireRequirements.ts";
 import { checkVipSide, isVipMemberComplete } from "../utils/requirements.ts";
 import { VoiceTextarea } from "./VoiceTextarea.tsx";
+
+export interface FamilyTreeFocusTarget {
+  side?: "bride" | "groom";
+  kind?: "q10_vip" | "q10_side_photo" | "q10_legacy_tree";
+  memberId?: string;
+  photoId?: string;
+  nonce: number;
+}
 
 interface FamilyTreeBuilderProps {
   partner1: string;
@@ -51,6 +64,8 @@ interface FamilyTreeBuilderProps {
   activePartner?: PartnerSlot;
   /** Require 5 saved people with photos per side; Separate shows only your own side. */
   requireMinimums?: boolean;
+  /** Optional deep-link target from ReviewScreen to scroll & highlight a specific person or photo. */
+  focusTarget?: FamilyTreeFocusTarget | null;
 }
 
 const RELATIONSHIP_OPTIONS = [
@@ -77,6 +92,7 @@ export const FamilyTreeBuilder: React.FC<FamilyTreeBuilderProps> = ({
   fillMode = "together",
   activePartner = "partnerA",
   requireMinimums = false,
+  focusTarget = null,
 }) => {
   const grouped = getGroupedQ10People(value);
   const asAnswers = {
@@ -341,6 +357,11 @@ export const FamilyTreeBuilder: React.FC<FamilyTreeBuilderProps> = ({
             onAddMember={handleAddMember}
             onUpdateMember={handleUpdateMember}
             onRemoveMember={handleRemoveMember}
+            focusTarget={
+              focusTarget && (!focusTarget.side || focusTarget.side === "bride")
+                ? focusTarget
+                : null
+            }
           />
         </div>
         )}
@@ -370,6 +391,11 @@ export const FamilyTreeBuilder: React.FC<FamilyTreeBuilderProps> = ({
             onAddMember={handleAddMember}
             onUpdateMember={handleUpdateMember}
             onRemoveMember={handleRemoveMember}
+            focusTarget={
+              focusTarget && (!focusTarget.side || focusTarget.side === "groom")
+                ? focusTarget
+                : null
+            }
           />
         </div>
         )}
@@ -381,9 +407,12 @@ export const FamilyTreeBuilder: React.FC<FamilyTreeBuilderProps> = ({
 const VipPhotoAvatar: React.FC<{
   photoUrl: string | undefined;
   name: string;
-}> = ({ photoUrl, name }) => {
+  onRetryFailed?: (message: string) => void;
+}> = ({ photoUrl, name, onRetryFailed }) => {
   const uploadEntry = usePhotoUploadStatus(photoUrl);
   const previewSrc = getPhotoPreviewSrc(photoUrl);
+  const isLost = Boolean(photoUrl && isPendingPhotoToken(photoUrl) && !uploadEntry);
+  const isFailed = uploadEntry?.status === "error" || isLost;
   const isRenderable =
     Boolean(previewSrc) &&
     (previewSrc!.startsWith("blob:") ||
@@ -406,10 +435,18 @@ const VipPhotoAvatar: React.FC<{
           src={previewSrc}
           alt={name}
           referrerPolicy="no-referrer"
-          className="w-11 h-11 rounded-full object-cover border border-[#E8E8E8]"
+          className={`w-11 h-11 rounded-full object-cover ${
+            isFailed ? "border-2 border-red-500" : "border border-[#E8E8E8]"
+          }`}
         />
       ) : (
-        <div className="w-11 h-11 rounded-full bg-[#FAF8F5] border border-[#E8E8E8] flex items-center justify-center text-[#B08D57]">
+        <div
+          className={`w-11 h-11 rounded-full bg-[#FAF8F5] flex items-center justify-center ${
+            isFailed
+              ? "border-2 border-red-500 text-red-600"
+              : "border border-[#E8E8E8] text-[#B08D57]"
+          }`}
+        >
           <CloudCheck className="w-4 h-4" />
         </div>
       )}
@@ -427,10 +464,14 @@ const VipPhotoAvatar: React.FC<{
         <button
           type="button"
           onClick={() => {
-            void retryBackgroundPhotoUpload(photoUrl).catch(() => {});
+            void retryBackgroundPhotoUpload(photoUrl).catch(() => {
+              onRetryFailed?.(
+                "Retry didn't succeed. Please check your connection, try again, or replace this photo."
+              );
+            });
           }}
-          title="Retry photo upload"
-          aria-label={`Retry photo upload for ${name}`}
+          title="Try again"
+          aria-label={`Try again uploading photo for ${name}`}
           className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-red-600 text-white flex items-center justify-center border border-white cursor-pointer"
         >
           <RotateCcw className="w-2.5 h-2.5" />
@@ -440,23 +481,180 @@ const VipPhotoAvatar: React.FC<{
   );
 };
 
+const VipMemberRow: React.FC<{
+  member: FamilyMember;
+  isHighlighted: boolean;
+  onReplacePhoto: () => void;
+  onRemovePhoto: () => void;
+  onRemoveMember: () => void;
+  onRetryFailed: (message: string) => void;
+}> = ({
+  member: m,
+  isHighlighted,
+  onReplacePhoto,
+  onRemovePhoto,
+  onRemoveMember,
+  onRetryFailed,
+}) => {
+  const uploadEntry = usePhotoUploadStatus(m.photoUrl);
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  const [retrying, setRetrying] = useState(false);
+
+  const isLost = Boolean(m.photoUrl && isPendingPhotoToken(m.photoUrl) && !uploadEntry);
+  const isFailed = uploadEntry?.status === "error" || isLost;
+
+  useEffect(() => {
+    if (isHighlighted && rowRef.current) {
+      rowRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [isHighlighted]);
+
+  const handleRetry = async () => {
+    if (!m.photoUrl) return;
+    setRetrying(true);
+    try {
+      await retryBackgroundPhotoUpload(m.photoUrl);
+    } catch {
+      onRetryFailed(
+        "Retry didn't succeed. Please check your connection, try again, or replace this photo."
+      );
+    } finally {
+      setRetrying(false);
+    }
+  };
+
+  return (
+    <div
+      ref={rowRef}
+      className={`flex items-center justify-between gap-3 p-3 bg-white rounded-2xl transition-all ${
+        isFailed
+          ? "border-2 border-red-500 ring-2 ring-red-100"
+          : isHighlighted
+            ? "border-2 border-[#B08D57] ring-2 ring-[#B08D57]/30"
+            : "border border-[#E8E8E8]"
+      }`}
+    >
+      <div className="flex items-center gap-3 min-w-0 flex-1">
+        <VipPhotoAvatar
+          photoUrl={m.photoUrl}
+          name={m.name}
+          onRetryFailed={onRetryFailed}
+        />
+
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-sm font-semibold text-[#1A1A1A] truncate">
+              {m.name}
+            </span>
+            {m.mustCapture && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FAF7F2] border border-[#E8DFD3] text-[10px] font-semibold uppercase tracking-wider text-[#8C7043] shrink-0">
+                <Star className="w-2.5 h-2.5 fill-[#B08D57] text-[#B08D57]" />
+                <span>Must Capture</span>
+              </span>
+            )}
+          </div>
+          <div className="text-xs text-[#5F5F5F]">{m.relationship}</div>
+
+          {isFailed && (
+            <p className="text-[11px] font-medium text-red-700 leading-snug pt-0.5">
+              {isLost
+                ? "This photo needs to be added again."
+                : toPlainPhotoFailureReason(uploadEntry)}
+            </p>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px]">
+            {isFailed && !isLost && (
+              <>
+                <button
+                  type="button"
+                  disabled={retrying}
+                  onClick={() => void handleRetry()}
+                  className="inline-flex items-center gap-1 text-red-700 hover:text-red-900 font-semibold cursor-pointer disabled:opacity-60"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>{retrying ? "Retrying…" : "Try again"}</span>
+                </button>
+                <span aria-hidden="true" className="text-[#CCCCCC]">
+                  ·
+                </span>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={onReplacePhoto}
+              className="inline-flex items-center gap-1 text-[#8C7043] hover:text-[#1A1A1A] font-medium cursor-pointer"
+            >
+              <Camera className="w-3 h-3" />
+              <span>
+                {isFailed ? "Replace" : m.photoUrl ? "Change photo" : "Add photo"}
+              </span>
+            </button>
+            {m.photoUrl && (
+              <>
+                <span aria-hidden="true" className="text-[#CCCCCC]">
+                  ·
+                </span>
+                <button
+                  type="button"
+                  onClick={onRemovePhoto}
+                  className="text-[#7A756D] hover:text-red-700 cursor-pointer"
+                >
+                  Remove
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <button
+        type="button"
+        onClick={onRemoveMember}
+        className="min-w-[40px] min-h-[40px] flex items-center justify-center text-[#7A756D] hover:text-[#1A1A1A] rounded-xl hover:bg-[#FAF8F5] cursor-pointer shrink-0"
+        aria-label={`Remove ${m.name}`}
+      >
+        <X className="w-4 h-4" />
+      </button>
+    </div>
+  );
+};
+
 const TreePhotoCard: React.FC<{
   photo: SideFamilyPhoto;
   index: number;
   title: string;
+  isHighlighted?: boolean;
   onToggleMustCapture: (id: string) => void;
   onRemove: (id: string) => void;
+  onReplace: (id: string) => void;
+  onRetryFailed: (message: string) => void;
   onCaptionChange: (id: string, caption: string) => void;
 }> = ({
   photo,
   index,
   title,
+  isHighlighted = false,
   onToggleMustCapture,
   onRemove,
+  onReplace,
+  onRetryFailed,
   onCaptionChange,
 }) => {
   const uploadEntry = usePhotoUploadStatus(photo.url);
   const previewSrc = getPhotoPreviewSrc(photo.url);
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const [retrying, setRetrying] = useState(false);
+
+  const isLost = isPendingPhotoToken(photo.url) && !uploadEntry;
+  const isFailed = uploadEntry?.status === "error" || isLost;
+
+  useEffect(() => {
+    if (isHighlighted && cardRef.current) {
+      cardRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [isHighlighted]);
+
   const isRenderable =
     Boolean(previewSrc) &&
     (previewSrc!.startsWith("blob:") ||
@@ -464,8 +662,30 @@ const TreePhotoCard: React.FC<{
       previewSrc!.startsWith("https://") ||
       previewSrc!.startsWith("data:image/"));
 
+  const handleRetry = async () => {
+    setRetrying(true);
+    try {
+      await retryBackgroundPhotoUpload(photo.url);
+    } catch {
+      onRetryFailed(
+        "Retry didn't succeed. Please check your connection, try again, or replace this photo."
+      );
+    } finally {
+      setRetrying(false);
+    }
+  };
+
   return (
-    <div className="bg-white border border-[#E8E8E8] rounded-xl overflow-hidden flex flex-col">
+    <div
+      ref={cardRef}
+      className={`bg-white rounded-xl overflow-hidden flex flex-col transition-all ${
+        isFailed
+          ? "border-2 border-red-500 ring-2 ring-red-200"
+          : isHighlighted
+            ? "border-2 border-[#B08D57] ring-2 ring-[#B08D57]/35"
+            : "border border-[#E8E8E8]"
+      }`}
+    >
       <div className="relative aspect-4/3 bg-[#F5F2ED]">
         {isRenderable ? (
           <img
@@ -537,21 +757,41 @@ const TreePhotoCard: React.FC<{
           </div>
         )}
 
-        {uploadEntry?.status === "error" && (
-          <div className="absolute inset-x-0 bottom-0 bg-red-950/85 text-white px-2.5 py-2 flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium truncate">
-              {uploadEntry.error || "Upload failed"}
+        {isFailed && (
+          <div className="absolute inset-0 bg-red-950/85 text-white p-2.5 flex flex-col items-center justify-center gap-1.5 text-center">
+            <span className="text-[11px] font-medium leading-tight line-clamp-2">
+              {isLost
+                ? "This photo needs to be added again."
+                : toPlainPhotoFailureReason(uploadEntry)}
             </span>
-            <button
-              type="button"
-              onClick={() => {
-                void retryBackgroundPhotoUpload(photo.url).catch(() => {});
-              }}
-              className="px-2.5 py-1 rounded-md bg-white text-[#1A1A1A] text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
-            >
-              <RotateCcw className="w-3 h-3" />
-              <span>Retry</span>
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-1">
+              {!isLost && (
+                <button
+                  type="button"
+                  disabled={retrying}
+                  onClick={() => void handleRetry()}
+                  className="px-2.5 py-1 rounded-md bg-white text-[#1A1A1A] text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-60"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>{retrying ? "Retrying…" : "Try again"}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onReplace(photo.id)}
+                className="px-2.5 py-1 rounded-md bg-[#FAF8F5] text-[#1A1A1A] text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+              >
+                <Upload className="w-3 h-3" />
+                <span>Replace</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onRemove(photo.id)}
+                className="px-2 py-1 rounded-md bg-red-600 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
+              >
+                Remove
+              </button>
+            </div>
           </div>
         )}
       </div>
@@ -585,6 +825,7 @@ interface FamilySideSectionProps {
   onAddMember: (member: FamilyMember) => void;
   onUpdateMember: (id: string, patch: Partial<FamilyMember>) => void;
   onRemoveMember: (id: string) => void;
+  focusTarget?: FamilyTreeFocusTarget | null;
 }
 
 const FamilySideSection: React.FC<FamilySideSectionProps> = ({
@@ -602,9 +843,20 @@ const FamilySideSection: React.FC<FamilySideSectionProps> = ({
   onAddMember,
   onUpdateMember,
   onRemoveMember,
+  focusTarget = null,
 }) => {
   const [activeTab, setActiveTab] = useState<SideTabKey>("vip");
   const [isAddFormOpen, setIsAddFormOpen] = useState(true);
+  const idbUnavailable = usePhotoIndexedDbUnavailable();
+
+  useEffect(() => {
+    if (!focusTarget) return;
+    if (focusTarget.kind === "q10_side_photo") {
+      setActiveTab("tree");
+    } else if (focusTarget.kind === "q10_vip") {
+      setActiveTab("vip");
+    }
+  }, [focusTarget?.kind, focusTarget?.memberId, focusTarget?.photoId, focusTarget?.nonce]);
 
   // Add Important Person form state
   const [vipName, setVipName] = useState("");
@@ -622,6 +874,8 @@ const FamilySideSection: React.FC<FamilySideSectionProps> = ({
 
   // Upload Tree state
   const treeFileInputRef = useRef<HTMLInputElement | null>(null);
+  const replaceTreePhotoInputRef = useRef<HTMLInputElement | null>(null);
+  const [replacingTreePhotoId, setReplacingTreePhotoId] = useState<string | null>(null);
   const [treeProcessing, setTreeProcessing] = useState(false);
   const [treeError, setTreeError] = useState<string | null>(null);
   const [treeDragOver, setTreeDragOver] = useState(false);
@@ -629,6 +883,14 @@ const FamilySideSection: React.FC<FamilySideSectionProps> = ({
   latestPhotosRef.current = photos;
 
   const vipUploadEntry = usePhotoUploadStatus(vipPhotoUrl);
+
+  const logRejectedFile = (category: string, reasonCode: string) => {
+    void logSubmissionError({
+      step: `photo_reject_${category}`,
+      error: { code: reasonCode, message: reasonCode },
+      photoCount: members.filter((m) => Boolean(m.photoUrl)).length + photos.length,
+    });
+  };
 
   const resetVipForm = () => {
     setVipName("");
@@ -640,19 +902,23 @@ const FamilySideSection: React.FC<FamilySideSectionProps> = ({
   };
 
   const processVipPhotoFile = async (fileList: FileList | File[]) => {
-    const file = Array.from(fileList).find((f) => isSupportedPhotoFile(f) || f.size > 0);
+    const file = Array.from(fileList)[0];
     if (!file) return;
 
-    setVipPhotoError(null);
-    const check = validatePhotoFileBeforeCompression(file);
+    const check = validatePhotoFileWithDetails(file);
     if (!check.ok) {
       setVipPhotoError(check.message);
+      logRejectedFile(`${side}_vip`, check.reasonCode);
       return;
     }
 
+    setVipPhotoError(null);
     setVipPhotoProcessing(true);
     try {
       const storagePath = await startBackgroundPhotoUpload(file, `${side}_vip`);
+      if (vipPhotoUrl) {
+        removeBackgroundPhotoEntry(vipPhotoUrl);
+      }
       setVipPhotoUrl(storagePath);
     } catch (err) {
       setVipPhotoError(
@@ -701,22 +967,25 @@ const FamilySideSection: React.FC<FamilySideSectionProps> = ({
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
     const targetId = replacingMemberId;
-    const file = e.target.files
-      ? Array.from(e.target.files).find((f) => isSupportedPhotoFile(f) || f.size > 0)
-      : undefined;
+    const file = e.target.files?.[0];
     if (replacePhotoInputRef.current) replacePhotoInputRef.current.value = "";
     setReplacingMemberId(null);
     if (!targetId || !file) return;
 
-    setVipPhotoError(null);
-    const check = validatePhotoFileBeforeCompression(file);
+    const check = validatePhotoFileWithDetails(file);
     if (!check.ok) {
       setVipPhotoError(check.message);
+      logRejectedFile(`${side}_vip`, check.reasonCode);
       return;
     }
 
+    setVipPhotoError(null);
     try {
+      const oldMember = members.find((m) => m.id === targetId);
       const storagePath = await startBackgroundPhotoUpload(file, `${side}_vip`);
+      if (oldMember?.photoUrl) {
+        removeBackgroundPhotoEntry(oldMember.photoUrl);
+      }
       onUpdateMember(targetId, { photoUrl: storagePath });
     } catch (err) {
       setVipPhotoError(
@@ -725,22 +994,54 @@ const FamilySideSection: React.FC<FamilySideSectionProps> = ({
     }
   };
 
-  const processTreeFiles = async (fileList: FileList | File[]) => {
-    const candidateFiles = Array.from(fileList).filter(
-      (f) => isSupportedPhotoFile(f) || f.size > 0
+  const handleTriggerReplaceTreePhoto = (photoId: string) => {
+    setReplacingTreePhotoId(photoId);
+    replaceTreePhotoInputRef.current?.click();
+  };
+
+  const handleTreePhotoReplaceSelect = (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const targetId = replacingTreePhotoId;
+    const file = e.target.files?.[0];
+    if (replaceTreePhotoInputRef.current) replaceTreePhotoInputRef.current.value = "";
+    setReplacingTreePhotoId(null);
+    if (!targetId || !file) return;
+
+    const check = validatePhotoFileWithDetails(file);
+    if (!check.ok) {
+      setTreeError(check.message);
+      logRejectedFile(`${side}_family`, check.reasonCode);
+      return;
+    }
+
+    const oldPhoto = latestPhotosRef.current.find((p) => p.id === targetId);
+    const newToken = startBackgroundPhotoUpload(file, `${side}_family`);
+    if (oldPhoto?.url) {
+      removeBackgroundPhotoEntry(oldPhoto.url);
+    }
+    onPhotosChange(
+      latestPhotosRef.current.map((p) =>
+        p.id === targetId ? { ...p, url: newToken } : p
+      )
     );
+    setTreeError(null);
+  };
+
+  const processTreeFiles = async (fileList: FileList | File[]) => {
+    const candidateFiles = Array.from(fileList);
     if (candidateFiles.length === 0) return;
 
-    setTreeError(null);
     const remainingSlots = Math.max(0, MAX_PHOTOS_PER_SIDE - latestPhotosRef.current.length);
     if (remainingSlots === 0) return;
 
     const validSizedFiles: File[] = [];
     let firstError: string | null = null;
     for (const file of candidateFiles) {
-      const check = validatePhotoFileBeforeCompression(file);
+      const check = validatePhotoFileWithDetails(file);
       if (!check.ok) {
         if (!firstError) firstError = check.message;
+        logRejectedFile(`${side}_family`, check.reasonCode);
         continue;
       }
       validSizedFiles.push(file);
@@ -1203,74 +1504,29 @@ const FamilySideSection: React.FC<FamilySideSectionProps> = ({
               </div>
               <div className="space-y-2">
                 {members.map((m) => (
-                  <div
+                  <VipMemberRow
                     key={m.id}
-                    className="flex items-center justify-between gap-3 p-3 bg-white border border-[#E8E8E8] rounded-2xl"
-                  >
-                    <div className="flex items-center gap-3 min-w-0 flex-1">
-                      <VipPhotoAvatar photoUrl={m.photoUrl} name={m.name} />
-
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-sm font-semibold text-[#1A1A1A] truncate">
-                            {m.name}
-                          </span>
-                          {m.mustCapture && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FAF7F2] border border-[#E8DFD3] text-[10px] font-semibold uppercase tracking-wider text-[#8C7043] shrink-0">
-                              <Star className="w-2.5 h-2.5 fill-[#B08D57] text-[#B08D57]" />
-                              <span>Must Capture</span>
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-xs text-[#5F5F5F]">
-                          {m.relationship}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px]">
-                          <button
-                            type="button"
-                            onClick={() => handleTriggerReplaceMemberPhoto(m.id)}
-                            className="inline-flex items-center gap-1 text-[#8C7043] hover:text-[#1A1A1A] font-medium cursor-pointer"
-                          >
-                            <Camera className="w-3 h-3" />
-                            <span>{m.photoUrl ? "Change photo" : "Add photo"}</span>
-                          </button>
-                          {m.photoUrl && (
-                            <>
-                              <span aria-hidden="true" className="text-[#CCCCCC]">
-                                ·
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (m.photoUrl) {
-                                    removeBackgroundPhotoEntry(m.photoUrl);
-                                  }
-                                  onUpdateMember(m.id, { photoUrl: undefined });
-                                }}
-                                className="text-[#7A756D] hover:text-red-700 cursor-pointer"
-                              >
-                                Remove photo
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (m.photoUrl) {
-                          removeBackgroundPhotoEntry(m.photoUrl);
-                        }
-                        onRemoveMember(m.id);
-                      }}
-                      className="min-w-[40px] min-h-[40px] flex items-center justify-center text-[#7A756D] hover:text-[#1A1A1A] rounded-xl hover:bg-[#FAF8F5] cursor-pointer shrink-0"
-                      aria-label={`Remove ${m.name}`}
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
+                    member={m}
+                    isHighlighted={Boolean(
+                      focusTarget?.kind === "q10_vip" &&
+                        focusTarget.memberId === m.id &&
+                        focusTarget.nonce
+                    )}
+                    onReplacePhoto={() => handleTriggerReplaceMemberPhoto(m.id)}
+                    onRemovePhoto={() => {
+                      if (m.photoUrl) {
+                        removeBackgroundPhotoEntry(m.photoUrl);
+                      }
+                      onUpdateMember(m.id, { photoUrl: undefined });
+                    }}
+                    onRemoveMember={() => {
+                      if (m.photoUrl) {
+                        removeBackgroundPhotoEntry(m.photoUrl);
+                      }
+                      onRemoveMember(m.id);
+                    }}
+                    onRetryFailed={(msg) => setVipPhotoError(msg)}
+                  />
                 ))}
               </div>
             </div>
@@ -1355,6 +1611,21 @@ const FamilySideSection: React.FC<FamilySideSectionProps> = ({
             </div>
           )}
 
+          {/* Hidden replace input for tree photos */}
+          <input
+            ref={replaceTreePhotoInputRef}
+            type="file"
+            accept="image/*,.heic,.heif"
+            onChange={handleTreePhotoReplaceSelect}
+            className="hidden"
+          />
+
+          {idbUnavailable && photos.some((p) => isPendingPhotoToken(p.url)) && (
+            <div className="px-3.5 py-2 rounded-xl border border-[#E8DFD3] bg-[#FAF8F5] text-xs text-[#5C492A]">
+              Please keep this page open until your photos finish uploading.
+            </div>
+          )}
+
           {photos.length > 0 && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               {photos.map((photo, idx) => (
@@ -1363,8 +1634,15 @@ const FamilySideSection: React.FC<FamilySideSectionProps> = ({
                   photo={photo}
                   index={idx}
                   title={title}
+                  isHighlighted={Boolean(
+                    focusTarget?.kind === "q10_side_photo" &&
+                      focusTarget.photoId === photo.id &&
+                      focusTarget.nonce
+                  )}
                   onToggleMustCapture={handleTogglePhotoMustCapture}
                   onRemove={handleRemovePhoto}
+                  onReplace={handleTriggerReplaceTreePhoto}
+                  onRetryFailed={(msg) => setTreeError(msg)}
                   onCaptionChange={handleCaptionChange}
                 />
               ))}

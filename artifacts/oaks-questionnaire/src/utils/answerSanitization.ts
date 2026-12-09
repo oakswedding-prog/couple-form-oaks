@@ -10,8 +10,9 @@ import { sanitizeWardrobe } from "./wardrobe.ts";
 
 export function createInitialAnswers(): QuestionnaireAnswers {
   return {
-    // New drafts get the current minimums; older drafts keep their saved version (or no stamp).
+    // New drafts get the current minimums & photo send gate; older drafts keep their saved flags.
     requirementsVersion: CURRENT_REQUIREMENTS_VERSION,
+    photoSendGate: true,
     partner1: "",
     partner2: "",
     weddingDate: "",
@@ -339,6 +340,7 @@ export function sanitizeAnswers(raw: any): QuestionnaireAnswers {
     ...(typeof raw.requirementsVersion === "number"
       ? { requirementsVersion: raw.requirementsVersion }
       : {}),
+    ...(raw.photoSendGate === true ? { photoSendGate: true } : {}),
     ...(raw.fillMode === "separate" || raw.fillMode === "together"
       ? { fillMode: raw.fillMode }
       : {}),
