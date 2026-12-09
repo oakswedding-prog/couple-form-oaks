@@ -31,6 +31,7 @@ import {
   checkWardrobeSide,
   isRequirementPhotoCountable,
 } from "./requirements.ts";
+import { createInitialAnswers, sanitizeAnswers } from "./answerSanitization.ts";
 import { normalizeWebUrl } from "./webLinks.ts";
 
 function baseAnswers(
@@ -283,5 +284,104 @@ describe("New mandatory minimums (new drafts only)", () => {
     assert.match(summary!, /Leo's wardrobe:.*outfit photos/);
     assert.match(summary!, /shared references:/);
     assert.match(summary!, /shared decor:.*Wedding/);
+  });
+
+  test("brand-new drafts start at version 3 and enforce current requirements", () => {
+    const fresh = createInitialAnswers();
+    const fallback = sanitizeAnswers(null);
+    assert.equal(fresh.requirementsVersion, CURRENT_REQUIREMENTS_VERSION);
+    assert.equal(fallback.requirementsVersion, CURRENT_REQUIREMENTS_VERSION);
+    assert.equal(usesNewRequirements(fresh), true);
+    assert.equal(usesLatestRequirements(fresh), true);
+    assert.equal(validateQuestionStep(1, { ...fresh, q1_calls: { aCallsB: "Lee", bCallsA: "Mimi" } }).isComplete, false);
+  });
+
+  test("version 2 drafts keep version 2 rules after local restore, remote resume, and re-save", () => {
+    const savedV2 = {
+      ...baseAnswers(true, 2),
+      fillMode: "separate" as const,
+      couplePhotoUrl: "photos/couple.jpg",
+      q12_references: {
+        links: ["pinterest board note"],
+        images: ["photos/1.jpg", "photos/2.jpg", "photos/3.jpg"],
+        notes: "",
+      },
+      wardrobe: {
+        bride: {
+          notes: "Ivory saree",
+          links: ["designer reference"],
+          photos: ["photos/w1.jpg", "photos/w2.jpg", "photos/w3.jpg"],
+        },
+        groom: { notes: "", links: [], photos: [] },
+      },
+      decorEvents: [
+        {
+          id: "wedding",
+          name: "Wedding",
+          isLocked: true,
+          links: ["wedding board"],
+          images: ["photos/d1.jpg", "photos/d2.jpg", "photos/d3.jpg"],
+          notes: "",
+        },
+        {
+          id: "sangeet",
+          name: "Sangeet",
+          isLocked: false,
+          links: [],
+          images: [],
+          notes: "Optional in v2",
+        },
+      ],
+    };
+
+    // Local browser backup round-trip (localStorage JSON -> sanitizeAnswers)
+    const localRestored = sanitizeAnswers(JSON.parse(JSON.stringify(savedV2)));
+    assert.equal(localRestored.requirementsVersion, 2);
+    assert.equal(usesNewRequirements(localRestored), true);
+    assert.equal(usesLatestRequirements(localRestored), false);
+    assert.equal(validateQuestionStep(12, localRestored).isComplete, true);
+    assert.equal(
+      validateQuestionStepForContext(13, localRestored, "separate", "partnerA").isComplete,
+      true
+    );
+    assert.equal(validateQuestionStep(14, localRestored).isComplete, true);
+
+    // Remote draft resume + re-save round-trip
+    const remoteResumed = sanitizeAnswers({ ...localRestored, fillMode: "separate" });
+    assert.equal(remoteResumed.requirementsVersion, 2);
+    assert.equal(usesLatestRequirements(remoteResumed), false);
+    assert.equal(validateQuestionStep(14, remoteResumed).isComplete, true);
+  });
+
+  test("older unstamped drafts stay unstamped after local restore and remote resume", () => {
+    const legacy = {
+      ...baseAnswers(false),
+      q12_references: { links: [], images: [], notes: "Editorial film feel" },
+      wardrobe: {
+        bride: { notes: "Classic saree", links: [], photos: [] },
+        groom: { notes: "", links: [], photos: [] },
+      },
+      decorEvents: [
+        {
+          id: "wedding",
+          name: "Wedding",
+          isLocked: true,
+          links: [],
+          images: [],
+          notes: "Warm candles",
+        },
+      ],
+    };
+
+    const restored = sanitizeAnswers(JSON.parse(JSON.stringify(legacy)));
+    assert.equal(restored.requirementsVersion, undefined);
+    assert.equal(usesNewRequirements(restored), false);
+    assert.equal(usesLatestRequirements(restored), false);
+    assert.equal(validateQuestionStep(1, restored).isComplete, true);
+    assert.equal(validateQuestionStep(12, restored).isComplete, true);
+    assert.equal(validateQuestionStep(13, restored).isComplete, true);
+    assert.equal(validateQuestionStep(14, restored).isComplete, true);
+    // Q10 still requires 5 named people with photos per partner even on legacy drafts
+    assert.equal(validateQuestionStep(10, restored).isComplete, false);
   });
 });

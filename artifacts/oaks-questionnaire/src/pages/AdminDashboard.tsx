@@ -64,6 +64,13 @@ import {
   describeDraftPartnerStatus,
   getDraftLinkInactiveReason,
 } from "../utils/splitModeHelpers.ts";
+import {
+  DRAFT_MISSING_FILTER_OPTIONS,
+  countDraftsByMissingFilter,
+  describeMissingPartnersForFilter,
+  matchesDraftMissingFilter,
+  type DraftMissingFilter,
+} from "../utils/draftFilters.ts";
 import type { SubmissionNumberChange } from "../lib/submissionNumbering.ts";
 import { getSubmissionErrors } from "../lib/errorLogger.ts";
 import { isPrivatePreviewOrigin } from "../lib/coupleSession.ts";
@@ -215,6 +222,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Filters & Sorting
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [statusFilter, setStatusFilter] = useState<ExtendedStatusFilter>("all");
+  const [draftMissingFilter, setDraftMissingFilter] =
+    useState<DraftMissingFilter>("all");
   const [sortBy, setSortBy] = useState<"newest_submitted" | "wedding_soonest">(
     "newest_submitted"
   );
@@ -671,6 +680,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const completedDraftsCount = useMemo(
     () => drafts.filter((d) => d.mandatoryRemaining === 0).length,
     [drafts]
+  );
+
+  const draftFilterCounts = useMemo(
+    () => countDraftsByMissingFilter(drafts),
+    [drafts]
+  );
+
+  const filteredDrafts = useMemo(
+    () =>
+      drafts.filter((draft) =>
+        matchesDraftMissingFilter(draft, draftMissingFilter)
+      ),
+    [drafts, draftMissingFilter]
   );
 
   // Filtered & Sorted submissions (NEVER hides records missing sequenceNumber or status)
@@ -1351,8 +1373,76 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             )}
 
             {drafts.length > 0 && (
+              <div
+                className="bg-white border border-[#E5DDD2] rounded-2xl p-3 sm:p-4 space-y-2.5"
+                data-testid="draft-missing-filters"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#7A756D]">
+                    Filter by missing details
+                  </p>
+                  {draftMissingFilter !== "all" && (
+                    <button
+                      type="button"
+                      onClick={() => setDraftMissingFilter("all")}
+                      className="text-xs font-medium text-[#8C7043] hover:text-[#1A1A1A] cursor-pointer"
+                    >
+                      Clear filter
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {DRAFT_MISSING_FILTER_OPTIONS.map((option) => {
+                    const count = draftFilterCounts[option.value];
+                    const isActive = draftMissingFilter === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        onClick={() => setDraftMissingFilter(option.value)}
+                        aria-pressed={isActive}
+                        data-testid={`draft-filter-${option.value}`}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+                          isActive
+                            ? "bg-[#1A1A1A] text-white border-[#1A1A1A]"
+                            : "bg-[#FAF8F5] text-[#4A453E] border-[#E5DDD2] hover:bg-[#F2ECE1]"
+                        }`}
+                      >
+                        <span>{option.label}</span>
+                        <span
+                          className={`text-[11px] px-1.5 py-0.5 rounded-full ${
+                            isActive
+                              ? "bg-white/20 text-white"
+                              : "bg-white text-[#7A756D]"
+                          }`}
+                        >
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {drafts.length > 0 && filteredDrafts.length === 0 && (
+              <div className="bg-white border border-[#E5DDD2] rounded-2xl p-8 text-center space-y-2">
+                <p className="text-sm font-medium text-[#1A1A1A]">
+                  No unfinished drafts match this filter.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setDraftMissingFilter("all")}
+                  className="inline-flex items-center justify-center px-3.5 py-2 rounded-xl text-xs font-semibold text-[#1A1A1A] bg-[#FAF8F5] hover:bg-[#F2ECE1] border border-[#E5DDD2] cursor-pointer"
+                >
+                  Show all drafts
+                </button>
+              </div>
+            )}
+
+            {filteredDrafts.length > 0 && (
               <div className="space-y-3">
-                {drafts.map((draft) => {
+                {filteredDrafts.map((draft) => {
                   const isAllAnswered = draft.mandatoryRemaining === 0;
                   const coupleTitle =
                     draft.partner1 || draft.partner2
@@ -1367,6 +1457,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           )
                           .filter((summary): summary is string => Boolean(summary))
                       : [];
+                  const filterPartnerNote = describeMissingPartnersForFilter(
+                    draft,
+                    draftMissingFilter
+                  );
                   const inactiveReason = getDraftLinkInactiveReason(draft);
                   const isLockedOrExpired = inactiveReason !== null;
                   const expiryMs = getDraftExpiryMillis(draft);
@@ -1436,6 +1530,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             </span>
                           )}
                         </div>
+                        {filterPartnerNote && (
+                          <p
+                            className="text-xs font-semibold text-[#8C7043]"
+                            data-testid={`draft-filter-partner-note-${draft.id}`}
+                          >
+                            {filterPartnerNote}
+                          </p>
+                        )}
                         {missingPartSummaries.length > 0 && (
                           <div
                             className="space-y-1 text-xs font-medium text-[#7A5A12]"
