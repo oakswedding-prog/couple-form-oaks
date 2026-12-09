@@ -10,9 +10,9 @@ import { usesNewRequirements } from "../config/questionnaireRequirements.ts";
 import {
   checkCouplePhoto,
   checkReferences,
+  checkDecorEvents,
   checkVipSide,
   checkWardrobeSide,
-  checkWeddingDecor,
   combineChecks,
 } from "./requirements.ts";
 
@@ -220,7 +220,7 @@ export function validateQuestionStep(
     }
     case 14: {
       if (usesNewRequirements(answers)) {
-        const decor = checkWeddingDecor(answers);
+        const decor = checkDecorEvents(answers);
         return {
           isMandatory: true,
           isComplete: decor.complete,

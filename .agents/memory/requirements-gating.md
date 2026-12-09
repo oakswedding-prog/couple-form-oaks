@@ -2,11 +2,11 @@
 name: Requirements gating
 description: how new mandatory minimums are scoped
 ---
-New minimums apply only when answers.requirementsVersion>=2 (stamped on new drafts) unless APPLY_NEW_REQUIREMENTS_TO_EXISTING, except Question 10.
+The original minimums apply from requirementsVersion 2, while later behavior changes must use their own version gate. Version-2 drafts keep their former link, notes, and event rules; only new version-3 drafts get strict web-link validation, optional wardrobe notes, upload-status-aware photo counts, and requirements for every active decor event. APPLY_NEW_REQUIREMENTS_TO_EXISTING remains the explicit override.
 
-**Why:** user spec: existing submissions/drafts must keep old rules.
+**Why:** the user specified that existing drafts and sent submissions retain their prior behavior. A single “version 2 or newer” gate would silently change existing version-2 records.
 
-**How to apply:** gate other new validation with usesNewRequirements(answers). Local-restore paths must also restore fillMode/activePartner or header shows Together.
+**How to apply:** use `usesNewRequirements(answers)` for the original version-2 rules and a separate latest-version gate for later rule changes. Local-restore paths must also restore fillMode/activePartner or the header shows Together.
 
 Question 10 requires at least five named people per partner, with one photo and a relationship for each, including existing drafts.
 

@@ -33,6 +33,7 @@ import { DeleteSubmissionDialog } from "../components/DeleteSubmissionDialog.tsx
 import { DraftAnswersDialog } from "../components/DraftAnswersDialog.tsx";
 import {
   DraftRecord,
+  PartnerSlot,
   SubmissionDeliveryState,
   SubmissionErrorRecord,
   SubmissionRecord,
@@ -59,6 +60,7 @@ import {
   getDraftExpiryMillis,
 } from "../lib/drafts.ts";
 import {
+  buildMissingSummaryForPartner,
   describeDraftPartnerStatus,
   getDraftLinkInactiveReason,
 } from "../utils/splitModeHelpers.ts";
@@ -1357,6 +1359,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       ? `${draft.partner1 || "Partner 1"} & ${draft.partner2 || "Partner 2"}`
                       : "Unnamed couple";
                   const partnerStatusText = describeDraftPartnerStatus(draft);
+                  const missingPartSummaries =
+                    draft.fillMode === "separate"
+                      ? (["partnerA", "partnerB"] as PartnerSlot[])
+                          .map((slot) =>
+                            buildMissingSummaryForPartner(draft.answers, slot)
+                          )
+                          .filter((summary): summary is string => Boolean(summary))
+                      : [];
                   const inactiveReason = getDraftLinkInactiveReason(draft);
                   const isLockedOrExpired = inactiveReason !== null;
                   const expiryMs = getDraftExpiryMillis(draft);
@@ -1426,6 +1436,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             </span>
                           )}
                         </div>
+                        {missingPartSummaries.length > 0 && (
+                          <div
+                            className="space-y-1 text-xs font-medium text-[#7A5A12]"
+                            data-testid={`draft-missing-summary-${draft.id}`}
+                          >
+                            {missingPartSummaries.map((summary) => (
+                              <p key={summary}>{summary}</p>
+                            ))}
+                          </div>
+                        )}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2 shrink-0">

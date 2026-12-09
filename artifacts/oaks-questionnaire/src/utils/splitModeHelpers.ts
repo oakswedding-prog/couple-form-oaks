@@ -37,8 +37,15 @@ import {
   MIN_WARDROBE_LINKS,
   MIN_WARDROBE_PHOTOS,
   usesNewRequirements,
+  usesLatestRequirements,
 } from "../config/questionnaireRequirements.ts";
-import { checkCouplePhoto, checkVipSide, checkWardrobeSide } from "./requirements.ts";
+import {
+  checkCouplePhoto,
+  checkDecorEvents,
+  checkReferences,
+  checkVipSide,
+  checkWardrobeSide,
+} from "./requirements.ts";
 
 export function getEffectiveFillMode(
   source?: { fillMode?: FillMode } | null
@@ -573,16 +580,15 @@ export function buildMissingSummaryForPartner(
   const parts: string[] = [];
   let other = 0;
   const detailed = usesNewRequirements(answers);
+  const latest = usesLatestRequirements(answers);
   for (const step of missingSteps) {
-    if (detailed && step === 1 && answers.couplePhotoUrl?.trim()) {
-      other += 1;
-    } else if (detailed && step === 1) {
+    if (detailed && step === 1) {
       const nick =
         slot === "partnerA"
           ? answers.q1_calls?.aCallsB?.trim()
           : answers.q1_calls?.bCallsA?.trim();
       if (!nick) parts.push("nickname");
-      parts.push("couple photo");
+      if (!checkCouplePhoto(answers).complete) parts.push("shared couple photo");
     } else if (step === 10) {
       const g = getGroupedQ10People(answers.q10_people);
       const members = slot === "partnerA" ? g.bride.members : g.groom.members;
@@ -591,16 +597,34 @@ export function buildMissingSummaryForPartner(
       ).length;
       const need = Math.max(0, MIN_VIP_PER_SIDE - done);
       parts.push(`${need} more VIP ${need === 1 ? "person" : "people"} with photos`);
+    } else if (detailed && step === 12) {
+      const refs = checkReferences(answers);
+      if (refs.message) {
+        parts.push(
+          `shared references: ${refs.message.replace(/^Add /, "").replace(/ to continue$/, "")}`
+        );
+      }
     } else if (detailed && step === 13) {
-      const w = getGroupedWardrobe(answers);
-      const side = slot === "partnerA" ? w.bride : w.groom;
-      if (side.photos.length < MIN_WARDROBE_PHOTOS) parts.push("wardrobe photos");
-      if (side.links.length < MIN_WARDROBE_LINKS) parts.push("wardrobe link");
-      if (!side.notes.trim()) parts.push("wardrobe notes");
+      const wardrobe = checkWardrobeSide(answers, slot);
+      if (wardrobe.message) {
+        parts.push(
+          `${getPartnerDisplayName(answers, slot)}'s wardrobe: ${wardrobe.message
+            .replace(/^.*?: add /, "")
+            .replace(/ to continue$/, "")}`
+        );
+      }
+    } else if (detailed && step === 14) {
+      const decor = checkDecorEvents(answers);
+      if (decor.message) {
+        parts.push(
+          `shared decor: ${decor.message.replace(/ to continue$/, "")}`
+        );
+      }
     } else {
       other += 1;
     }
   }
+  if (latest && parts.length === 0 && other === 0) return null;
   if (other > 0) parts.push(`${other} other ${other === 1 ? "answer" : "answers"}`);
   return `Waiting for ${name}: ${parts.join(", ")}`;
 }

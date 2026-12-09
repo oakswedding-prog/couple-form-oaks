@@ -415,7 +415,29 @@ export function mergeSplitDecorEvent(
   return next;
 }
 
-/** The shared "Wedding" board (the only decor board with minimums). */
+/**
+ * Creates a shared view of all split events without mutating the saved list.
+ * When a new-requirements editor saves, both partners' references are retained
+ * together on the single shared event board.
+ */
+export function mergeAllSplitDecorEvents(
+  events: readonly DecorEventBoard[]
+): DecorEventBoard[] {
+  let merged = [...events];
+  const groups = Array.from(
+    new Set(events.map((event) => event.splitGroupId).filter(Boolean) as string[])
+  );
+
+  for (const groupId of groups) {
+    const firstHalf = merged.find((event) => event.splitGroupId === groupId);
+    if (!firstHalf) continue;
+    const baseName = firstHalf.name.replace(/^.*?'s\s+/, "").trim() || firstHalf.name;
+    merged = mergeSplitDecorEvent(merged, groupId, baseName);
+  }
+  return merged;
+}
+
+/** The shared Wedding board, retained for legacy callers. */
 export function getWeddingDecorEvent(
   answers:
     | Pick<QuestionnaireAnswers, "decorEvents" | "decorMoodBoard">

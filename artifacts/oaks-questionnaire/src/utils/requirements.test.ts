@@ -10,6 +10,7 @@ import type { FamilyMember, QuestionnaireAnswers } from "../types/questionnaire.
 import {
   CURRENT_REQUIREMENTS_VERSION,
   MIN_VIP_PER_SIDE,
+  usesLatestRequirements,
   usesNewRequirements,
 } from "../config/questionnaireRequirements.ts";
 import {
@@ -17,12 +18,27 @@ import {
   validateQuestionStepForContext,
 } from "./splitModeHelpers.ts";
 import { validateQuestionStep } from "./questionnaireValidation.ts";
-import { splitDecorEventBySide, mergeSplitDecorEvent } from "./decorEvents.ts";
-import { checkVipSide } from "./requirements.ts";
+import {
+  mergeAllSplitDecorEvents,
+  splitDecorEventBySide,
+  mergeSplitDecorEvent,
+} from "./decorEvents.ts";
+import {
+  checkCouplePhoto,
+  checkDecorEvents,
+  checkReferences,
+  checkVipSide,
+  checkWardrobeSide,
+  isRequirementPhotoCountable,
+} from "./requirements.ts";
+import { normalizeWebUrl } from "./webLinks.ts";
 
-function baseAnswers(stamped: boolean): QuestionnaireAnswers {
+function baseAnswers(
+  stamped: boolean,
+  version = CURRENT_REQUIREMENTS_VERSION
+): QuestionnaireAnswers {
   return {
-    ...(stamped ? { requirementsVersion: CURRENT_REQUIREMENTS_VERSION } : {}),
+    ...(stamped ? { requirementsVersion: version } : {}),
     partner1: "Maya",
     partner2: "Leo",
     q1_calls: { aCallsB: "Lee", bCallsA: "Mimi" },
@@ -60,6 +76,28 @@ describe("New mandatory minimums (new drafts only)", () => {
       validateQuestionStepForContext(1, a, "separate", "partnerA").isComplete,
       true
     );
+  });
+
+  test("version 2 drafts keep their existing requirements", () => {
+    const a = baseAnswers(true, 2);
+    assert.equal(usesNewRequirements(a), true);
+    assert.equal(usesLatestRequirements(a), false);
+    a.couplePhotoUrl = "photos/couple.jpg";
+    a.q12_references = { links: ["not validated in v2"], images: ["1", "2", "3"], notes: "" };
+    a.wardrobe = {
+      bride: { notes: "Outfit notes", links: ["legacy link"], photos: ["1", "2", "3"] },
+      groom: { notes: "", links: [], photos: [] },
+    };
+    a.decorEvents = a.decorEvents!.map((event) =>
+      event.id === "wedding"
+        ? { ...event, links: ["legacy link"], images: ["1", "2", "3"] }
+        : { ...event, notes: "Optional for v2" }
+    );
+    assert.equal(validateQuestionStep(1, a).isComplete, true);
+    assert.equal(validateQuestionStep(12, a).isComplete, true);
+    assert.equal(validateQuestionStepForContext(13, a, "separate", "partnerA").isComplete, true);
+    assert.equal(validateQuestionStepForContext(13, a, "separate", "partnerB").isComplete, false);
+    assert.equal(validateQuestionStep(14, a).isComplete, true);
   });
 
   test("Q1 needs the couple photo, and either partner adding it unlocks both", () => {
@@ -119,18 +157,30 @@ describe("New mandatory minimums (new drafts only)", () => {
     assert.equal(checkVipSide(a, "partnerA").complete, false);
   });
 
-  test("Q12 needs 1 link and 3 photos", () => {
+  test("Q12 needs one actual web link and 3 photos", () => {
     const a = baseAnswers(true);
-    a.q12_references = { links: ["https://pin.it/x"], images: ["a", "b"], notes: "" };
+    a.q12_references = { links: ["not a link"], images: ["a", "b", "c"], notes: "" };
     assert.equal(validateQuestionStep(12, a).isComplete, false);
-    a.q12_references = { links: ["https://pin.it/x"], images: ["a", "b", "c"], notes: "" };
+    a.q12_references.links = ["pin.it/x"];
     assert.equal(validateQuestionStep(12, a).isComplete, true);
+    assert.equal(
+      validateQuestionStepForContext(12, a, "separate", "partnerA").isComplete,
+      true
+    );
+    assert.equal(
+      validateQuestionStepForContext(12, a, "separate", "partnerB").isComplete,
+      true
+    );
+    assert.equal(normalizeWebUrl("pin.it/x"), "https://pin.it/x");
+    assert.equal(normalizeWebUrl("pinterest.com/pin/abc"), "https://pinterest.com/pin/abc");
+    assert.equal(normalizeWebUrl("plain words"), null);
+    assert.equal(normalizeWebUrl("javascript:alert(1)"), null);
   });
 
-  test("Q13 wardrobe: own tab only in Separate mode, both in Together", () => {
+  test("Q13 wardrobe: notes are optional in v3; own tab only in Separate, both in Together", () => {
     const a = baseAnswers(true);
     a.wardrobe = {
-      bride: { notes: "Ivory saree", links: ["https://x.y"], photos: ["1", "2", "3"] },
+      bride: { notes: "", links: ["https://x.y"], photos: ["1", "2", "3"] },
       groom: { notes: "", links: [], photos: [] },
     } as QuestionnaireAnswers["wardrobe"];
     assert.equal(
@@ -142,9 +192,10 @@ describe("New mandatory minimums (new drafts only)", () => {
       false
     );
     assert.equal(validateQuestionStep(13, a).isComplete, false);
+    assert.equal(checkWardrobeSide(a, "partnerA").complete, true);
   });
 
-  test("Q14: only the Wedding event is required, other events never block", () => {
+  test("Q14 v3: every active event is required and shared by both partners", () => {
     const a = baseAnswers(true);
     assert.equal(validateQuestionStep(14, a).isComplete, false);
     a.decorEvents = a.decorEvents!.map((ev) =>
@@ -152,11 +203,23 @@ describe("New mandatory minimums (new drafts only)", () => {
         ? { ...ev, links: ["https://x.y"], images: ["1", "2", "3"] }
         : ev
     );
+    assert.equal(validateQuestionStep(14, a).isComplete, false);
+    a.decorEvents = a.decorEvents!.map((ev) =>
+      ev.id === "sangeet"
+        ? { ...ev, links: ["https://x.y"], images: ["4", "5", "6"] }
+        : ev
+    );
     assert.equal(validateQuestionStep(14, a).isComplete, true);
+    assert.equal(
+      validateQuestionStepForContext(14, a, "separate", "partnerA").isComplete,
+      validateQuestionStepForContext(14, a, "separate", "partnerB").isComplete
+    );
+    const onlyWedding = { ...a, decorEvents: a.decorEvents!.filter((event) => event.id === "wedding") };
+    assert.equal(checkDecorEvents(onlyWedding).complete, true);
   });
 
-  test("Split Sangeet: split and merge keep content and never block", () => {
-    const a = baseAnswers(true);
+  test("Q14 v2: Wedding remains required; other events may be split and optional", () => {
+    const a = baseAnswers(true, 2);
     a.decorEvents = a.decorEvents!.map((ev) =>
       ev.id === "wedding"
         ? { ...ev, links: ["https://x.y"], images: ["1", "2", "3"] }
@@ -174,6 +237,40 @@ describe("New mandatory minimums (new drafts only)", () => {
     const merged = mergeSplitDecorEvent(split, "sangeet", "Sangeet");
     assert.equal(merged.find((e) => e.id === "sangeet")?.notes, "Marigolds");
     assert.equal(merged.length, 2);
+    const mergedAll = mergeAllSplitDecorEvents(split);
+    assert.equal(mergedAll.some((event) => event.splitGroupId), false);
+    assert.equal(mergedAll.find((event) => event.id === "sangeet")?.notes, "Marigolds");
+  });
+
+  test("new photo minimums count queued/uploading and uploaded items, not failed items", () => {
+    const a = baseAnswers(true);
+    a.q12_references = {
+      links: ["pin.it/mood"],
+      images: ["pending_photo:one", "pending_photo:two", "pending_photo:three"],
+      notes: "",
+    };
+    const status = (photo: string) =>
+      photo.endsWith(":three") ? "error" as const : "uploading" as const;
+    assert.equal(checkReferences(a, status).complete, false);
+    assert.equal(
+      isRequirementPhotoCountable("pending_photo:one", () => "uploading"),
+      true
+    );
+    assert.equal(
+      isRequirementPhotoCountable("pending_photo:one", () => "uploaded"),
+      true
+    );
+    assert.equal(
+      isRequirementPhotoCountable("pending_photo:one", () => "error"),
+      false
+    );
+    assert.equal(
+      isRequirementPhotoCountable("pending_photo:unknown", () => undefined),
+      false
+    );
+    a.q12_references.images[2] = "pending_photo:three";
+    assert.equal(checkReferences(a, () => "uploaded").complete, true);
+    assert.equal(checkCouplePhoto({ ...a, couplePhotoUrl: "pending_photo:couple" }, () => "error").complete, false);
   });
 
   test("Missing summary names the person and what is left", () => {
@@ -183,6 +280,8 @@ describe("New mandatory minimums (new drafts only)", () => {
     const summary = buildMissingSummaryForPartner(a, "partnerB");
     assert.ok(summary?.startsWith("Waiting for Leo:"));
     assert.match(summary!, /3 more VIP people with photos/);
-    assert.match(summary!, /wardrobe photos/);
+    assert.match(summary!, /Leo's wardrobe:.*outfit photos/);
+    assert.match(summary!, /shared references:/);
+    assert.match(summary!, /shared decor:.*Wedding/);
   });
 });

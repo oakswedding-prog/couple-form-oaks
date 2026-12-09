@@ -23,6 +23,11 @@ import {
   MIN_WARDROBE_LINKS,
   MIN_WARDROBE_PHOTOS,
 } from "../config/questionnaireRequirements.ts";
+import {
+  countRequirementPhotos,
+  countValidWebLinks,
+} from "../utils/requirements.ts";
+import { INVALID_WEB_LINK_MESSAGE, normalizeWebUrl } from "../utils/webLinks.ts";
 import { VoiceTextarea } from "./VoiceTextarea.tsx";
 import { ImageUploader } from "./ImageUploader.tsx";
 
@@ -41,6 +46,8 @@ interface WardrobeQuestionProps {
   activePartner?: PartnerSlot;
   /** New drafts: links + photos are required (minimums) and the partner's tab is locked in Separate mode. */
   requireMinimums?: boolean;
+  /** Version 3: link validation, upload-aware counts, and optional notes. */
+  updatedRequirements?: boolean;
 }
 
 export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
@@ -54,6 +61,7 @@ export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
   fillMode = "together",
   activePartner = "partnerA",
   requireMinimums = false,
+  updatedRequirements = false,
 }) => {
   const [activeTab, setActiveTab] = useState<WardrobeSideKey>(() =>
     splitModeEnabled && fillMode === "separate" && activePartner === "partnerB"
@@ -82,6 +90,9 @@ export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
     bride: "",
     groom: "",
   });
+  const [linkErrorBySide, setLinkErrorBySide] = useState<
+    Partial<Record<WardrobeSideKey, string>>
+  >({});
 
   const grouped = getGroupedWardrobe({
     wardrobe,
@@ -109,14 +120,23 @@ export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
   const handleAddLink = () => {
     const clean = activeLinkInput.trim();
     if (!clean) return;
+    const normalized = updatedRequirements ? normalizeWebUrl(clean) : clean;
+    if (!normalized) {
+      setLinkErrorBySide((prev) => ({
+        ...prev,
+        [activeTab]: INVALID_WEB_LINK_MESSAGE,
+      }));
+      return;
+    }
     updateActiveSide((curr) => ({
       ...curr,
-      links: [...curr.links, clean],
+      links: [...curr.links, normalized],
     }));
     setLinkDraftBySide((prev) => ({
       ...prev,
       [activeTab]: "",
     }));
+    setLinkErrorBySide((prev) => ({ ...prev, [activeTab]: undefined }));
   };
 
   const handleMoveLegacyToSide = (targetSide: WardrobeSideKey) => {
@@ -147,12 +167,32 @@ export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
     (activeTab === "bride" ? partner1 : partner2)?.trim() ||
     (activeTab === "bride" ? "Partner 1" : "Partner 2");
   const otherSideData = activeTab === "bride" ? currentBride : currentGroom;
-  const otherSideDone =
-    otherSideData.notes.trim().length > 0 &&
-    otherSideData.links.length >= MIN_WARDROBE_LINKS &&
-    otherSideData.photos.length >= MIN_WARDROBE_PHOTOS;
-  const brideHasAny = hasWardrobeSideContent(currentBride);
-  const groomHasAny = hasWardrobeSideContent(currentGroom);
+  const wardrobeSideIsComplete = (side: WardrobeSideData) =>
+    (updatedRequirements ? countValidWebLinks(side.links) : side.links.length) >=
+      MIN_WARDROBE_LINKS &&
+    (updatedRequirements
+      ? countRequirementPhotos(side.photos)
+      : side.photos.length) >= MIN_WARDROBE_PHOTOS &&
+    (updatedRequirements || Boolean(side.notes.trim()));
+  const otherSideDone = wardrobeSideIsComplete(otherSideData);
+  const brideHasAny = updatedRequirements
+    ? wardrobeSideIsComplete(currentBride)
+    : hasWardrobeSideContent(currentBride);
+  const groomHasAny = updatedRequirements
+    ? wardrobeSideIsComplete(currentGroom)
+    : hasWardrobeSideContent(currentGroom);
+  const activeLinkCount = updatedRequirements
+    ? countValidWebLinks(activeSideData.links)
+    : activeSideData.links.length;
+  const activePhotoCount = updatedRequirements
+    ? countRequirementPhotos(activeSideData.photos)
+    : activeSideData.photos.length;
+  const ownName = activePartner === "partnerA"
+    ? partner1?.trim() || "Partner 1"
+    : partner2?.trim() || "Partner 2";
+  const otherPartnerName = activePartner === "partnerA"
+    ? partner2?.trim() || "Partner 2"
+    : partner1?.trim() || "Partner 1";
 
   // Gentle non-blocking hint when one side has content and the other side is still empty
   const nonBlockingEmptyHint =
@@ -166,7 +206,11 @@ export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
     <div className="space-y-4">
       {/* Short helper line directly under the question description */}
       <p className="text-sm text-[#6B655D] leading-relaxed">
-        {requireMinimums && isSeparate
+        {updatedRequirements && isSeparate
+          ? `This is ${ownName}'s wardrobe. ${otherPartnerName} will add theirs.`
+          : updatedRequirements
+          ? "Add ideas for both of you. Tap a name to switch."
+          : requireMinimums && isSeparate
           ? "Add your own outfit notes, at least one inspiration link and at least three outfit photos. Your partner fills in their own tab."
           : requireMinimums
           ? "Both of you need outfit notes, at least one inspiration link and at least three outfit photos. Tap a name to switch."
@@ -281,6 +325,9 @@ export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
             {activeTab === "bride"
               ? `${bridePossessive} outfit details, colours, designers, or styling notes`
               : `${groomPossessive} outfit details, colours, designers, or styling notes`}
+            {updatedRequirements && (
+              <span className="ml-1 text-xs font-normal text-[#7A756D]">(optional)</span>
+            )}
           </label>
           <VoiceTextarea
             id={`q13-wardrobe-notes-${activeTab}`}
@@ -314,7 +361,7 @@ export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
           <div className="flex flex-col sm:flex-row gap-2">
             <input
               id={`q13-wardrobe-link-${activeTab}`}
-              type="url"
+              type={updatedRequirements ? "text" : "url"}
               value={activeLinkInput}
               onChange={(e) => {
                 const nextVal = e.target.value;
@@ -322,6 +369,9 @@ export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
                   ...prev,
                   [activeTab]: nextVal,
                 }));
+                if (linkErrorBySide[activeTab]) {
+                  setLinkErrorBySide((prev) => ({ ...prev, [activeTab]: undefined }));
+                }
               }}
               placeholder="https://pinterest.com/..."
               className="w-full sm:flex-1 min-w-0 px-4 py-3 text-[16px] sm:text-[18px] bg-white border border-[#E8E8E8] rounded-xl focus:outline-hidden focus:border-[#1A1A1A] min-h-[48px]"
@@ -340,6 +390,12 @@ export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
               + Add link
             </button>
           </div>
+          {requireMinimums && (
+            <p className="text-xs font-medium text-[#8C7043]" data-testid={`wardrobe-progress-${activeTab}`}>
+              {Math.min(activeLinkCount, MIN_WARDROBE_LINKS)} of {MIN_WARDROBE_LINKS} link ·{" "}
+              {Math.min(activePhotoCount, MIN_WARDROBE_PHOTOS)} of {MIN_WARDROBE_PHOTOS} photos
+            </p>
+          )}
 
           <p
             className={`text-xs sm:text-[13px] leading-relaxed pt-0.5 transition-colors ${
@@ -353,6 +409,11 @@ export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
             save it — simply entering it in the box will not add it to your
             response.
           </p>
+          {linkErrorBySide[activeTab] && (
+            <p className="text-xs text-red-700" role="alert">
+              {linkErrorBySide[activeTab]}
+            </p>
+          )}
 
           {activeSideData.links.length > 0 && (
             <div className="flex flex-wrap gap-2 pt-2">
@@ -388,7 +449,7 @@ export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
             Upload outfit photos, sketches, or styling references{" "}
             {requireMinimums
               ? `(required · at least ${MIN_WARDROBE_PHOTOS} photos · ${Math.min(
-                  activeSideData.photos.length,
+                  activePhotoCount,
                   MIN_WARDROBE_PHOTOS
                 )} of ${MIN_WARDROBE_PHOTOS} added)`
               : "(optional)"}

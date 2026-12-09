@@ -75,6 +75,8 @@ import { findMoodboardSourceConflicts } from "../moodboard/corrections.ts";
 import { saveMoodboardDerivedText, subscribeMoodboardEditState } from "../moodboard/store.ts";
 import { getGroupedWardrobe, getWardrobePhotoEvents } from "../utils/wardrobe.ts";
 import { getGroupedDecorEvents } from "../utils/decorEvents.ts";
+import { usesLatestRequirements, usesNewRequirements } from "../config/questionnaireRequirements.ts";
+import { checkDecorEvent } from "../utils/requirements.ts";
 import {
   LightboxModal,
   LightboxImage,
@@ -1438,6 +1440,11 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
                       </div>
                     </div>
                   )}
+                  {!ans.couplePhotoUrl && usesNewRequirements(ans) && (
+                    <p className="text-xs font-medium text-amber-800">
+                      No couple photo was saved.
+                    </p>
+                  )}
                 </div>
               }
             />
@@ -2011,51 +2018,75 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
               question="Do you have a wedding decor mood board or any visual references for your celebration?"
               content={(() => {
                 const groupedDecorData = groupedDecor!;
-                if (!groupedDecorData.hasAnyContent) {
+                const showAllEvents = usesLatestRequirements(ans);
+                if (!groupedDecorData.hasAnyContent && !showAllEvents) {
                   return <NotAnswered />;
                 }
+                const eventsToShow = showAllEvents
+                  ? groupedDecorData.events
+                  : groupedDecorData.populatedEvents;
 
                 return (
                   <div className="space-y-4">
-                    {groupedDecorData.populatedEvents.map((ev) => (
-                      <div
-                        key={ev.id}
-                        className="p-4 rounded-xl bg-[#FAFAFA] border border-[#E8E8E8] space-y-3"
-                      >
-                        <h4 className="text-xs font-semibold text-[#8C7043]">
-                          {ev.name}
-                        </h4>
+                    {eventsToShow.map((ev) => {
+                      const requirement = showAllEvents ? checkDecorEvent(ev) : null;
+                      const requirementMissing = requirement?.message
+                        ?.replace(`${ev.name}: `, "")
+                        .replace(/ to continue$/, "");
+                      return (
+                        <div
+                          key={ev.id}
+                          className="p-4 rounded-xl bg-[#FAFAFA] border border-[#E8E8E8] space-y-3"
+                        >
+                          <h4 className="text-xs font-semibold text-[#8C7043]">
+                            {ev.name}
+                          </h4>
+                          {requirement && (
+                            <p
+                              className={`text-xs font-medium ${requirement.complete ? "text-emerald-700" : "text-amber-800"}`}
+                            >
+                              {requirement.complete
+                                ? "Required links and photos are complete."
+                                : `Missing: ${requirementMissing || "required event details"}`}
+                            </p>
+                          )}
 
-                        {ev.notes.trim() ? (
-                          <TextAnswer text={ev.notes} />
-                        ) : !ev.links.length && !ev.images.length ? (
-                          <NotAnswered />
-                        ) : null}
+                          {ev.notes.trim() ? (
+                            <TextAnswer text={ev.notes} />
+                          ) : !ev.links.length && !ev.images.length && !showAllEvents ? (
+                            <NotAnswered />
+                          ) : null}
 
-                        {ev.links.length > 0 && (
-                          <ReferenceLinksList links={ev.links} />
-                        )}
+                          {ev.links.length > 0 && (
+                            <ReferenceLinksList links={ev.links} />
+                          )}
 
-                        {ev.images.length > 0 && (
-                          <ThumbnailGallery
-                            images={ev.images}
-                            titlePrefix={`${ev.name} Decor`}
-                            categoryLabel={`${ev.name} Mood Board &amp; Colour References`}
-                            emptyLabel="No decor mood board images uploaded."
-                            onOpenImage={(idx) => {
-                              const list: LightboxImage[] = ev.images.map(
-                                (img, i) => ({
-                                  url: img,
-                                  title: `${ev.name} Decor Image ${i + 1}`,
-                                  subtitle: `Decor reference for ${p1} & ${p2}`,
-                                })
-                              );
-                              openLightbox(list, idx);
-                            }}
-                          />
-                        )}
-                      </div>
-                    ))}
+                          {ev.images.length > 0 && (
+                            <ThumbnailGallery
+                              images={ev.images}
+                              titlePrefix={`${ev.name} Decor`}
+                              categoryLabel={`${ev.name} Mood Board &amp; Colour References`}
+                              emptyLabel="No decor mood board images uploaded."
+                              onOpenImage={(idx) => {
+                                const list: LightboxImage[] = ev.images.map(
+                                  (img, i) => ({
+                                    url: img,
+                                    title: `${ev.name} Decor Image ${i + 1}`,
+                                    subtitle: `Decor reference for ${p1} & ${p2}`,
+                                  })
+                                );
+                                openLightbox(list, idx);
+                              }}
+                            />
+                          )}
+                          {showAllEvents && !ev.links.length && !ev.images.length && (
+                            <p className="text-xs text-[#7A756D]">
+                              No links or photos saved for this event yet.
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 );
               })()}

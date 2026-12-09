@@ -12,6 +12,7 @@ import {
   addDecorEventToList,
   hasDecorEventContent,
   isDuplicateDecorEventName,
+  mergeAllSplitDecorEvents,
   mergeSplitDecorEvent,
   splitDecorEventBySide,
   removeDecorEventFromList,
@@ -19,11 +20,17 @@ import {
   sanitizeDecorEvents,
 } from "../utils/decorEvents.ts";
 import {
-  MIN_DECOR_IMAGES,
-  MIN_DECOR_LINKS,
+  MIN_DECOR_LINKS_PER_EVENT,
+  MIN_DECOR_PHOTOS_PER_EVENT,
 } from "../config/questionnaireRequirements.ts";
 import { ImageUploader } from "./ImageUploader.tsx";
 import { VoiceTextarea } from "./VoiceTextarea.tsx";
+import {
+  countRequirementPhotos,
+  countValidWebLinks,
+  checkDecorEvent,
+} from "../utils/requirements.ts";
+import { INVALID_WEB_LINK_MESSAGE, normalizeWebUrl } from "../utils/webLinks.ts";
 
 interface DecorQuestionProps {
   decorEvents: QuestionnaireAnswers["decorEvents"];
@@ -34,8 +41,10 @@ interface DecorQuestionProps {
   partner2?: string;
   fillMode?: FillMode;
   activePartner?: PartnerSlot;
-  /** New drafts: Wedding event needs links + images; events can be split by side. */
+  /** Version 2+: link/photo requirements are enabled. */
   requireMinimums?: boolean;
+  /** Version 3: all event boards are shared and each active event is required. */
+  updatedRequirements?: boolean;
 }
 
 export const DecorQuestion: React.FC<DecorQuestionProps> = ({
@@ -48,12 +57,17 @@ export const DecorQuestion: React.FC<DecorQuestionProps> = ({
   fillMode = "together",
   activePartner = "partnerA",
   requireMinimums = false,
+  updatedRequirements = false,
 }) => {
-  const events = sanitizeDecorEvents(decorEvents, legacyDecorMoodBoard);
+  const sanitizedEvents = sanitizeDecorEvents(decorEvents, legacyDecorMoodBoard);
+  const events = updatedRequirements
+    ? mergeAllSplitDecorEvents(sanitizedEvents)
+    : sanitizedEvents;
   const [activeEventId, setActiveEventId] = useState<string>(
     () => events[0]?.id || "wedding"
   );
   const [linkDraftByEvent, setLinkDraftByEvent] = useState<Record<string, string>>({});
+  const [linkErrorByEvent, setLinkErrorByEvent] = useState<Record<string, string>>({});
 
   // Inline rename state for active editable event
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
@@ -204,14 +218,23 @@ export const DecorQuestion: React.FC<DecorQuestionProps> = ({
   const handleAddLink = () => {
     const clean = activeLinkInput.trim();
     if (!clean) return;
+    const normalized = updatedRequirements ? normalizeWebUrl(clean) : clean;
+    if (!normalized) {
+      setLinkErrorByEvent((prev) => ({
+        ...prev,
+        [currentActiveId]: INVALID_WEB_LINK_MESSAGE,
+      }));
+      return;
+    }
     updateActiveEvent((curr) => ({
       ...curr,
-      links: [...curr.links, clean],
+      links: [...curr.links, normalized],
     }));
     setLinkDraftByEvent((prev) => ({
       ...prev,
       [currentActiveId]: "",
     }));
+    setLinkErrorByEvent((prev) => ({ ...prev, [currentActiveId]: "" }));
   };
 
   const isSeparate = fillMode === "separate";
@@ -225,7 +248,8 @@ export const DecorQuestion: React.FC<DecorQuestionProps> = ({
     ? resolvedActiveEvent
     : undefined;
   const readOnlySplit = Boolean(
-    requireMinimums &&
+    !updatedRequirements &&
+      requireMinimums &&
       isSeparate &&
       activeSplit &&
       activeSplit.splitSide &&
@@ -260,8 +284,19 @@ export const DecorQuestion: React.FC<DecorQuestionProps> = ({
     }
   };
 
-  const wedLinks = resolvedActiveEvent?.links.length ?? 0;
-  const wedImages = resolvedActiveEvent?.images.length ?? 0;
+  const activeEventCheck = resolvedActiveEvent
+    ? checkDecorEvent(resolvedActiveEvent)
+    : null;
+  const activeLinks = resolvedActiveEvent
+    ? updatedRequirements
+      ? countValidWebLinks(resolvedActiveEvent.links)
+      : resolvedActiveEvent.links.length
+    : 0;
+  const activeImages = resolvedActiveEvent
+    ? updatedRequirements
+      ? countRequirementPhotos(resolvedActiveEvent.images)
+      : resolvedActiveEvent.images.length
+    : 0;
 
   const availableSuggestions = SUGGESTED_DECOR_EVENTS.filter(
     (suggestion) => !isDuplicateDecorEventName(suggestion, events)
@@ -284,7 +319,9 @@ export const DecorQuestion: React.FC<DecorQuestionProps> = ({
             const isActive = ev.id === currentActiveId;
             const isLocked = Boolean(ev.isLocked || ev.id === "wedding");
             const isEditing = editingEventId === ev.id;
-            const hasContent = hasDecorEventContent(ev);
+            const hasContent = updatedRequirements
+              ? checkDecorEvent(ev).complete
+              : hasDecorEventContent(ev);
 
             if (isEditing) {
               return (
@@ -457,20 +494,25 @@ export const DecorQuestion: React.FC<DecorQuestionProps> = ({
 
       {/* Short Helper Line Under the Switcher */}
       <p className="text-sm text-[#6B655D] leading-relaxed">
-        Add ideas for each function separately. Tap an event to switch, or add
-        another event with +.
+        {updatedRequirements
+          ? "Add at least one link and 3 photos for each event to continue."
+          : "Add ideas for each function separately. Tap an event to switch, or add another event with +."}
       </p>
 
-      {requireMinimums && activeIsWedding && (
-        <p className="text-xs font-medium text-[#8C7043]" data-testid="decor-wedding-progress">
-          The Wedding event is required: at least {MIN_DECOR_LINKS} link and{" "}
-          {MIN_DECOR_IMAGES} images ({Math.min(wedLinks, MIN_DECOR_LINKS)} of{" "}
-          {MIN_DECOR_LINKS} link · {Math.min(wedImages, MIN_DECOR_IMAGES)} of{" "}
-          {MIN_DECOR_IMAGES} images). Other events are optional.
+      {requireMinimums && (updatedRequirements || activeIsWedding) && (
+        <p className="text-xs font-medium text-[#8C7043]" data-testid="decor-event-progress">
+          {updatedRequirements
+            ? activeEventCheck?.progress
+            : `The Wedding event is required: at least ${MIN_DECOR_LINKS_PER_EVENT} link and ${MIN_DECOR_PHOTOS_PER_EVENT} images (${Math.min(activeLinks, MIN_DECOR_LINKS_PER_EVENT)} of ${MIN_DECOR_LINKS_PER_EVENT} link · ${Math.min(activeImages, MIN_DECOR_PHOTOS_PER_EVENT)} of ${MIN_DECOR_PHOTOS_PER_EVENT} images). Other events are optional.`}
+        </p>
+      )}
+      {updatedRequirements && resolvedActiveEvent && !activeIsWedding && (
+        <p className="text-xs text-[#6B655D]">
+          No {resolvedActiveEvent.name}? Remove this tab.
         </p>
       )}
 
-      {requireMinimums && resolvedActiveEvent && !activeIsWedding && !readOnlySplit && (
+      {requireMinimums && !updatedRequirements && resolvedActiveEvent && !activeIsWedding && !readOnlySplit && (
         <div
           role="group"
           aria-label="Shared or separate event"
@@ -523,14 +565,14 @@ export const DecorQuestion: React.FC<DecorQuestionProps> = ({
             >
               Pinterest boards or decor reference links for{" "}
               {resolvedActiveEvent.name}{" "}
-              {requireMinimums && activeIsWedding
-                ? `(required · at least ${MIN_DECOR_LINKS})`
+              {requireMinimums && (updatedRequirements || activeIsWedding)
+                ? `(required · at least ${MIN_DECOR_LINKS_PER_EVENT})`
                 : "(optional)"}
             </label>
             <div className="flex flex-col sm:flex-row gap-2">
               <input
                 id={`q14-decor-link-${resolvedActiveEvent.id}`}
-                type="url"
+                type={updatedRequirements ? "text" : "url"}
                 value={activeLinkInput}
                 onChange={(e) => {
                   const val = e.target.value;
@@ -538,6 +580,12 @@ export const DecorQuestion: React.FC<DecorQuestionProps> = ({
                     ...prev,
                     [currentActiveId]: val,
                   }));
+                  if (linkErrorByEvent[currentActiveId]) {
+                    setLinkErrorByEvent((prev) => ({
+                      ...prev,
+                      [currentActiveId]: "",
+                    }));
+                  }
                 }}
                 placeholder="https://pinterest.com/..."
                 className="w-full sm:flex-1 min-w-0 px-4 py-3 text-[16px] sm:text-[18px] bg-white border border-[#E8E8E8] rounded-xl focus:outline-hidden focus:border-[#1A1A1A] min-h-[48px]"
@@ -569,6 +617,11 @@ export const DecorQuestion: React.FC<DecorQuestionProps> = ({
               to save it — simply entering it in the box will not add it to your
               response.
             </p>
+            {linkErrorByEvent[currentActiveId] && (
+              <p className="text-xs text-red-700" role="alert">
+                {linkErrorByEvent[currentActiveId]}
+              </p>
+            )}
 
             {resolvedActiveEvent.links.length > 0 && (
               <div className="flex flex-wrap gap-2 pt-2">
@@ -603,8 +656,8 @@ export const DecorQuestion: React.FC<DecorQuestionProps> = ({
             <label className="block text-sm font-semibold text-[#1A1A1A]">
               Upload decor mood board images or colour palettes for{" "}
               {resolvedActiveEvent.name}{" "}
-              {requireMinimums && activeIsWedding
-                ? `(required · at least ${MIN_DECOR_IMAGES})`
+              {requireMinimums && (updatedRequirements || activeIsWedding)
+                ? `(required · at least ${MIN_DECOR_PHOTOS_PER_EVENT} photos · ${Math.min(activeImages, MIN_DECOR_PHOTOS_PER_EVENT)} of ${MIN_DECOR_PHOTOS_PER_EVENT} added)`
                 : "(optional)"}
             </label>
             <ImageUploader

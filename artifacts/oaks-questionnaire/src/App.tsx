@@ -58,7 +58,16 @@ import {
   subscribeOnlineDraft,
 } from "./lib/drafts.ts";
 import { isSplitModeEnabled, isPerPersonQuestion } from "./config/splitMode.ts";
-import { CURRENT_REQUIREMENTS_VERSION, usesNewRequirements } from "./config/questionnaireRequirements.ts";
+import {
+  CURRENT_REQUIREMENTS_VERSION,
+  usesLatestRequirements,
+  usesNewRequirements,
+} from "./config/questionnaireRequirements.ts";
+import {
+  countRequirementPhotos,
+  countValidWebLinks,
+} from "./utils/requirements.ts";
+import { INVALID_WEB_LINK_MESSAGE, normalizeWebUrl } from "./utils/webLinks.ts";
 import {
   buildPartnerProgressSnapshot,
   decorEventsToMap,
@@ -94,9 +103,11 @@ import { preloadHeicConverter } from "./utils/imageCompressor.ts";
 import {
   findMissingPhotoSlots,
   MissingPhotoSlot,
+  getPhotoUploadEntry,
   resetDraftUploadFolder,
   resumePendingUploadsFromIndexedDb,
   subscribePhotoUploadComplete,
+  subscribePhotoUploads,
 } from "./lib/photoUploadManager.ts";
 import {
   clearPendingPostSubmitState,
@@ -507,6 +518,8 @@ export default function App() {
 
   // Link input state for Q12
   const [newLinkInput, setNewLinkInput] = useState<string>("");
+  const [referenceLinkError, setReferenceLinkError] = useState<string | null>(null);
+  const [, setPhotoValidationRevision] = useState(0);
 
   // Refs for latest state inside debounced/flush callbacks
   const autoAdvanceTimerRef = useRef<any>(null);
@@ -528,6 +541,7 @@ export default function App() {
   const partnerProgressRef = useRef<PartnerProgressMap>(partnerProgress);
   partnerProgressRef.current = partnerProgress;
   const localFieldMetaRef = useRef<Record<string, FieldEditMeta>>({});
+  const photoValidationStatusRef = useRef("");
 
   // Silent anonymous login & HEIC converter preload for couples (non-admin routes)
   useEffect(() => {
@@ -929,6 +943,28 @@ export default function App() {
     return () => document.removeEventListener("visibilitychange", onVisibilityChange);
   }, [hasLoadedStorage, currentPath]);
 
+  // A failed upload must stop satisfying a new draft's photo minimum immediately.
+  useEffect(() => {
+    if (currentPath.startsWith("/admin")) return;
+    return subscribePhotoUploads(() => {
+      const currentAnswers = answersRef.current;
+      const photos = [
+        currentAnswers.couplePhotoUrl,
+        ...(currentAnswers.q12_references?.images || []),
+        ...(currentAnswers.wardrobe?.bride?.photos || []),
+        ...(currentAnswers.wardrobe?.groom?.photos || []),
+        ...(currentAnswers.decorEvents || []).flatMap((event) => event.images || []),
+      ].filter((photo): photo is string => Boolean(photo));
+      const nextStatus = photos
+        .map((photo) => `${photo}:${getPhotoUploadEntry(photo)?.status || "saved"}`)
+        .join("|");
+      if (nextStatus !== photoValidationStatusRef.current) {
+        photoValidationStatusRef.current = nextStatus;
+        setPhotoValidationRevision((revision) => revision + 1);
+      }
+    });
+  }, [currentPath]);
+
   // Whenever any background photo upload confirms in Firebase Storage while filling the form,
   // clear matching missing-photo slots and save the newly confirmed Storage path to the online draft.
   useEffect(() => {
@@ -1120,6 +1156,27 @@ export default function App() {
   };
 
   const activeFillMode: FillMode = splitModeEnabled ? fillMode : "together";
+
+  const addReferenceLink = () => {
+    const raw = newLinkInput.trim();
+    if (!raw) return;
+    const normalized = usesLatestRequirements(answers)
+      ? normalizeWebUrl(raw)
+      : raw;
+    if (!normalized) {
+      setReferenceLinkError(INVALID_WEB_LINK_MESSAGE);
+      return;
+    }
+    setAnswers((prev) => ({
+      ...prev,
+      q12_references: {
+        ...prev.q12_references,
+        links: [...prev.q12_references.links, normalized],
+      },
+    }));
+    setNewLinkInput("");
+    setReferenceLinkError(null);
+  };
 
   const handleNext = (bypassValidation = false) => {
     if (
@@ -2419,12 +2476,24 @@ export default function App() {
               <QuestionHeader
                 title="Are there any photographers, films, or Pinterest references you love?"
                 helper={
-                  usesNewRequirements(answers)
+                  usesLatestRequirements(answers)
+                    ? "Add at least one link and 3 photos to continue. Notes are optional."
+                    : usesNewRequirements(answers)
                     ? "Add at least 1 link (Pinterest, Instagram or video) and at least 3 reference photos. Notes are optional."
                     : "Paste links, upload screenshots, or note names — share at least one reference below to continue."
                 }
                 required
               />
+              {usesLatestRequirements(answers) && (
+                <p
+                  className="text-xs font-medium text-[#8C7043]"
+                  data-testid="reference-requirement-progress"
+                >
+                  {countValidWebLinks(answers.q12_references.links)}{" "}
+                  {countValidWebLinks(answers.q12_references.links) === 1 ? "link" : "links"} ·{" "}
+                  {countRequirementPhotos(answers.q12_references.images)} of 3 photos
+                </p>
+              )}
 
               {/* Way A: Paste Links */}
               <div className="space-y-2 p-4 sm:p-5 bg-[#FAFAFA] border border-[#E8E8E8] rounded-2xl">
@@ -2433,45 +2502,24 @@ export default function App() {
                 </label>
                 <div className="flex flex-col sm:flex-row gap-2">
                   <input
-                    type="url"
+                    type={usesLatestRequirements(answers) ? "text" : "url"}
                     value={newLinkInput}
-                    onChange={(e) => setNewLinkInput(e.target.value)}
+                    onChange={(e) => {
+                      setNewLinkInput(e.target.value);
+                      if (referenceLinkError) setReferenceLinkError(null);
+                    }}
                     placeholder="https://pinterest.com/..."
                     className="w-full sm:flex-1 min-w-0 px-4 py-3 text-[18px] bg-white border border-[#E8E8E8] rounded-xl focus:outline-hidden focus:border-[#1A1A1A]"
                     onKeyDown={(e) => {
                       if (e.key === "Enter" && newLinkInput.trim()) {
                         e.preventDefault();
-                        setAnswers((prev) => ({
-                          ...prev,
-                          q12_references: {
-                            ...prev.q12_references,
-                            links: [
-                              ...prev.q12_references.links,
-                              newLinkInput.trim(),
-                            ],
-                          },
-                        }));
-                        setNewLinkInput("");
+                        addReferenceLink();
                       }
                     }}
                   />
                   <button
                     type="button"
-                    onClick={() => {
-                      if (newLinkInput.trim()) {
-                        setAnswers((prev) => ({
-                          ...prev,
-                          q12_references: {
-                            ...prev.q12_references,
-                            links: [
-                              ...prev.q12_references.links,
-                              newLinkInput.trim(),
-                            ],
-                          },
-                        }));
-                        setNewLinkInput("");
-                      }
-                    }}
+                    onClick={addReferenceLink}
                     className="w-full sm:w-auto px-5 py-3.5 sm:py-3 bg-[#1A1A1A] text-white rounded-xl text-base sm:text-sm font-medium hover:bg-[#333333] shrink-0 flex items-center justify-center min-h-[48px] sm:min-h-0 transition-colors"
                   >
                     + Add link
@@ -2490,6 +2538,11 @@ export default function App() {
                   to save it — simply entering it in the box will not add it to
                   your response.
                 </p>
+                {referenceLinkError && (
+                  <p className="text-xs text-red-700" role="alert">
+                    {referenceLinkError}
+                  </p>
+                )}
 
                 {answers.q12_references.links.length > 0 && (
                   <div className="flex flex-wrap gap-2 pt-2">
@@ -2587,6 +2640,7 @@ export default function App() {
                   fillMode={fillMode}
                   activePartner={activePartner}
                   requireMinimums={usesNewRequirements(answers)}
+                  updatedRequirements={usesLatestRequirements(answers)}
                   onChange={(nextWardrobe) =>
                     setAnswers((prev) => ({
                       ...prev,
@@ -2609,7 +2663,11 @@ export default function App() {
             <div className="space-y-6">
               <QuestionHeader
                 title="Do you have a wedding decor mood board or any visual references for your celebration?"
-                helper={usesNewRequirements(answers) ? "The Wedding event needs at least 1 link and 3 images. Other events are optional, and each can be shared or split by side." : "Share Pinterest boards, reference images, colour palettes or decor ideas below (add at least one item to continue)."}
+                helper={usesLatestRequirements(answers)
+                  ? "Add at least one link and 3 photos for each event to continue."
+                  : usesNewRequirements(answers)
+                    ? "The Wedding event needs at least 1 link and 3 images. Other events are optional, and each can be shared or split by side."
+                    : "Share Pinterest boards, reference images, colour palettes or decor ideas below (add at least one item to continue)."}
                 required
               />
 
@@ -2620,6 +2678,7 @@ export default function App() {
                   fillMode={splitModeEnabled ? fillMode : "together"}
                   activePartner={activePartner}
                   requireMinimums={usesNewRequirements(answers)}
+                  updatedRequirements={usesLatestRequirements(answers)}
                   decorEvents={answers.decorEvents}
                   legacyDecorMoodBoard={answers.decorMoodBoard}
                   onChange={(nextEvents) =>
