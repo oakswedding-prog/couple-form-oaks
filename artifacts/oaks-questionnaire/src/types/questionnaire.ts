@@ -192,7 +192,7 @@ export interface QuestionnaireAnswers {
 
 export type SubmissionStatus = "new" | "reviewed" | "shared";
 
-export type PhotoRecordStatus = "uploaded" | "pending" | "failed";
+export type PhotoRecordStatus = "uploaded" | "pending" | "lost" | "failed";
 
 export interface PhotoStatusEntry {
   id: string;
@@ -202,6 +202,10 @@ export interface PhotoStatusEntry {
   storagePath?: string;
   errorCode?: string;
   errorReason?: string;
+  errorMessage?: string;
+  attempts?: number;
+  fileSizeBytes?: number;
+  contentType?: string;
   updatedAt: string;
 }
 
@@ -254,6 +258,9 @@ export interface SubmissionErrorRecord {
   photoCount: number;
   submissionId: string;
   ownerUid?: string | null;
+  attempts?: number;
+  fileSizeBytes?: number;
+  contentType?: string;
 }
 
 export interface OrphanedStorageFolder {
