@@ -4,3 +4,4 @@
 - [Vercel email settings drift](vercel-email-config.md) — live site has its own email key/sender; test live /api/notify, not just Replit
 - [Submission numbering safety](submission-numbering-safety.md) — labels remain mutable; Vercel needs compiled service output and runtime checks beyond a “Ready” build
 - [Draft resume-link policy](draft-resume-link-policy.md) — unfinished links last 90 days after activity; expired links can be renewed without losing the draft
+- [Photo status slot mapping](photo-status-slot-mapping.md) — persisted failures need exact photo-slot targets; categories alone cannot safely identify a VIP member or event

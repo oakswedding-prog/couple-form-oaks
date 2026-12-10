@@ -23,6 +23,7 @@ import {
 } from "./photoIndexedDb.ts";
 import type { PersistedPendingPhoto } from "./photoIndexedDb.ts";
 import type {
+  PhotoStatusTarget,
   PhotoStatusEntry,
   QuestionnaireAnswers,
 } from "../types/questionnaire.ts";
@@ -1242,7 +1243,8 @@ export function sanitizeAnswersForFirestore(
     statusKey: string,
     category: string,
     storagePath: string,
-    updatedAt: string
+    updatedAt: string,
+    target?: PhotoStatusTarget
   ) => {
     const pathKey = normalizeMediaPathKey(storagePath);
     if (pathKey && seenUploadedPaths.has(pathKey)) {
@@ -1255,6 +1257,7 @@ export function sanitizeAnswersForFirestore(
       category,
       label: getPhotoCategoryLabel(category),
       status: "uploaded",
+      ...(target ? { target } : {}),
       storagePath,
       ...(() => {
         const entry = lookupEntry(statusKey);
@@ -1267,7 +1270,8 @@ export function sanitizeAnswersForFirestore(
   const resolveSingle = (
     raw: string | undefined,
     category: string,
-    slotKey: string
+    slotKey: string,
+    target?: PhotoStatusTarget
   ): string | undefined => {
     if (!raw || typeof raw !== "string") return undefined;
     const trimmed = raw.trim();
@@ -1282,6 +1286,7 @@ export function sanitizeAnswersForFirestore(
         category,
         label: getPhotoCategoryLabel(category),
         status: "failed",
+        ...(target ? { target } : {}),
         errorCode: "storage/upload-failed",
           errorReason: "This photo has no confirmed uploaded file. Re-add it to continue.",
           ...(entry ? entryDetails(entry) : {}),
@@ -1297,7 +1302,8 @@ export function sanitizeAnswersForFirestore(
           entry.localToken,
           entry.category || category,
           entry.uploadedStoragePath,
-          entry.updatedAt || now
+          entry.updatedAt || now,
+          target
         );
         return entry.uploadedStoragePath;
       }
@@ -1308,6 +1314,7 @@ export function sanitizeAnswersForFirestore(
           category: entry.category || category,
           label: getPhotoCategoryLabel(entry.category || category),
           status: "failed",
+          ...(target ? { target } : {}),
           errorCode: entry.errorCode || "storage/upload-failed",
           errorReason: entry.errorReason || safePhotoFailureReason(entry.errorCode || "storage/upload-failed"),
           ...entryDetails(entry),
@@ -1323,6 +1330,7 @@ export function sanitizeAnswersForFirestore(
           category: entry.category || category,
           label: getPhotoCategoryLabel(entry.category || category),
           status: "pending",
+          ...(target ? { target } : {}),
           ...entryDetails(entry),
           updatedAt: entry.updatedAt || now,
         };
@@ -1335,6 +1343,7 @@ export function sanitizeAnswersForFirestore(
         category,
         label: getPhotoCategoryLabel(category),
         status: "lost",
+        ...(target ? { target } : {}),
         errorCode: "storage/upload-interrupted",
         errorReason: "This photo is no longer available on this device. Re-add it to continue.",
         updatedAt: now,
@@ -1352,6 +1361,7 @@ export function sanitizeAnswersForFirestore(
           category: tracked.category || category,
           label: getPhotoCategoryLabel(tracked.category || category),
           status: "failed",
+          ...(target ? { target } : {}),
           errorCode: tracked.errorCode || "storage/upload-failed",
           errorReason: tracked.errorReason || safePhotoFailureReason(tracked.errorCode || "storage/upload-failed"),
           ...entryDetails(tracked),
@@ -1364,6 +1374,7 @@ export function sanitizeAnswersForFirestore(
           category: tracked.category || category,
           label: getPhotoCategoryLabel(tracked.category || category),
           status: "pending",
+          ...(target ? { target } : {}),
           ...entryDetails(tracked),
           updatedAt: tracked.updatedAt || now,
         };
@@ -1371,15 +1382,24 @@ export function sanitizeAnswersForFirestore(
       return undefined;
     }
 
-    recordUploadedStatus(slotKey, category, trimmed, now);
+    recordUploadedStatus(slotKey, category, trimmed, now, target);
     return trimmed;
   };
 
-  const resolveArray = (arr: string[] | undefined, category: string): string[] => {
+  const resolveArray = (
+    arr: string[] | undefined,
+    category: string,
+    targetForIndex?: (index: number) => PhotoStatusTarget
+  ): string[] => {
     if (!Array.isArray(arr)) return [];
     const out: string[] = [];
     arr.forEach((item, idx) => {
-      const resolved = resolveSingle(item, category, `${category}_${idx + 1}`);
+      const resolved = resolveSingle(
+        item,
+        category,
+        `${category}_${idx + 1}`,
+        targetForIndex?.(idx)
+      );
       if (resolved) out.push(resolved);
     });
     return out;
@@ -1390,7 +1410,8 @@ export function sanitizeAnswersForFirestore(
     cloned.couplePhotoUrl = resolveSingle(
       cloned.couplePhotoUrl,
       "couple_photo",
-      "couple_photo"
+      "couple_photo",
+      { stepNumber: 1, kind: "couple_photo" }
     );
   }
 
@@ -1400,7 +1421,8 @@ export function sanitizeAnswersForFirestore(
       cloned.q10_people.treePhotoUrl = resolveSingle(
         cloned.q10_people.treePhotoUrl,
         "family_tree",
-        "family_tree"
+        "family_tree",
+        { stepNumber: 10, kind: "q10_legacy_tree" }
       );
     }
     if (Array.isArray(cloned.q10_people.familyMembers)) {
@@ -1415,7 +1437,15 @@ export function sanitizeAnswersForFirestore(
           m.photoUrl = resolveSingle(
             m.photoUrl,
             memberCat,
-            `${memberCat}_${m.id || idx + 1}`
+            `${memberCat}_${m.id || idx + 1}`,
+            {
+              stepNumber: 10,
+              kind: "q10_vip",
+              ...(m.side === "bride" || m.side === "groom"
+                ? { side: m.side }
+                : {}),
+              memberId: m.id,
+            }
           );
         }
       });
@@ -1426,7 +1456,14 @@ export function sanitizeAnswersForFirestore(
           const url = resolveSingle(
             p.url,
             "bride_family",
-            `bride_family_${p.id || idx + 1}`
+            `bride_family_${p.id || idx + 1}`,
+            {
+              stepNumber: 10,
+              kind: "q10_side_photo",
+              side: "bride",
+              photoId: p.id,
+              photoIndex: idx,
+            }
           );
           return url ? { ...p, url } : null;
         })
@@ -1438,7 +1475,14 @@ export function sanitizeAnswersForFirestore(
           const url = resolveSingle(
             p.url,
             "groom_family",
-            `groom_family_${p.id || idx + 1}`
+            `groom_family_${p.id || idx + 1}`,
+            {
+              stepNumber: 10,
+              kind: "q10_side_photo",
+              side: "groom",
+              photoId: p.id,
+              photoIndex: idx,
+            }
           );
           return url ? { ...p, url } : null;
         })
@@ -1450,7 +1494,8 @@ export function sanitizeAnswersForFirestore(
   if (cloned.q12_references?.images) {
     cloned.q12_references.images = resolveArray(
       cloned.q12_references.images,
-      "reference"
+      "reference",
+      (photoIndex) => ({ stepNumber: 12, kind: "q12_reference", photoIndex })
     );
   }
 
@@ -1458,19 +1503,36 @@ export function sanitizeAnswersForFirestore(
   if (cloned.wardrobe?.bride?.photos) {
     cloned.wardrobe.bride.photos = resolveArray(
       cloned.wardrobe.bride.photos,
-      "bride_outfit"
+      "bride_outfit",
+      (photoIndex) => ({
+        stepNumber: 13,
+        kind: "q13_wardrobe",
+        side: "bride",
+        photoIndex,
+      })
     );
   }
   if (cloned.wardrobe?.groom?.photos) {
     cloned.wardrobe.groom.photos = resolveArray(
       cloned.wardrobe.groom.photos,
-      "groom_outfit"
+      "groom_outfit",
+      (photoIndex) => ({
+        stepNumber: 13,
+        kind: "q13_wardrobe",
+        side: "groom",
+        photoIndex,
+      })
     );
   }
   if (cloned.weddingOutfits?.images) {
     cloned.weddingOutfits.images = resolveArray(
       cloned.weddingOutfits.images,
-      "outfit"
+      "outfit",
+      (photoIndex) => ({
+        stepNumber: 13,
+        kind: "q13_legacy_outfit",
+        photoIndex,
+      })
     );
   }
 
@@ -1483,7 +1545,12 @@ export function sanitizeAnswersForFirestore(
             .toLowerCase()
             .replace(/[^a-z0-9]+/g, "_")
             .replace(/^_+|_+$/g, "") || `event_${idx + 1}`;
-        ev.images = resolveArray(ev.images, `decor_${slug}`);
+        ev.images = resolveArray(ev.images, `decor_${slug}`, (photoIndex) => ({
+          stepNumber: 14,
+          kind: "q14_decor",
+          eventId: ev.id,
+          photoIndex,
+        }));
       }
     });
   }
@@ -1497,7 +1564,12 @@ export function sanitizeAnswersForFirestore(
             .replace(/^_+|_+$/g, "") || evKey;
         const nextImagesById: Record<string, string> = {};
         Object.entries(ev.imagesById).forEach(([imgKey, imgVal]) => {
-          const resolved = resolveArray([imgVal], `decor_${slug}`);
+          const resolved = resolveArray([imgVal], `decor_${slug}`, () => ({
+            stepNumber: 14,
+            kind: "q14_decor",
+            eventId: ev.id,
+            photoId: imgKey,
+          }));
           if (resolved.length > 0) {
             nextImagesById[imgKey] = resolved[0];
           }
@@ -1509,7 +1581,8 @@ export function sanitizeAnswersForFirestore(
   if (cloned.decorMoodBoard?.images) {
     cloned.decorMoodBoard.images = resolveArray(
       cloned.decorMoodBoard.images,
-      "decor"
+      "decor",
+      (photoIndex) => ({ stepNumber: 14, kind: "q14_decor", photoIndex })
     );
   }
 
@@ -1517,19 +1590,36 @@ export function sanitizeAnswersForFirestore(
   if (cloned.q23_oneLastThing?.images) {
     cloned.q23_oneLastThing.images = resolveArray(
       cloned.q23_oneLastThing.images,
-      "last_thing"
+      "last_thing",
+      (photoIndex) => ({
+        stepNumber: 27,
+        kind: "q27_one_last_thing",
+        photoIndex,
+      })
     );
   }
   if (cloned.partnerAnswers?.partnerA?.q23_oneLastThing?.images) {
     cloned.partnerAnswers.partnerA.q23_oneLastThing.images = resolveArray(
       cloned.partnerAnswers.partnerA.q23_oneLastThing.images,
-      "last_thing"
+      "last_thing",
+      (photoIndex) => ({
+        stepNumber: 27,
+        kind: "q27_one_last_thing",
+        partnerSlot: "partnerA",
+        photoIndex,
+      })
     );
   }
   if (cloned.partnerAnswers?.partnerB?.q23_oneLastThing?.images) {
     cloned.partnerAnswers.partnerB.q23_oneLastThing.images = resolveArray(
       cloned.partnerAnswers.partnerB.q23_oneLastThing.images,
-      "last_thing"
+      "last_thing",
+      (photoIndex) => ({
+        stepNumber: 27,
+        kind: "q27_one_last_thing",
+        partnerSlot: "partnerB",
+        photoIndex,
+      })
     );
   }
 

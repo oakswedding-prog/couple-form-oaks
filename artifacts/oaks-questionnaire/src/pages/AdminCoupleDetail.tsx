@@ -48,6 +48,7 @@ import {
   getSubmissionDeliveryState,
   getSubmissionAttentionReasons,
   ensureResumeLinkForSubmission,
+  recheckSubmissionPhotos,
   lockSubmissionLinkNow,
   resetSubmissionResumeLink,
 } from "../lib/submissions.ts";
@@ -174,6 +175,8 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
   const [resettingLink, setResettingLink] = useState<boolean>(false);
   const [resumeCopyNotice, setResumeCopyNotice] = useState<string | null>(null);
   const [showAllPhotoStatuses, setShowAllPhotoStatuses] = useState<boolean>(true);
+  const [recheckingPhotos, setRecheckingPhotos] = useState<boolean>(false);
+  const [photoRecheckNotice, setPhotoRecheckNotice] = useState<string | null>(null);
 
   // Load submission fast without blocking UI on Firebase Storage getDownloadURL calls
   useEffect(() => {
@@ -438,6 +441,40 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
       console.error("Could not copy resume link:", err);
     } finally {
       setCopyingResume(false);
+    }
+  };
+
+  const handleRecheckPhotos = async () => {
+    if (!submission) return;
+    setRecheckingPhotos(true);
+    setPhotoRecheckNotice(null);
+    try {
+      const result = await recheckSubmissionPhotos(submission.id);
+      const refreshed = await getSubmissionRecordFast(submission.id);
+      if (refreshed) setSubmission(refreshed);
+      if (result.repairedCount > 0 || result.clearedStaleCount > 0) {
+        const updates = [
+          result.repairedCount
+            ? `re-linked ${result.repairedCount} stored photo${result.repairedCount === 1 ? "" : "s"}`
+            : "",
+          result.clearedStaleCount
+            ? `cleared ${result.clearedStaleCount} stale status${result.clearedStaleCount === 1 ? "" : "es"}`
+            : "",
+        ].filter(Boolean);
+        setPhotoRecheckNotice(
+          `Storage re-check ${updates.join(" and ")}. ${result.remainingIssueCount} photo issue${result.remainingIssueCount === 1 ? "" : "s"} remain. Text answers were not changed.`
+        );
+      } else {
+        setPhotoRecheckNotice(
+          "No exact matching stored files were found. Nothing was changed; the couple can replace failed photos from their resume link."
+        );
+      }
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Could not check Firebase Storage.";
+      setPhotoRecheckNotice(`Storage re-check failed: ${message}`);
+    } finally {
+      setRecheckingPhotos(false);
     }
   };
 
@@ -1260,18 +1297,41 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
                 </p>
               </div>
 
-              {photoReport.failedCount === 0 &&
-                photoReport.lostCount === 0 &&
-                photoReport.uploadingCount === 0 && (
-                <button
-                  type="button"
-                  onClick={() => setShowAllPhotoStatuses((v) => !v)}
-                  className="text-xs font-medium text-[#8C7043] hover:text-[#1A1A1A] cursor-pointer"
-                >
-                  {showAllPhotoStatuses ? "Hide list" : `Show list (${photoReport.items.length})`}
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {(photoReport.failedCount > 0 || photoReport.lostCount > 0) && (
+                  <button
+                    type="button"
+                    disabled={recheckingPhotos}
+                    onClick={() => void handleRecheckPhotos()}
+                    title="Only re-links a stored file when its name exactly matches the original upload token. Text answers are not changed."
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5DDD2] bg-[#FAF7F2] px-3 py-1.5 text-xs font-medium text-[#5C492A] hover:bg-[#F2ECE1] cursor-pointer disabled:opacity-60"
+                  >
+                    <RotateCcw className={`w-3.5 h-3.5 ${recheckingPhotos ? "animate-spin" : ""}`} />
+                    {recheckingPhotos ? "Checking Storage…" : "Re-check Storage"}
+                  </button>
+                )}
+                {photoReport.failedCount === 0 &&
+                  photoReport.lostCount === 0 &&
+                  photoReport.uploadingCount === 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllPhotoStatuses((v) => !v)}
+                      className="text-xs font-medium text-[#8C7043] hover:text-[#1A1A1A] cursor-pointer"
+                    >
+                      {showAllPhotoStatuses ? "Hide list" : `Show list (${photoReport.items.length})`}
+                    </button>
+                  )}
+              </div>
             </div>
+
+            <p className="text-[11px] leading-5 text-[#777168]">
+              The re-check only restores a file when Firebase Storage confirms its exact original upload name. It never edits written answers.
+            </p>
+            {photoRecheckNotice && (
+              <p role="status" className="rounded-lg border border-[#E5DDD2] bg-[#FAF8F5] px-3 py-2 text-xs text-[#5C492A]">
+                {photoRecheckNotice}
+              </p>
+            )}
 
             {(showAllPhotoStatuses ||
               photoReport.failedCount > 0 ||

@@ -194,11 +194,23 @@ export type SubmissionStatus = "new" | "reviewed" | "shared";
 
 export type PhotoRecordStatus = "uploaded" | "pending" | "lost" | "failed";
 
+export interface PhotoStatusTarget {
+  stepNumber: number;
+  kind: string;
+  side?: "bride" | "groom";
+  memberId?: string;
+  photoId?: string;
+  eventId?: string;
+  partnerSlot?: PartnerSlot;
+  photoIndex?: number;
+}
+
 export interface PhotoStatusEntry {
   id: string;
   category: string;
   label?: string;
   status: PhotoRecordStatus;
+  target?: PhotoStatusTarget;
   storagePath?: string;
   errorCode?: string;
   errorReason?: string;

@@ -17,14 +17,23 @@ import {
 import { validatePhotoFileWithDetails } from "./imageCompressor.ts";
 import { checkVipSide, isVipMemberComplete } from "./requirements.ts";
 import {
+  enrichLegacyPhotoStatusTargets,
   getPhotoIssues,
   removePhotoForIssue,
   replacePhotoForIssue,
   summarizePhotoIssues,
 } from "./photoIssues.ts";
-import { getSubmissionAttentionReasons } from "../lib/submissions.ts";
+import {
+  getSubmissionAttentionReasons,
+  reconcilePhotoStatusesFromStorage,
+} from "../lib/submissions.ts";
 import type { PhotoUploadEntry } from "../lib/photoUploadManager.ts";
-import { subscribePhotoLifecycleRetryEvents } from "../lib/photoUploadManager.ts";
+import {
+  __clearPhotoEntriesForTest,
+  __setPhotoEntryForTest,
+  sanitizeAnswersForFirestore,
+  subscribePhotoLifecycleRetryEvents,
+} from "../lib/photoUploadManager.ts";
 import type {
   FamilyMember,
   QuestionnaireAnswers,
@@ -39,6 +48,8 @@ function makeEntry(
     localToken,
     submissionId: "sub_test_1",
     category: "photo",
+    blob: new Blob(["photo"]),
+    contentType: "image/jpeg",
     fileName: "test.jpg",
     previewUrl: "blob:https://example.com/preview",
     status,
@@ -353,7 +364,18 @@ describe("Photo send gate (new drafts only)", () => {
         },
       },
     });
-    assert.ok(failedIssues.some((issue) => issue.type === "failed"));
+    assert.ok(
+      failedIssues.some(
+        (issue) => issue.type === "failed" || issue.type === "lost"
+      )
+    );
+    assert.equal(
+      failedIssues.filter(
+        (issue) => issue.type === "failed" || issue.type === "lost"
+      ).length,
+      1,
+      "the saved status must not duplicate the same missing answer token"
+    );
     assert.equal(failedIssues.some((issue) => issue.type === "missing_required"), false);
   });
 
@@ -524,6 +546,164 @@ describe("Photo send gate (new drafts only)", () => {
     const removed = removePhotoForIssue(answers, refIssue);
     assert.equal(removed.q12_references.images.length, 2);
     assert.equal(removed.q12_references.images.includes(failedToken), false);
+  });
+
+  it("restores legacy Q10 failures to distinct members and clears each after replacement", () => {
+    const answers = buildHealthyNewDraft();
+    answers.q10_people.familyMembers[0].photoUrl = undefined;
+    answers.q10_people.familyMembers[1].photoUrl = undefined;
+    const statuses = enrichLegacyPhotoStatusTargets(answers, {
+      failed_one: {
+        id: "pending_photo:failed_one",
+        category: "bride_vip",
+        status: "failed",
+        updatedAt: "2026-12-09T10:00:00.000Z",
+      },
+      failed_two: {
+        id: "pending_photo:failed_two",
+        category: "bride_vip",
+        status: "failed",
+        updatedAt: "2026-12-09T10:00:01.000Z",
+      },
+    });
+    assert.ok(statuses);
+    assert.equal(statuses.failed_one.target?.memberId, "b1");
+    assert.equal(statuses.failed_two.target?.memberId, "b2");
+
+    const firstIssue = getPhotoIssues(answers, "together", "partnerA", {
+      entryLookup: () => undefined,
+      savedPhotoStatuses: statuses,
+    }).find((issue) => issue.target.savedStatusKey === "failed_one");
+    assert.ok(firstIssue);
+
+    const replacementPath = "submissions/sub_test_1/uid1/replacement.jpg";
+    const replaced = replacePhotoForIssue(answers, firstIssue, replacementPath);
+    assert.equal(replaced.q10_people.familyMembers[0].photoUrl, replacementPath);
+    assert.equal(replaced.q10_people.familyMembers[1].photoUrl, undefined);
+
+    const remaining = getPhotoIssues(replaced, "together", "partnerA", {
+      entryLookup: () => undefined,
+      savedPhotoStatuses: statuses,
+    });
+    assert.equal(
+      remaining.some((issue) => issue.target.savedStatusKey === "failed_one"),
+      false,
+      "the old failure must not outlive a newly confirmed value in its slot"
+    );
+    assert.equal(
+      remaining.some((issue) => issue.target.savedStatusKey === "failed_two"),
+      true
+    );
+  });
+
+  it("restores legacy Q14 failures to one incomplete event instead of every event", () => {
+    const answers = buildHealthyNewDraft();
+    answers.decorEvents = [
+      { ...answers.decorEvents![0], images: [] },
+      {
+        ...answers.decorEvents![0],
+        id: "sangeet",
+        name: "Sangeet",
+        isLocked: false,
+        images: [],
+      },
+    ];
+    const statuses = enrichLegacyPhotoStatusTargets(answers, {
+      failed_decor: {
+        id: "pending_photo:failed_decor",
+        category: "decor_wedding",
+        status: "failed",
+        updatedAt: "2026-12-09T10:00:00.000Z",
+      },
+    });
+    assert.ok(statuses);
+
+    const issue = getPhotoIssues(answers, "together", "partnerA", {
+      entryLookup: () => undefined,
+      savedPhotoStatuses: statuses,
+    }).find((candidate) => candidate.target.savedStatusKey === "failed_decor");
+    assert.ok(issue);
+    assert.equal(issue.target.eventId, "wedding");
+
+    const replacementPath = "submissions/sub_test_1/uid1/decor-replacement.jpg";
+    const replaced = replacePhotoForIssue(answers, issue, replacementPath);
+    assert.deepEqual(replaced.decorEvents?.[0].images, [replacementPath]);
+    assert.deepEqual(replaced.decorEvents?.[1].images, []);
+
+    const remaining = getPhotoIssues(replaced, "together", "partnerA", {
+      entryLookup: () => undefined,
+      savedPhotoStatuses: statuses,
+    });
+    assert.equal(
+      remaining.some((candidate) => candidate.target.savedStatusKey === "failed_decor"),
+      false
+    );
+  });
+
+  it("re-checks only exact existing Storage objects and preserves every text answer", () => {
+    const answers = buildHealthyNewDraft();
+    answers.q10_people.familyMembers[0].photoUrl = undefined;
+    const token = "pending_photo:sub_test_1:retry-1";
+    const storagePath =
+      "submissions/sub_test_1/uid1/sub_test_1:retry-1.jpg";
+    const result = reconcilePhotoStatusesFromStorage(
+      answers,
+      {
+        old_failed_vip: {
+          id: token,
+          category: "bride_vip",
+          status: "failed",
+          errorCode: "storage/retry-limit-exceeded",
+          updatedAt: "2026-12-09T10:00:00.000Z",
+        },
+      },
+      [storagePath]
+    );
+
+    assert.equal(result.repairedCount, 1);
+    assert.equal(result.answers.q10_people.familyMembers[0].photoUrl, storagePath);
+    assert.equal(result.answers.partner1, answers.partner1);
+    assert.equal(result.answers.partner2, answers.partner2);
+    assert.equal(result.answers.q12_references.notes, answers.q12_references.notes);
+    assert.equal(
+      Object.values(result.photoStatuses).some(
+        (status) => status.status === "failed" && status.id === token
+      ),
+      false
+    );
+  });
+
+  it("persists exact Q10 and Q14 slot targets with failed photo statuses", () => {
+    __clearPhotoEntriesForTest();
+    const answers = buildHealthyNewDraft();
+    const vipToken = "pending_photo:vip_failed";
+    const decorToken = "pending_photo:decor_failed";
+    answers.q10_people.familyMembers[0].photoUrl = vipToken;
+    answers.decorEvents![0].images[0] = decorToken;
+    __setPhotoEntryForTest(
+      makeEntry(vipToken, "error", { category: "bride_vip" })
+    );
+    __setPhotoEntryForTest(
+      makeEntry(decorToken, "error", { category: "decor_wedding" })
+    );
+
+    try {
+      const sanitized = sanitizeAnswersForFirestore(answers);
+      assert.equal(
+        sanitized.photoStatuses[vipToken].target?.kind,
+        "q10_vip"
+      );
+      assert.equal(
+        sanitized.photoStatuses[vipToken].target?.memberId,
+        "b1"
+      );
+      assert.equal(
+        sanitized.photoStatuses[decorToken].target?.eventId,
+        "wedding"
+      );
+    } finally {
+      __clearPhotoEntriesForTest();
+    }
   });
 
   it("surfaces blocked-send errors in existing Admin Needs-attention reasons", () => {

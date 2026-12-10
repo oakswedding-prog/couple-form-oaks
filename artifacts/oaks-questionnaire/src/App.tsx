@@ -115,6 +115,7 @@ import {
 import { logSubmissionError } from "./lib/errorLogger.ts";
 import { usesPhotoSendGate } from "./config/questionnaireRequirements.ts";
 import {
+  enrichLegacyPhotoStatusTargets,
   getPhotoIssues,
   summarizePhotoIssues,
   type PhotoIssueTarget,
@@ -239,6 +240,7 @@ export default function App() {
   const [savedPhotoStatuses, setSavedPhotoStatuses] = useState<
     Record<string, PhotoStatusEntry> | null
   >(null);
+  const [savedPhotoStatusRevision, setSavedPhotoStatusRevision] = useState(0);
   const [reviewDeepLink, setReviewDeepLink] = useState<
     (PhotoIssueTarget & { nonce: number }) | null
   >(null);
@@ -379,6 +381,7 @@ export default function App() {
       a: latestAnswers,
       s: persistedStep,
       id: session.submissionId,
+      photoStatusRevision: savedPhotoStatusRevision,
     });
     if (digest === lastSavedDigestRef.current) {
       return true;
@@ -495,7 +498,12 @@ export default function App() {
 
             // Reset in-memory upload entries from any prior session before restoring this draft
             resetDraftUploadFolder();
-            setSavedPhotoStatuses(restored.photoStatuses ?? null);
+            setSavedPhotoStatuses(
+              enrichLegacyPhotoStatusTargets(
+                cleanAnswers,
+                restored.photoStatuses ?? null
+              )
+            );
 
             // Resume any unfinished photo blobs still in IndexedDB on this device
             // and identify any missing slots that need to be re-added on a new device.
@@ -719,7 +727,13 @@ export default function App() {
       if (draftDebounceTimerRef.current) clearTimeout(draftDebounceTimerRef.current);
       if (draftRetryTimerRef.current) clearTimeout(draftRetryTimerRef.current);
     };
-  }, [answers, currentStep, hasLoadedStorage, currentPath]);
+  }, [
+    answers,
+    currentStep,
+    hasLoadedStorage,
+    currentPath,
+    savedPhotoStatusRevision,
+  ]);
 
   // Flush online draft immediately if the couple switches apps or minimizes WhatsApp/Safari
   useEffect(() => {
@@ -1506,6 +1520,7 @@ export default function App() {
             delete next[key];
             return Object.keys(next).length > 0 ? next : null;
           });
+          setSavedPhotoStatusRevision((revision) => revision + 1);
         }}
         onBack={() => setCurrentStep(27)}
         onSubmitted={(result) => {

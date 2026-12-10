@@ -6,6 +6,7 @@
 import type {
   FillMode,
   PartnerSlot,
+  PhotoStatusTarget,
   PhotoStatusEntry,
   QuestionnaireAnswers,
 } from "../types/questionnaire.ts";
@@ -49,15 +50,8 @@ export type PhotoIssueKind =
   | "q27_one_last_thing"
   | "saved_status_lost";
 
-export interface PhotoIssueTarget {
-  stepNumber: number;
+export interface PhotoIssueTarget extends PhotoStatusTarget {
   kind: PhotoIssueKind;
-  side?: "bride" | "groom";
-  memberId?: string;
-  photoId?: string;
-  eventId?: string;
-  partnerSlot?: PartnerSlot;
-  photoIndex?: number;
   photoValue?: string;
   savedStatusKey?: string;
 }
@@ -164,12 +158,225 @@ function savedStatusKindFromCategory(category: string): PhotoIssueKind {
   const lower = (category || "").toLowerCase();
   if (lower.includes("couple")) return "couple_photo";
   if (lower.includes("vip")) return "q10_vip";
-  if (lower.includes("family") || lower.includes("tree")) return "q10_side_photo";
+  if (lower.includes("tree")) return "q10_legacy_tree";
+  if (lower.includes("family")) return "q10_side_photo";
   if (lower.includes("reference")) return "q12_reference";
   if (lower.includes("outfit") || lower.includes("wardrobe")) return "q13_wardrobe";
   if (lower.includes("decor")) return "q14_decor";
   if (lower.includes("last")) return "q27_one_last_thing";
   return "saved_status_lost";
+}
+
+export function getPhotoValueAtTarget(
+  answers: QuestionnaireAnswers,
+  target: PhotoStatusTarget
+): string | undefined {
+  switch (target.kind) {
+    case "couple_photo":
+      return answers.couplePhotoUrl;
+    case "q10_vip":
+      return answers.q10_people?.familyMembers?.find(
+        (member) => member.id === target.memberId
+      )?.photoUrl;
+    case "q10_side_photo": {
+      const sideKey = target.side === "groom" ? "groomSide" : "brideSide";
+      const photos = answers.q10_people?.[sideKey]?.photos || [];
+      return (
+        (target.photoId
+          ? photos.find((photo) => photo.id === target.photoId)?.url
+          : undefined) ??
+        (target.photoIndex === undefined ? undefined : photos[target.photoIndex]?.url)
+      );
+    }
+    case "q10_legacy_tree":
+      return answers.q10_people?.treePhotoUrl;
+    case "q12_reference":
+      return target.photoIndex === undefined
+        ? undefined
+        : answers.q12_references?.images?.[target.photoIndex];
+    case "q13_wardrobe": {
+      const sideKey = target.side === "groom" ? "groom" : "bride";
+      const photos = getGroupedWardrobe(answers)[sideKey].photos;
+      return target.photoIndex === undefined ? undefined : photos[target.photoIndex];
+    }
+    case "q13_legacy_outfit":
+      return target.photoIndex === undefined
+        ? undefined
+        : answers.weddingOutfits?.images?.[target.photoIndex];
+    case "q14_decor": {
+      if (target.eventId && target.photoId) {
+        const fromMap =
+          answers.decorEventsMap?.[target.eventId]?.imagesById?.[target.photoId];
+        if (fromMap) return fromMap;
+      }
+      if (!target.eventId) {
+        return target.photoIndex === undefined
+          ? undefined
+          : answers.decorMoodBoard?.images?.[target.photoIndex];
+      }
+      const event = sanitizeDecorEvents(
+        answers.decorEvents,
+        answers.decorMoodBoard
+      ).find((item) => item.id === target.eventId);
+      return target.photoIndex === undefined
+        ? undefined
+        : event?.images?.[target.photoIndex];
+    }
+    case "q27_one_last_thing": {
+      if (target.partnerSlot) {
+        const images =
+          answers.partnerAnswers?.[target.partnerSlot]?.q23_oneLastThing?.images;
+        return target.photoIndex === undefined ? undefined : images?.[target.photoIndex];
+      }
+      return target.photoIndex === undefined
+        ? undefined
+        : answers.q23_oneLastThing?.images?.[target.photoIndex];
+    }
+    default:
+      return undefined;
+  }
+}
+
+function inferLegacySavedStatusTarget(
+  answers: QuestionnaireAnswers,
+  category: string,
+  key: string,
+  reserved: Set<string>
+): PhotoIssueTarget {
+  const lower = (category || "").toLowerCase();
+  const kind = savedStatusKindFromCategory(category);
+  const side = lower.includes("groom") ? "groom" : lower.includes("bride") ? "bride" : undefined;
+  const stepNumber = getPhotoStepNumber(category);
+  const statusSlug = key.replace(/[^a-zA-Z0-9_-]/g, "_");
+
+  if (kind === "q10_vip") {
+    const members = answers.q10_people?.familyMembers || [];
+    const candidates = members.filter(
+      (member) => (!side || member.side === side) && !member.photoUrl
+    );
+    const member = candidates.find((candidate) => !reserved.has(`q10_vip:${candidate.id}`));
+    if (member) {
+      reserved.add(`q10_vip:${member.id}`);
+      return { stepNumber, kind, side, memberId: member.id };
+    }
+  }
+
+  if (kind === "q10_side_photo") {
+    const resolvedSide = side || "bride";
+    const photos =
+      answers.q10_people?.[resolvedSide === "groom" ? "groomSide" : "brideSide"]
+        ?.photos || [];
+    let photoIndex = photos.length;
+    while (reserved.has(`q10_side_photo:${resolvedSide}:${photoIndex}`)) {
+      photoIndex += 1;
+    }
+    reserved.add(`q10_side_photo:${resolvedSide}:${photoIndex}`);
+    return {
+      stepNumber,
+      kind,
+      side: resolvedSide,
+      photoId: `recovered_${statusSlug}`,
+      photoIndex,
+    };
+  }
+
+  if (kind === "q12_reference") {
+    const photos = answers.q12_references?.images || [];
+    let photoIndex = photos.length;
+    while (reserved.has(`q12_reference:${photoIndex}`)) photoIndex += 1;
+    reserved.add(`q12_reference:${photoIndex}`);
+    return { stepNumber, kind, photoIndex };
+  }
+
+  if (kind === "q13_wardrobe") {
+    const resolvedSide = side || "bride";
+    const photos = getGroupedWardrobe(answers)[
+      resolvedSide === "groom" ? "groom" : "bride"
+    ].photos;
+    let photoIndex = photos.length;
+    while (reserved.has(`q13_wardrobe:${resolvedSide}:${photoIndex}`)) {
+      photoIndex += 1;
+    }
+    reserved.add(`q13_wardrobe:${resolvedSide}:${photoIndex}`);
+    return { stepNumber, kind, side: resolvedSide, photoIndex };
+  }
+
+  if (kind === "q14_decor") {
+    const allEvents = sanitizeDecorEvents(
+      answers.decorEvents,
+      answers.decorMoodBoard
+    );
+    const events = usesLatestRequirements(answers)
+      ? allEvents
+      : allEvents.filter((event) => event.id === "wedding" || event.isLocked);
+    const event = events.find((candidate) => {
+      const existing = (candidate.images || []).filter((photo) =>
+        isRequirementPhotoCountable(
+          photo,
+          (value) => getPhotoUploadEntry(value)?.status
+        )
+      ).length;
+      const assigned = [...reserved].filter((entry) =>
+        entry.startsWith(`q14_decor:${candidate.id}:`)
+      ).length;
+      return existing + assigned < MIN_DECOR_PHOTOS_PER_EVENT;
+    });
+    if (event) {
+      const assigned = [...reserved].filter((entry) =>
+        entry.startsWith(`q14_decor:${event.id}:`)
+      ).length;
+      const photoIndex = (event.images || []).length + assigned;
+      reserved.add(`q14_decor:${event.id}:${photoIndex}`);
+      return { stepNumber, kind, eventId: event.id, photoIndex };
+    }
+    return {
+      stepNumber,
+      kind,
+      photoIndex: answers.decorMoodBoard?.images?.length || 0,
+    };
+  }
+
+  if (kind === "q13_legacy_outfit") {
+    const photos = answers.weddingOutfits?.images || [];
+    let photoIndex = photos.length;
+    while (reserved.has(`q13_legacy_outfit:${photoIndex}`)) photoIndex += 1;
+    reserved.add(`q13_legacy_outfit:${photoIndex}`);
+    return { stepNumber, kind, photoIndex };
+  }
+
+  if (kind === "q27_one_last_thing") {
+    const photos = answers.q23_oneLastThing?.images || [];
+    let photoIndex = photos.length;
+    while (reserved.has(`q27_one_last_thing:${photoIndex}`)) photoIndex += 1;
+    reserved.add(`q27_one_last_thing:${photoIndex}`);
+    return { stepNumber, kind, photoIndex };
+  }
+
+  if (kind === "couple_photo") return { stepNumber, kind };
+  if (kind === "q10_legacy_tree") return { stepNumber, kind };
+  return { stepNumber, kind: "saved_status_lost" };
+}
+
+export function enrichLegacyPhotoStatusTargets(
+  answers: QuestionnaireAnswers,
+  statuses: Record<string, PhotoStatusEntry> | null | undefined
+): Record<string, PhotoStatusEntry> | null {
+  if (!statuses) return null;
+  const reserved = new Set<string>();
+  return Object.fromEntries(
+    Object.entries(statuses).map(([key, status]) => {
+      if (!status || status.target || status.status === "uploaded") {
+        return [key, status];
+      }
+      const target = inferLegacySavedStatusTarget(
+        answers,
+        status.category || "photo",
+        key,
+        reserved
+      );
+      return [key, { ...status, target }];
+    })
+  );
 }
 
 /**
@@ -543,24 +750,32 @@ export function getPhotoIssues(
 
   // 7. Persisted savedPhotoStatuses (catches failed/pending slots stripped on an earlier save/refresh)
   if (savedPhotoStatuses) {
+    const reservedLegacyTargets = new Set<string>();
     Object.entries(savedPhotoStatuses).forEach(([key, ps]) => {
       if (!ps || ps.status === "uploaded") return;
       if (ps.storagePath && seenPhotoValues.has(ps.storagePath)) return;
-      if (seenPhotoValues.has(key)) return;
+      if (seenPhotoValues.has(key) || seenPhotoValues.has(ps.id)) return;
       const liveEntry = lookupEntry(ps.id || key);
       if (liveEntry && liveEntry.status === "uploaded") return;
 
-      const stepNum = getPhotoStepNumber(ps.category || "photo");
+      const target = ps.target
+        ? ({ ...ps.target } as PhotoIssueTarget)
+        : inferLegacySavedStatusTarget(
+            answers,
+            ps.category || "photo",
+            key,
+            reservedLegacyTargets
+          );
+      const currentPhotoValue = getPhotoValueAtTarget(answers, target);
+      const statusId = ps.id || key;
+      if (currentPhotoValue && currentPhotoValue !== statusId && currentPhotoValue !== key) {
+        return;
+      }
+
+      const stepNum = target.stepNumber || getPhotoStepNumber(ps.category || "photo");
       const owner = categoryOwnerInSeparate(ps.category || "");
       const blocks = isOwnerBlocking(owner, mode, activePartner);
       const waitingFor = getWaitingPartnerName(owner, mode, activePartner, answers);
-      const kind = savedStatusKindFromCategory(ps.category || "");
-      const side =
-        owner === "partnerA"
-          ? "bride"
-          : owner === "partnerB"
-          ? "groom"
-          : undefined;
 
       issues.push({
         id: `saved_${key}`,
@@ -574,10 +789,10 @@ export function getPhotoIssues(
             : "This photo is no longer available on this device. Add it again to continue."),
         reasonCode: ps.errorCode || "photo/lost-on-refresh",
         type: ps.status === "failed" ? "failed" : "lost",
+        photoValue: statusId,
         target: {
-          stepNumber: stepNum,
-          kind,
-          ...(side ? { side } : {}),
+          ...target,
+          photoValue: statusId,
           savedStatusKey: key,
         },
         owner,
@@ -1033,31 +1248,47 @@ export function replacePhotoForIssue(
       return { ...answers, couplePhotoUrl: newToken };
 
     case "q10_vip":
-      if (!target.memberId) return answers;
-      return {
-        ...answers,
-        q10_people: {
-          ...answers.q10_people,
-          familyMembers: (answers.q10_people?.familyMembers || []).map((m) =>
-            m.id === target.memberId ? { ...m, photoUrl: newToken } : m
-          ),
-        },
-      };
+      {
+        const members = answers.q10_people?.familyMembers || [];
+        const memberId =
+          target.memberId ||
+          members.find(
+            (member) =>
+              (!target.side || member.side === target.side) && !member.photoUrl
+          )?.id;
+        if (!memberId) return answers;
+        return {
+          ...answers,
+          q10_people: {
+            ...answers.q10_people,
+            familyMembers: members.map((m) =>
+              m.id === memberId ? { ...m, photoUrl: newToken } : m
+            ),
+          },
+        };
+      }
 
     case "q10_side_photo": {
       const sideKey = target.side === "groom" ? "groomSide" : "brideSide";
       const existing = answers.q10_people?.[sideKey] || { photos: [], notes: "" };
+      const matchIndex = target.photoId
+        ? existing.photos.findIndex((photo) => photo.id === target.photoId)
+        : oldVal
+        ? existing.photos.findIndex((photo) => photo.url === oldVal)
+        : -1;
+      const nextPhotos =
+        matchIndex >= 0
+          ? existing.photos.map((photo, index) =>
+              index === matchIndex ? { ...photo, url: newToken } : photo
+            )
+          : [...existing.photos, { id: target.photoId || newToken, url: newToken }];
       return {
         ...answers,
         q10_people: {
           ...answers.q10_people,
           [sideKey]: {
             ...existing,
-            photos: existing.photos.map((p) =>
-              (target.photoId ? p.id === target.photoId : p.url === oldVal)
-                ? { ...p, url: newToken }
-                : p
-            ),
+            photos: nextPhotos,
           },
         },
       };
@@ -1099,14 +1330,18 @@ export function replacePhotoForIssue(
     }
 
     case "q13_legacy_outfit": {
-      if (!answers.weddingOutfits) return answers;
-      const list = [...(answers.weddingOutfits.images || [])];
+      const existing = answers.weddingOutfits || {
+        links: [],
+        images: [],
+        notes: "",
+      };
+      const list = [...(existing.images || [])];
       const idx = oldVal ? list.indexOf(oldVal) : target.photoIndex ?? -1;
       if (idx >= 0) list[idx] = newToken;
       else list.push(newToken);
       return {
         ...answers,
-        weddingOutfits: { ...answers.weddingOutfits, images: list },
+        weddingOutfits: { ...existing, images: list },
       };
     }
 
@@ -1115,8 +1350,34 @@ export function replacePhotoForIssue(
         answers.decorEvents,
         answers.decorMoodBoard
       );
+      const activeEvents = usesLatestRequirements(answers)
+        ? events
+        : events.filter((event) => event.id === "wedding" || event.isLocked);
+      const selectedEventId =
+        target.eventId ||
+        activeEvents.find(
+          (event) =>
+            (event.images || []).filter((photo) =>
+              isRequirementPhotoCountable(
+                photo,
+                (value) => getPhotoUploadEntry(value)?.status
+              )
+            ).length < MIN_DECOR_PHOTOS_PER_EVENT
+        )?.id;
+      if (!selectedEventId) {
+        const existing = answers.decorMoodBoard || {
+          links: [],
+          images: [],
+          notes: "",
+        };
+        const images = [...existing.images];
+        const idx = oldVal ? images.indexOf(oldVal) : target.photoIndex ?? -1;
+        if (idx >= 0) images[idx] = newToken;
+        else images.push(newToken);
+        return { ...answers, decorMoodBoard: { ...existing, images } };
+      }
       const nextEvents = events.map((ev) => {
-        if (target.eventId && ev.id !== target.eventId) return ev;
+        if (ev.id !== selectedEventId) return ev;
         const list = [...(ev.images || [])];
         const idx = oldVal ? list.indexOf(oldVal) : target.photoIndex ?? -1;
         if (idx >= 0) list[idx] = newToken;

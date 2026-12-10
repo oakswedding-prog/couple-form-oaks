@@ -46,7 +46,10 @@ import {
   PartnerSlot,
 } from "../types/questionnaire.ts";
 import {
+  enrichLegacyPhotoStatusTargets,
+  getPhotoValueAtTarget,
   getPhotoIssues,
+  replacePhotoForIssue,
   summarizePhotoIssues,
   type PhotoIssue,
 } from "../utils/photoIssues.ts";
@@ -62,6 +65,7 @@ import {
   upgradeCoupleLetterIfNeeded,
 } from "../utils/coupleLetterGenerator.ts";
 import {
+  PENDING_PHOTO_PREFIX,
   countAllPhotosInAnswers,
   resetDraftUploadFolder,
   resumePendingUploadsFromIndexedDb,
@@ -2276,6 +2280,267 @@ async function listStorageFilesRecursive(
     listing.prefixes.map((prefix) => listStorageFilesRecursive(prefix))
   );
   return [...listing.items, ...nestedFiles.flat()];
+}
+
+export interface PhotoStorageRecheckResult {
+  repairedCount: number;
+  clearedStaleCount: number;
+  remainingIssueCount: number;
+}
+
+/**
+ * Pure repair step shared by the admin Storage re-check and its tests.
+ * It only links an object when its filename exactly matches the original upload token.
+ */
+export function reconcilePhotoStatusesFromStorage(
+  answers: QuestionnaireAnswers,
+  rawStatuses: Record<string, PhotoStatusEntry> | null | undefined,
+  availableStoragePaths: string[]
+): {
+  answers: QuestionnaireAnswers;
+  photoStatuses: Record<string, PhotoStatusEntry>;
+  repairedCount: number;
+  clearedStaleCount: number;
+  remainingIssueCount: number;
+} {
+  const statuses = enrichLegacyPhotoStatusTargets(answers, rawStatuses) || {};
+  let nextAnswers = answers;
+  const resolvedKeys = new Set<string>();
+  const matchedPaths = new Set<string>();
+  let repairedCount = 0;
+
+  for (const [key, status] of Object.entries(statuses)) {
+    if (!status || status.status === "uploaded") continue;
+
+    const statusIssue = getPhotoIssues(
+      nextAnswers,
+      "together",
+      "partnerA",
+      { savedPhotoStatuses: { [key]: status }, entryLookup: () => undefined }
+    ).find((issue) => issue.target.savedStatusKey === key);
+    if (!statusIssue) {
+      resolvedKeys.add(key);
+      continue;
+    }
+
+    const token = status.id || key;
+    const tokenSuffix = token.startsWith(PENDING_PHOTO_PREFIX)
+      ? token.slice(PENDING_PHOTO_PREFIX.length)
+      : "";
+    if (!tokenSuffix) continue;
+    const matchedPath = availableStoragePaths.find((path) => {
+      if (matchedPaths.has(path)) return false;
+      const filename = path.split("/").pop() || "";
+      const extensionAt = filename.lastIndexOf(".");
+      return extensionAt > 0 && filename.slice(0, extensionAt) === tokenSuffix;
+    });
+    if (!matchedPath) continue;
+
+    const repairedIssue: PhotoIssue = {
+      ...statusIssue,
+      target: {
+        ...statusIssue.target,
+        photoValue: token,
+        savedStatusKey: key,
+      },
+      photoValue: token,
+    };
+    const repairedAnswers = replacePhotoForIssue(
+      nextAnswers,
+      repairedIssue,
+      matchedPath
+    );
+    if (getPhotoValueAtTarget(repairedAnswers, repairedIssue.target) !== matchedPath) {
+      continue;
+    }
+
+    nextAnswers = repairedAnswers;
+    matchedPaths.add(matchedPath);
+    resolvedKeys.add(key);
+    repairedCount += 1;
+  }
+
+  const candidateStatuses = Object.fromEntries(
+    Object.entries(statuses).filter(
+      ([key, status]) => status?.status !== "uploaded" && !resolvedKeys.has(key)
+    )
+  );
+  const remainingIssues = getPhotoIssues(
+    nextAnswers,
+    "together",
+    "partnerA",
+    { savedPhotoStatuses: candidateStatuses, entryLookup: () => undefined }
+  );
+  const remainingKeys = new Set(
+    remainingIssues
+      .map((issue) => issue.target.savedStatusKey)
+      .filter((key): key is string => Boolean(key))
+  );
+  const photoStatuses = Object.fromEntries(
+    Object.entries(candidateStatuses).filter(([key]) => remainingKeys.has(key))
+  );
+  const sanitized = sanitizeAnswersForFirestore(nextAnswers);
+  const nextPhotoStatuses = {
+    ...sanitized.photoStatuses,
+    ...photoStatuses,
+  };
+  const report = buildNormalizedPhotoReport(
+    sanitized.answers,
+    nextPhotoStatuses
+  );
+  const previousUnresolvedCount = Object.values(statuses).filter(
+    (status) => status && status.status !== "uploaded"
+  ).length;
+
+  return {
+    answers: sanitized.answers,
+    photoStatuses: nextPhotoStatuses,
+    repairedCount,
+    clearedStaleCount: Math.max(
+      0,
+      previousUnresolvedCount - Object.keys(photoStatuses).length - repairedCount
+    ),
+    remainingIssueCount:
+      report.failedCount + report.lostCount + report.uploadingCount,
+  };
+}
+
+function comparableUpdatedAt(value: unknown): string {
+  if (
+    value &&
+    typeof value === "object" &&
+    "toMillis" in value &&
+    typeof (value as { toMillis?: unknown }).toMillis === "function"
+  ) {
+    return `timestamp:${(value as { toMillis: () => number }).toMillis()}`;
+  }
+  return String(value ?? "");
+}
+
+/**
+ * Admin-only Storage re-check. It only repairs files whose stored filename is
+ * an exact match for the failed upload token and aborts if either document changed
+ * while Storage was being checked. Text answers are never edited.
+ */
+export async function recheckSubmissionPhotos(
+  submissionId: string
+): Promise<PhotoStorageRecheckResult> {
+  const submissionRef = doc(db, "submissions", submissionId);
+  const submissionSnap = await getDoc(submissionRef);
+  if (!submissionSnap.exists()) throw new Error("Submission not found.");
+
+  const originalSubmission = submissionSnap.data() as SubmissionRecord;
+  const originalAnswers = originalSubmission.answers;
+  const originalPhotoStatuses = originalSubmission.photoStatuses || {};
+  const submissionVersion = comparableUpdatedAt(originalSubmission.updatedAt);
+  const token = originalSubmission.resumeToken;
+  const draftRef = isValidResumeToken(token) ? doc(db, "drafts", token) : null;
+  const draftSnap = draftRef ? await getDoc(draftRef) : null;
+  const linkedDraft =
+    draftSnap?.exists() && draftSnap.data().submissionId === submissionId;
+  const originalDraft = linkedDraft ? (draftSnap!.data() as DraftRecord) : null;
+  const draftVersion = comparableUpdatedAt(originalDraft?.updatedAt);
+
+  const files = await listStorageFilesRecursive(
+    ref(storage, `submissions/${submissionId}`)
+  );
+  const paths = files.map((file) => file.fullPath);
+  const submissionResult = reconcilePhotoStatusesFromStorage(
+    originalAnswers,
+    originalPhotoStatuses,
+    paths
+  );
+  const draftResult = originalDraft
+    ? reconcilePhotoStatusesFromStorage(
+        originalDraft.answers,
+        originalDraft.photoStatuses,
+        paths
+      )
+    : null;
+  const changed =
+    submissionResult.repairedCount > 0 ||
+    submissionResult.clearedStaleCount > 0 ||
+    Boolean(
+      draftResult &&
+        (draftResult.repairedCount > 0 || draftResult.clearedStaleCount > 0)
+    );
+
+  if (changed) {
+    const now = new Date().toISOString();
+    const report = buildNormalizedPhotoReport(
+      submissionResult.answers,
+      submissionResult.photoStatuses
+    );
+    const submissionState =
+      report.failedCount > 0 || report.lostCount > 0
+        ? "needs_attention"
+        : report.uploadingCount > 0
+        ? "photos_pending"
+        : "submitted";
+
+    await runTransaction(db, async (transaction) => {
+      const currentSubmissionSnap = await transaction.get(submissionRef);
+      if (!currentSubmissionSnap.exists()) {
+        throw new Error("Submission was removed while Storage was checked.");
+      }
+      if (
+        comparableUpdatedAt(currentSubmissionSnap.data().updatedAt) !==
+        submissionVersion
+      ) {
+        throw new Error(
+          "This submission changed during the Storage check. Refresh and try again."
+        );
+      }
+
+      let currentDraftSnap = null;
+      if (draftRef && originalDraft) {
+        currentDraftSnap = await transaction.get(draftRef);
+        if (
+          !currentDraftSnap.exists() ||
+          currentDraftSnap.data().submissionId !== submissionId ||
+          comparableUpdatedAt(currentDraftSnap.data().updatedAt) !== draftVersion
+        ) {
+          throw new Error(
+            "The resume draft changed during the Storage check. Refresh and try again."
+          );
+        }
+      }
+
+      transaction.update(submissionRef, {
+        answers: submissionResult.answers,
+        photoStatuses: submissionResult.photoStatuses,
+        pendingPhotoCount: report.uploadingCount,
+        submissionState,
+        updatedAt: now,
+      });
+
+      if (draftRef && originalDraft && currentDraftSnap?.exists() && draftResult) {
+        transaction.update(draftRef, {
+          answers: draftResult.answers,
+          photoStatuses: draftResult.photoStatuses,
+          updatedAt: now,
+        });
+      }
+    });
+
+    updateLocalCacheRecord(submissionId, (record) => ({
+      ...record,
+      answers: submissionResult.answers,
+      photoStatuses: submissionResult.photoStatuses,
+      pendingPhotoCount: report.uploadingCount,
+      submissionState,
+      updatedAt: now,
+    }));
+  }
+
+  return {
+    repairedCount:
+      submissionResult.repairedCount + (draftResult?.repairedCount || 0),
+    clearedStaleCount:
+      submissionResult.clearedStaleCount +
+      (draftResult?.clearedStaleCount || 0),
+    remainingIssueCount: submissionResult.remainingIssueCount,
+  };
 }
 
 async function deleteStorageFilesForSubmission(
