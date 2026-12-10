@@ -57,6 +57,7 @@ import {
   getPhotoIssues,
   removePhotoForIssue,
   replacePhotoForIssue,
+  stripUnresolvedOptionalQ10TreePhotos,
   summarizePhotoIssues,
   type PhotoIssue,
   type PhotoIssueTarget,
@@ -417,8 +418,9 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
     setFailureCode(null);
     setSubmitProgress(null);
     try {
+      const answersForPartSave = stripUnresolvedOptionalQ10TreePhotos(answers);
       const photoWait = await waitForSelectedPhotoUploads(
-        answers,
+        answersForPartSave,
         deadlineAt,
         (state) =>
           setSubmitProgress({
@@ -429,10 +431,10 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
           })
       );
       const currentIssues = summarizePhotoIssues(
-        getPhotoIssues(answers, effectiveMode, activePartner, {
+        getPhotoIssues(answersForPartSave, effectiveMode, activePartner, {
           savedPhotoStatuses,
         }),
-        answers
+        answersForPartSave
       );
       if (photoWait.timedOut || photoWait.uploading > 0) {
         throw new SubmissionConfirmationError(

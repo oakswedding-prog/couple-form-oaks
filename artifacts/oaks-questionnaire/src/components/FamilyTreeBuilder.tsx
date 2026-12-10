@@ -337,11 +337,7 @@ export const FamilyTreeBuilder: React.FC<FamilyTreeBuilderProps> = ({
           <FamilySideSection
             side="bride"
             title={brideLabel}
-            subtitle={
-              requireMinimums
-                ? `Add at least ${MIN_VIP_PER_SIDE} important people for ${brideLabel.toLowerCase()}. Each needs a name, a relationship and a photo. Tree uploads and notes are optional extras.`
-                : `Add important family & friends, upload a family tree, or write notes for ${brideLabel.toLowerCase()}.`
-            }
+            subtitle={`Add at least ${MIN_VIP_PER_SIDE} important people for ${brideLabel.toLowerCase()}. Each needs a name, a relationship and a photo. Tree uploads and notes are optional extras.`}
             photos={grouped.bride.photos}
             members={grouped.bride.members}
             notes={grouped.bride.notes}
@@ -371,11 +367,7 @@ export const FamilyTreeBuilder: React.FC<FamilyTreeBuilderProps> = ({
           <FamilySideSection
             side="groom"
             title={groomLabel}
-            subtitle={
-              requireMinimums
-                ? `Add at least ${MIN_VIP_PER_SIDE} important people for ${groomLabel.toLowerCase()}. Each needs a name, a relationship and a photo. Tree uploads and notes are optional extras.`
-                : `Add important family & friends, upload a family tree, or write notes for ${groomLabel.toLowerCase()}.`
-            }
+            subtitle={`Add at least ${MIN_VIP_PER_SIDE} important people for ${groomLabel.toLowerCase()}. Each needs a name, a relationship and a photo. Tree uploads and notes are optional extras.`}
             photos={grouped.groom.photos}
             members={grouped.groom.members}
             notes={grouped.groom.notes}

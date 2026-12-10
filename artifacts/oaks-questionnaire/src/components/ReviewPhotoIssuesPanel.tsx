@@ -68,6 +68,7 @@ export const ReviewPhotoIssuesPanel: React.FC<ReviewPhotoIssuesPanelProps> = ({
     blockingIssues,
     blockingUploading,
     partnerWaitingIssues,
+    optionalIssues,
   } = summary;
 
   const shortRefCode = (
@@ -137,7 +138,11 @@ export const ReviewPhotoIssuesPanel: React.FC<ReviewPhotoIssuesPanelProps> = ({
     onRemovePhoto(issue);
   };
 
-  if (blockingIssues.length === 0 && partnerWaitingIssues.length === 0) {
+  if (
+    blockingIssues.length === 0 &&
+    partnerWaitingIssues.length === 0 &&
+    optionalIssues.length === 0
+  ) {
     return (
       <div
         data-testid="review-photos-ready"
@@ -153,7 +158,11 @@ export const ReviewPhotoIssuesPanel: React.FC<ReviewPhotoIssuesPanelProps> = ({
     <section
       data-testid="review-photo-issues-panel"
       aria-label="Photos needing attention"
-      className="mt-6 rounded-2xl border border-red-200 bg-[#FFFDFB] p-4 sm:p-5 space-y-4 shadow-2xs"
+      className={`mt-6 rounded-2xl p-4 sm:p-5 space-y-4 shadow-2xs ${
+        blockingIssues.length > 0
+          ? "border border-red-200 bg-[#FFFDFB]"
+          : "border border-amber-200 bg-amber-50/60"
+      }`}
     >
       <input
         ref={replaceInputRef}
@@ -317,10 +326,96 @@ export const ReviewPhotoIssuesPanel: React.FC<ReviewPhotoIssuesPanelProps> = ({
       ) : (
         <div
           data-testid="review-photos-ready"
-          className="flex items-center gap-2.5 text-sm text-[#065F46]"
+          className={`flex items-center gap-2.5 text-sm ${
+            optionalIssues.length > 0 ? "text-amber-900" : "text-[#065F46]"
+          }`}
         >
-          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-          <span className="font-medium">All your photos are ready</span>
+          {optionalIssues.length > 0 ? (
+            <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          )}
+          <span className="font-medium">
+            {optionalIssues.length > 0
+              ? "Required photos are ready. Family-tree uploads are optional."
+              : "All your photos are ready"}
+          </span>
+        </div>
+      )}
+
+      {optionalIssues.length > 0 && (
+        <div className="space-y-2.5">
+          <div className="space-y-1">
+            <h3 className="text-sm font-semibold text-amber-950">
+              Optional family-tree uploads
+            </h3>
+            <p className="text-xs text-amber-900">
+              These uploads do not block sending. If one is unfinished, it may
+              be left out of the submission.
+            </p>
+          </div>
+          {actionError && blockingIssues.length === 0 && (
+            <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900">
+              {actionError}
+            </div>
+          )}
+          <div className="space-y-2">
+            {optionalIssues.map((issue) => {
+              const isRetrying = retryingId === issue.id;
+              return (
+                <div
+                  key={issue.id}
+                  className="rounded-xl border border-amber-200 bg-white/80 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-[#1A1A1A]">{issue.label}</p>
+                    <p className="mt-0.5 text-xs text-[#6A655D]">{issue.reason}</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {issue.canRetry && (
+                      <button
+                        type="button"
+                        disabled={isRetrying}
+                        onClick={() => void handleRetry(issue)}
+                        className="min-h-[34px] px-2.5 py-1.5 rounded-lg bg-[#FAF8F5] hover:bg-[#F2ECE1] border border-[#E5DDD2] text-[#1A1A1A] text-xs font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                      >
+                        <RotateCcw className={`w-3 h-3 ${isRetrying ? "animate-spin" : ""}`} />
+                        <span>{isRetrying ? "Retrying…" : "Retry"}</span>
+                      </button>
+                    )}
+                    {issue.canReplace && (
+                      <button
+                        type="button"
+                        onClick={() => handleTriggerReplace(issue)}
+                        className="min-h-[34px] px-2.5 py-1.5 rounded-lg bg-[#FAF8F5] hover:bg-[#F2ECE1] border border-[#E5DDD2] text-[#1A1A1A] text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Upload className="w-3 h-3 text-[#8C7043]" />
+                        <span>Replace photo</span>
+                      </button>
+                    )}
+                    {issue.canRemove && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemove(issue)}
+                        className="min-h-[34px] px-2.5 py-1.5 rounded-lg bg-white hover:bg-red-50 border border-red-200 text-red-700 text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Remove</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onGoToIssue(issue.target)}
+                      className="min-h-[34px] px-2.5 py-1.5 rounded-lg bg-white hover:bg-[#FAF8F5] border border-[#E5DDD2] text-[#1A1A1A] text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <span>Go to Q10</span>
+                      <ArrowRight className="w-3 h-3 text-[#8C7043]" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 

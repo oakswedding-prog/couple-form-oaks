@@ -69,6 +69,7 @@ export interface PhotoIssue {
   target: PhotoIssueTarget;
   owner: "shared" | PartnerSlot;
   blocksActivePartner: boolean;
+  optional?: boolean;
   waitingForPartnerName?: string;
   canRetry: boolean;
   canReplace: boolean;
@@ -88,6 +89,7 @@ export interface PhotoIssuesSummary {
   blockingUploading: PhotoIssue[];
   blockingMissingRequired: PhotoIssue[];
   partnerWaitingIssues: PhotoIssue[];
+  optionalIssues: PhotoIssue[];
   blockingUploadedCount: number;
   blockingTotalTrackedCount: number;
   canSendNow: boolean;
@@ -134,6 +136,56 @@ function isOwnerBlocking(
 ): boolean {
   if (mode !== "separate") return true;
   return owner === "shared" || owner === activePartner;
+}
+
+function isOptionalQ10TreeTarget(
+  target: { kind?: string } | null | undefined
+): boolean {
+  return target?.kind === "q10_side_photo" || target?.kind === "q10_legacy_tree";
+}
+
+/**
+ * Keep completed optional tree uploads, but remove unresolved tree-photo tokens
+ * from the final-send snapshot so they cannot block required VIP photos.
+ */
+export function stripUnresolvedOptionalQ10TreePhotos(
+  answers: QuestionnaireAnswers,
+  entryLookup: (tokenOrPath: string) => PhotoUploadEntry | undefined =
+    getPhotoUploadEntry
+): QuestionnaireAnswers {
+  const q10 = answers.q10_people;
+  if (!q10) return answers;
+
+  const keepOptionalPhoto = (
+    value: string | undefined | null
+  ): string | undefined => {
+    const clean = value?.trim();
+    if (!clean) return undefined;
+    if (!isPendingPhotoToken(clean)) return clean;
+    const entry = entryLookup(clean);
+    return entry?.status === "uploaded" && entry.uploadedStoragePath
+      ? clean
+      : undefined;
+  };
+
+  const filterSide = (side: typeof q10.brideSide) => ({
+    ...(side || { photos: [], notes: "" }),
+    notes: side?.notes || "",
+    photos: (side?.photos || []).flatMap((photo) => {
+      const url = keepOptionalPhoto(photo.url);
+      return url ? [{ ...photo, url }] : [];
+    }),
+  });
+
+  return {
+    ...answers,
+    q10_people: {
+      ...q10,
+      treePhotoUrl: keepOptionalPhoto(q10.treePhotoUrl),
+      brideSide: filterSide(q10.brideSide),
+      groomSide: filterSide(q10.groomSide),
+    },
+  };
 }
 
 function getWaitingPartnerName(
@@ -412,6 +464,7 @@ export function getPhotoIssues(
     label: string;
     owner: "shared" | PartnerSlot;
     target: PhotoIssueTarget;
+    optional?: boolean;
   }) => {
     const clean = params.value?.trim();
     if (!clean) return;
@@ -423,7 +476,8 @@ export function getPhotoIssues(
     const thumbnailUrl = isRenderablePreview(previewCandidate)
       ? previewCandidate
       : undefined;
-    const blocks = isOwnerBlocking(params.owner, mode, activePartner);
+    const canManage = isOwnerBlocking(params.owner, mode, activePartner);
+    const blocks = params.optional ? false : canManage;
     const waitingFor = getWaitingPartnerName(
       params.owner,
       mode,
@@ -445,10 +499,11 @@ export function getPhotoIssues(
         target: { ...params.target, photoValue: clean },
         owner: params.owner,
         blocksActivePartner: blocks,
+        ...(params.optional ? { optional: true } : {}),
         waitingForPartnerName: waitingFor,
-        canRetry: blocks,
-        canReplace: blocks,
-        canRemove: blocks,
+        canRetry: canManage,
+        canReplace: canManage,
+        canRemove: canManage,
       });
       return;
     }
@@ -467,6 +522,7 @@ export function getPhotoIssues(
         target: { ...params.target, photoValue: clean },
         owner: params.owner,
         blocksActivePartner: blocks,
+        ...(params.optional ? { optional: true } : {}),
         waitingForPartnerName: waitingFor,
         canRetry: false,
         canReplace: false,
@@ -489,6 +545,7 @@ export function getPhotoIssues(
         target: { ...params.target, photoValue: clean },
         owner: params.owner,
         blocksActivePartner: blocks,
+        ...(params.optional ? { optional: true } : {}),
         waitingForPartnerName: waitingFor,
         canRetry: false,
         canReplace: blocks,
@@ -562,6 +619,7 @@ export function getPhotoIssues(
         photoId: photo.id,
         photoIndex: idx,
       },
+      optional: true,
     });
   });
 
@@ -582,6 +640,7 @@ export function getPhotoIssues(
         photoId: photo.id,
         photoIndex: idx,
       },
+      optional: true,
     });
   });
 
@@ -594,6 +653,7 @@ export function getPhotoIssues(
       label: "Family tree photo",
       owner: "shared",
       target: { stepNumber: 10, kind: "q10_legacy_tree" },
+      optional: true,
     });
   }
 
@@ -774,7 +834,9 @@ export function getPhotoIssues(
 
       const stepNum = target.stepNumber || getPhotoStepNumber(ps.category || "photo");
       const owner = categoryOwnerInSeparate(ps.category || "");
-      const blocks = isOwnerBlocking(owner, mode, activePartner);
+      const canManage = isOwnerBlocking(owner, mode, activePartner);
+      const optional = isOptionalQ10TreeTarget(target);
+      const blocks = optional ? false : canManage;
       const waitingFor = getWaitingPartnerName(owner, mode, activePartner, answers);
 
       issues.push({
@@ -797,10 +859,11 @@ export function getPhotoIssues(
         },
         owner,
         blocksActivePartner: blocks,
+        ...(optional ? { optional: true } : {}),
         waitingForPartnerName: waitingFor,
         canRetry: Boolean(liveEntry && liveEntry.status === "error"),
-        canReplace: blocks,
-        canRemove: blocks,
+        canReplace: canManage,
+        canRemove: canManage,
       });
     });
   }
@@ -993,7 +1056,10 @@ export function summarizePhotoIssues(
   options?: Pick<GetPhotoIssuesOptions, "entryLookup">
 ): PhotoIssuesSummary {
   const blockingIssues = issues.filter((i) => i.blocksActivePartner);
-  const partnerWaitingIssues = issues.filter((i) => !i.blocksActivePartner);
+  const optionalIssues = issues.filter((i) => i.optional);
+  const partnerWaitingIssues = issues.filter(
+    (i) => !i.blocksActivePartner && !i.optional
+  );
   const blockingFailedOrLost = blockingIssues.filter(
     (i) => i.type === "failed" || i.type === "lost"
   );
@@ -1064,6 +1130,7 @@ export function summarizePhotoIssues(
     blockingUploading,
     blockingMissingRequired,
     partnerWaitingIssues,
+    optionalIssues,
     blockingUploadedCount,
     blockingTotalTrackedCount,
     canSendNow: blockingIssues.length === 0,

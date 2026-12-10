@@ -21,6 +21,7 @@ import {
   getPhotoIssues,
   removePhotoForIssue,
   replacePhotoForIssue,
+  stripUnresolvedOptionalQ10TreePhotos,
   summarizePhotoIssues,
 } from "./photoIssues.ts";
 import {
@@ -264,7 +265,7 @@ describe("Photo send gate (new drafts only)", () => {
     );
   });
 
-  it("blocks Send on a failed 4th photo, failed optional Q27 photo, or failed family tree photo", () => {
+  it("blocks failed required Q12 and Q27 photos but lets failed optional Q10 tree uploads pass", () => {
     const answers = buildHealthyNewDraft();
     const failedFourth = "pending_photo:sub_test_1:reference_4";
     const failedQ27 = "pending_photo:sub_test_1:one_last_thing_1";
@@ -292,10 +293,11 @@ describe("Photo send gate (new drafts only)", () => {
       entryLookup: (t) => entries.get(t),
     });
     assert.equal(summary.canSendNow, false);
-    assert.equal(summary.blockingFailedOrLost.length, 3);
+    assert.equal(summary.blockingFailedOrLost.length, 2);
+    assert.equal(summary.optionalIssues.length, 1);
     assert.deepEqual(
       summary.blockingFailedOrLost.map((i) => i.stepNumber).sort((a, b) => a - b),
-      [10, 12, 27]
+      [12, 27]
     );
   });
 
@@ -330,6 +332,79 @@ describe("Photo send gate (new drafts only)", () => {
     assert.ok(lostFromSaved);
     assert.equal(lostFromSaved.type, "failed");
     assert.equal(lostFromSaved.stepNumber, 12);
+  });
+
+  it("lets couples submit without optional Q10 tree uploads but keeps five VIP photos required", () => {
+    const answers = buildHealthyNewDraft();
+    const treeToken = "pending_photo:sub_test_1:tree_failed";
+    const legacyTreeToken = "pending_photo:sub_test_1:legacy_tree_failed";
+    answers.q10_people.brideSide.photos = [
+      { id: "tree_photo_1", url: treeToken, caption: "Family tree" },
+    ];
+    answers.q10_people.treePhotoUrl = legacyTreeToken;
+    answers.q10_people.treeNotes = "Optional family notes";
+    const entries = new Map<string, PhotoUploadEntry>([
+      [treeToken, makeEntry(treeToken, "error", { category: "family_tree" })],
+      [
+        legacyTreeToken,
+        makeEntry(legacyTreeToken, "error", { category: "family_tree" }),
+      ],
+    ]);
+    const lookup = (value: string) => entries.get(value);
+
+    const issues = getPhotoIssues(answers, "together", "partnerA", {
+      entryLookup: lookup,
+    });
+    const summary = summarizePhotoIssues(issues, answers, {
+      entryLookup: lookup,
+    });
+    assert.equal(summary.optionalIssues.length, 2);
+    assert.equal(summary.blockingIssues.length, 0);
+    assert.equal(summary.canSendNow, true);
+
+    const sendAnswers = stripUnresolvedOptionalQ10TreePhotos(answers, lookup);
+    assert.deepEqual(sendAnswers.q10_people.brideSide.photos, []);
+    assert.equal(sendAnswers.q10_people.treePhotoUrl, undefined);
+    assert.equal(sendAnswers.q10_people.treeNotes, "Optional family notes");
+    assert.equal(sendAnswers.q10_people.familyMembers.length, 10);
+
+    const savedStatusAnswers = buildHealthyNewDraft();
+    const savedOptionalSummary = summarizePhotoIssues(
+      getPhotoIssues(savedStatusAnswers, "together", "partnerA", {
+        savedPhotoStatuses: {
+          legacy_tree_failure: {
+            id: "pending_photo:sub_test_1:saved_tree_failure",
+            category: "family_tree",
+            status: "failed",
+            updatedAt: "2026-12-09T10:00:00.000Z",
+          },
+        },
+        entryLookup: () => undefined,
+      }),
+      savedStatusAnswers,
+      { entryLookup: () => undefined }
+    );
+    assert.equal(savedOptionalSummary.optionalIssues.length, 1);
+    assert.equal(savedOptionalSummary.canSendNow, true);
+
+    const vipToken = "pending_photo:sub_test_1:vip_required_failed";
+    answers.q10_people.familyMembers[0].photoUrl = vipToken;
+    entries.set(
+      vipToken,
+      makeEntry(vipToken, "error", { category: "bride_vip" })
+    );
+    const vipSummary = summarizePhotoIssues(
+      getPhotoIssues(answers, "together", "partnerA", { entryLookup: lookup }),
+      answers,
+      { entryLookup: lookup }
+    );
+    assert.equal(vipSummary.canSendNow, false);
+    assert.ok(
+      vipSummary.blockingIssues.some(
+        (issue) => issue.target.kind === "q10_vip" && issue.type === "failed"
+      )
+    );
+    assert.ok(vipSummary.blockingMissingRequired.length > 0);
   });
 
   it("blocks lost photos in older drafts without adding newer photo minimums", () => {

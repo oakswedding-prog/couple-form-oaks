@@ -13,3 +13,9 @@ Question 10 requires at least five named people per partner, with one photo and 
 **Why:** the user confirmed five people per partner after showing an existing draft accepting only one entry for the second partner.
 
 **How to apply:** enforce this question's rule independently of requirementsVersion. Separate mode requires only the active partner's five people; Together mode requires both partners' five people.
+
+Q10 family-tree uploads and written notes are optional. Their absence or upload failure must not block review or submission; they do not count toward the five VIP photos.
+
+**Why:** the user emphasized that only the VIP-list photos are a submission criterion.
+
+**How to apply:** keep tree uploads and notes outside mandatory-step and send gates, while retaining any optional tree images that finished uploading.

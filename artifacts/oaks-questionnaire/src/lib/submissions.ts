@@ -50,6 +50,7 @@ import {
   getPhotoValueAtTarget,
   getPhotoIssues,
   replacePhotoForIssue,
+  stripUnresolvedOptionalQ10TreePhotos,
   summarizePhotoIssues,
   type PhotoIssue,
 } from "../utils/photoIssues.ts";
@@ -1520,28 +1521,29 @@ export async function createSubmission(
     throw authErr;
   }
 
-  const requiredIssues = getPhotoIssues(answers, mode, activePartner, {
+  const answersForSubmission = stripUnresolvedOptionalQ10TreePhotos(answers);
+  const requiredIssues = getPhotoIssues(answersForSubmission, mode, activePartner, {
     savedPhotoStatuses: options?.savedPhotoStatuses,
   }).filter((issue) => issue.type === "missing_required" && issue.blocksActivePartner);
   if (requiredIssues.length > 0) {
     throw new PhotoSendBlockedError(requiredIssues);
   }
 
-  const initialLostIssues = getPhotoIssues(answers, "together", activePartner, {
+  const initialLostIssues = getPhotoIssues(answersForSubmission, "together", activePartner, {
     savedPhotoStatuses: options?.savedPhotoStatuses,
-  }).filter((issue) => issue.type === "lost");
+  }).filter((issue) => issue.type === "lost" && issue.blocksActivePartner);
   if (initialLostIssues.length > 0) {
     throw new PhotoSendBlockedError(initialLostIssues);
   }
 
   const photoWait = await waitForSelectedPhotoUploads(
-    answers,
+    answersForSubmission,
     deadlineAt,
     (state) => options?.onProgress?.({
       phase: "photos",
       uploadedPhotos: state.uploaded,
       totalPhotos: state.total,
-      message: "Waiting for every selected photo to finish uploading…",
+      message: "Waiting for required photos to finish uploading…",
     })
   );
   if (photoWait.timedOut || photoWait.uploading > 0) {
@@ -1550,12 +1552,13 @@ export async function createSubmission(
     );
   }
 
-  const allAssetIssues = getPhotoIssues(answers, "together", activePartner, {
+  const allAssetIssues = getPhotoIssues(answersForSubmission, "together", activePartner, {
     savedPhotoStatuses: options?.savedPhotoStatuses,
   }).filter((issue) =>
-    issue.type === "failed" || issue.type === "lost" || issue.type === "uploading"
+    issue.blocksActivePartner &&
+    (issue.type === "failed" || issue.type === "lost" || issue.type === "uploading")
   );
-  const remainingRequiredIssues = getPhotoIssues(answers, mode, activePartner, {
+  const remainingRequiredIssues = getPhotoIssues(answersForSubmission, mode, activePartner, {
     savedPhotoStatuses: options?.savedPhotoStatuses,
   }).filter((issue) => issue.type === "missing_required" && issue.blocksActivePartner);
   const remainingIssues = [...allAssetIssues, ...remainingRequiredIssues];
@@ -1563,7 +1566,7 @@ export async function createSubmission(
     throw new PhotoSendBlockedError(remainingIssues);
   }
 
-  const sanitizedPreview = sanitizeAnswersForFirestore(answers);
+  const sanitizedPreview = sanitizeAnswersForFirestore(answersForSubmission);
   if (
     sanitizedPreview.pendingCount > 0 ||
     sanitizedPreview.lostCount > 0 ||
@@ -1597,15 +1600,16 @@ export async function createSubmission(
     throw err;
   }
   if (existingSubmissionData?.finalized && existingSubmissionData?.linkLocked) {
-    const unresolvedPhotoIssues = getPhotoIssues(answers, "together", activePartner, {
+    const unresolvedPhotoIssues = getPhotoIssues(answersForSubmission, "together", activePartner, {
       savedPhotoStatuses: options?.savedPhotoStatuses,
     }).filter((issue) =>
-      issue.type === "failed" || issue.type === "lost" || issue.type === "uploading"
+      issue.blocksActivePartner &&
+      (issue.type === "failed" || issue.type === "lost" || issue.type === "uploading")
     );
     if (unresolvedPhotoIssues.length > 0) {
       throw new SubmissionRepairUnavailableError();
     }
-    const alreadySaved = sanitizeAnswersForFirestore(answers);
+    const alreadySaved = sanitizeAnswersForFirestore(answersForSubmission);
     clearConfirmedLocalState(session.submissionId);
     return {
       id: session.submissionId,
@@ -1636,11 +1640,11 @@ export async function createSubmission(
       submissionId: session.submissionId,
       resumeToken: session.resumeToken,
       ownerUid: existingSubmissionData?.ownerUid || authRes.uid,
-      answers,
+      answers: answersForSubmission,
       notificationsAlreadySent:
         existingSubmissionData?.emailNotificationStatus === "sent",
       existingDisplayId: existingSubmissionData?.displayId,
-      fillMode: options?.fillMode || answers.fillMode,
+      fillMode: options?.fillMode || answersForSubmission.fillMode,
       partnerProgress: options?.partnerProgress,
       participantUids: mergedParticipants,
       submittedIncompletePartner: options?.submittedIncompletePartner,
