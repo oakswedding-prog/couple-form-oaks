@@ -7,7 +7,7 @@ import type {
   PhotoStatusEntry,
   QuestionnaireAnswers,
 } from "../types/questionnaire.ts";
-import { getPartnerRole } from "./partnerRoles.ts";
+import { getPartnerRoleLabel } from "./partnerRoles.ts";
 
 export type NormalizedPhotoState =
   | "uploaded"
@@ -149,8 +149,8 @@ function getReadableSlotLabel(
   answers?: QuestionnaireAnswers
 ): string {
   const slug = (category || "").trim().toLowerCase();
-  const partnerARole = getPartnerRole(answers || {}, "partnerA");
-  const partnerBRole = getPartnerRole(answers || {}, "partnerB");
+  const partnerARole = getPartnerRoleLabel(answers || {}, "partnerA");
+  const partnerBRole = getPartnerRoleLabel(answers || {}, "partnerB");
   const partnerASide = `${partnerARole}'s Side`;
   const partnerBSide = `${partnerBRole}'s Side`;
   if (slug === "couple_photo") return "Couple Photo (Q1)";

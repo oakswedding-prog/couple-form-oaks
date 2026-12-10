@@ -258,7 +258,14 @@ export function buildMoodboardScene(page: MoodboardPage, index: number, total: n
       const sl = lineCount(page.subject, sw - 40, 30, "serif");
       const ty = sy + (sh - sl * 30 * LH - 22) / 2;
       const ey = text(els, page.subject, sx + 20, ty, sw - 40, { size: 30, color: C.ink, font: "serif", align: "center" });
-      text(els, page.side === "groom" ? "GROOM" : page.side === "bride" ? "BRIDE" : "", sx + 20, ey + 6, sw - 40, { size: 12, color: C.gold, align: "center" });
+      text(
+        els,
+        page.roleLabel || (page.side === "groom" ? "GROOM" : page.side === "bride" ? "BRIDE" : ""),
+        sx + 20,
+        ey + 6,
+        sw - 40,
+        { size: 12, color: C.gold, align: "center" }
+      );
     } else {
       text(els, "Shared / unassigned", sx, sy + 50, sw, { size: 26, color: C.soft, font: "serif" });
     }

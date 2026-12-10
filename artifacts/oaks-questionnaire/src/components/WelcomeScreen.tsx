@@ -6,16 +6,26 @@
 import React from "react";
 import { ArrowRight, Lock, Smartphone, Users } from "lucide-react";
 import { STUDIO_NAME, STUDIO_LOGO_URL } from "../constants.ts";
-import type { FillMode, PartnerSlot } from "../types/questionnaire.ts";
+import type {
+  FillMode,
+  PartnerRole,
+  PartnerRoleAssignments,
+  PartnerRoleLabels,
+  PartnerSlot,
+} from "../types/questionnaire.ts";
 
 interface WelcomeScreenProps {
   partner1: string;
   partner2: string;
+  partnerRoles?: PartnerRoleAssignments;
+  partnerRoleLabels?: PartnerRoleLabels;
   weddingDate: string;
   phone: string;
   email: string;
   onPartner1Change: (name: string) => void;
   onPartner2Change: (name: string) => void;
+  onPartnerRoleChange: (slot: PartnerSlot, role: PartnerRole) => void;
+  onPartnerRoleLabelChange: (slot: PartnerSlot, label: string) => void;
   onWeddingDateChange: (date: string) => void;
   onPhoneChange: (phone: string) => void;
   onEmailChange: (email: string) => void;
@@ -34,11 +44,15 @@ interface WelcomeScreenProps {
 export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   partner1,
   partner2,
+  partnerRoles,
+  partnerRoleLabels,
   weddingDate,
   phone,
   email,
   onPartner1Change,
   onPartner2Change,
+  onPartnerRoleChange,
+  onPartnerRoleLabelChange,
   onWeddingDateChange,
   onPhoneChange,
   onEmailChange,
@@ -56,7 +70,41 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   const hasNames = partner1.trim().length > 0 && partner2.trim().length > 0;
   const hasWeddingDate = weddingDate.trim().length > 0;
   const hasContact = phone.trim().length > 0 || email.trim().length > 0;
-  const isReady = hasNames && hasWeddingDate && hasContact;
+  const preserveLegacyRoleDefaults =
+    hasSavedProgress && !partnerRoles?.partnerA && !partnerRoles?.partnerB;
+  const roleForSlot = (slot: PartnerSlot): PartnerRole | undefined =>
+    partnerRoles?.[slot] ??
+    (preserveLegacyRoleDefaults ? (slot === "partnerA" ? "Bride" : "Groom") : undefined);
+  const roleLabelForSlot = (slot: PartnerSlot) =>
+    partnerRoleLabels?.[slot]?.trim() || "Other";
+  const roleIsReady = (slot: PartnerSlot) => {
+    const role = roleForSlot(slot);
+    return Boolean(role && (role !== "Other" || roleLabelForSlot(slot) !== "Other"));
+  };
+  const isReady =
+    hasNames &&
+    hasWeddingDate &&
+    hasContact &&
+    roleIsReady("partnerA") &&
+    roleIsReady("partnerB");
+  const roleProfiles = [
+    {
+      slot: "partnerA" as const,
+      name: partner1,
+      onNameChange: onPartner1Change,
+      nameId: "partner1-input",
+      placeholder: "e.g. Maya",
+    },
+    {
+      slot: "partnerB" as const,
+      name: partner2,
+      onNameChange: onPartner2Change,
+      nameId: "partner2-input",
+      placeholder: "e.g. Leo",
+    },
+  ].sort((left, right) =>
+    left.slot === activePartner ? -1 : right.slot === activePartner ? 1 : 0
+  );
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -214,43 +262,87 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
 
         {/* Couple Inputs with Cormorant Serif styling */}
         <form onSubmit={handleSubmit} className="space-y-4 max-w-md mx-auto text-left pt-2">
-          {/* Partner 1 Input */}
-          <div className="space-y-1.5">
-            <label
-              htmlFor="partner1-input"
-              className="block font-cormorant tracking-[0.22em] text-xs sm:text-[13px] font-medium text-[#4A453E] uppercase"
-            >
-              YOUR FIRST NAME <span className="text-[#B08D57] font-semibold">*</span>
-            </label>
-            <input
-              id="partner1-input"
-              type="text"
-              value={partner1}
-              onChange={(e) => onPartner1Change(e.target.value)}
-              placeholder="e.g. Maya"
-              autoComplete="given-name"
-              className="w-full px-5 py-3.5 font-cormorant text-[19px] sm:text-[21px] text-[#1A1A1A] placeholder:text-[#5F5F5F]/40 bg-white border border-[#E5DDD2] rounded-2xl focus:outline-hidden focus:border-[#1A1A1A] focus:ring-2 focus:ring-[#B08D57]/20 shadow-xs min-h-[54px]"
-            />
-          </div>
-
-          {/* Partner 2 Input */}
-          <div className="space-y-1.5">
-            <label
-              htmlFor="partner2-input"
-              className="block font-cormorant tracking-[0.22em] text-xs sm:text-[13px] font-medium text-[#4A453E] uppercase"
-            >
-              YOUR PARTNER&apos;S FIRST NAME <span className="text-[#B08D57] font-semibold">*</span>
-            </label>
-            <input
-              id="partner2-input"
-              type="text"
-              value={partner2}
-              onChange={(e) => onPartner2Change(e.target.value)}
-              placeholder="e.g. Leo"
-              autoComplete="off"
-              className="w-full px-5 py-3.5 font-cormorant text-[19px] sm:text-[21px] text-[#1A1A1A] placeholder:text-[#5F5F5F]/40 bg-white border border-[#E5DDD2] rounded-2xl focus:outline-hidden focus:border-[#1A1A1A] focus:ring-2 focus:ring-[#B08D57]/20 shadow-xs min-h-[54px]"
-            />
-          </div>
+          {roleProfiles.map((profile) => {
+            const role = roleForSlot(profile.slot);
+            const isFilling = profile.slot === activePartner;
+            const roleOptions: PartnerRole[] = ["Bride", "Groom", "Other"];
+            return (
+              <section
+                key={profile.slot}
+                className="space-y-3 rounded-2xl border border-[#E8DFD3] bg-[#FAF8F5]/70 p-4"
+              >
+                <div className="space-y-1">
+                  <h2 className="font-cormorant text-lg text-[#1A1A1A]">
+                    {isFilling ? "Who is filling this out?" : "Your partner's role"}
+                  </h2>
+                  <p className="text-xs text-[#7A756D]">
+                    Choose a role, then enter the name for that person.
+                  </p>
+                </div>
+                <div
+                  role="radiogroup"
+                  aria-label={isFilling ? "Who is filling this out?" : "Your partner's role"}
+                  className="grid grid-cols-3 gap-2"
+                >
+                  {roleOptions.map((option) => (
+                    <button
+                      key={option}
+                      type="button"
+                      role="radio"
+                      aria-checked={role === option}
+                      onClick={() => onPartnerRoleChange(profile.slot, option)}
+                      className={`min-h-[42px] rounded-xl border px-3 py-2 text-sm font-medium transition-colors ${
+                        role === option
+                          ? "border-[#1A1A1A] bg-[#1A1A1A] text-white"
+                          : "border-[#E5DDD2] bg-white text-[#4A453E] hover:border-[#B08D57]"
+                      }`}
+                    >
+                      {option}
+                    </button>
+                  ))}
+                </div>
+                {role === "Other" && (
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor={`${profile.nameId}-role-label`}
+                      className="block text-xs font-medium text-[#4A453E]"
+                    >
+                      Your custom role label
+                    </label>
+                    <input
+                      id={`${profile.nameId}-role-label`}
+                      type="text"
+                      value={partnerRoleLabels?.[profile.slot] || ""}
+                      onChange={(event) =>
+                        onPartnerRoleLabelChange(profile.slot, event.target.value)
+                      }
+                      placeholder="e.g. Partner"
+                      maxLength={48}
+                      className="w-full rounded-xl border border-[#E5DDD2] bg-white px-4 py-3 font-cormorant text-lg text-[#1A1A1A] placeholder:text-[#5F5F5F]/40 focus:border-[#1A1A1A] focus:outline-hidden focus:ring-2 focus:ring-[#B08D57]/20"
+                    />
+                  </div>
+                )}
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor={profile.nameId}
+                    className="block font-cormorant tracking-[0.22em] text-xs sm:text-[13px] font-medium text-[#4A453E] uppercase"
+                  >
+                    {isFilling ? "YOUR FIRST NAME" : "YOUR PARTNER'S FIRST NAME"}{" "}
+                    <span className="text-[#B08D57] font-semibold">*</span>
+                  </label>
+                  <input
+                    id={profile.nameId}
+                    type="text"
+                    value={profile.name}
+                    onChange={(event) => profile.onNameChange(event.target.value)}
+                    placeholder={profile.placeholder}
+                    autoComplete={isFilling ? "given-name" : "off"}
+                    className="w-full min-h-[54px] rounded-2xl border border-[#E5DDD2] bg-white px-5 py-3.5 font-cormorant text-[19px] text-[#1A1A1A] placeholder:text-[#5F5F5F]/40 shadow-xs focus:border-[#1A1A1A] focus:outline-hidden focus:ring-2 focus:ring-[#B08D57]/20 sm:text-[21px]"
+                  />
+                </div>
+              </section>
+            );
+          })}
 
           {/* Wedding Date Input */}
           <div className="space-y-1.5">

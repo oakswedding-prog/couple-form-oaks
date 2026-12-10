@@ -26,7 +26,6 @@ import {
 import {
   getRoleAwareQ10People,
   getRoleAwareWardrobe,
-  getRoleLabelForStoredSide,
 } from "./partnerRoles.ts";
 import { getGroupedDecorEvents } from "./decorEvents.ts";
 import {
@@ -239,7 +238,9 @@ class PdfTextFlow {
     title: string,
     bridePeople: { name: string; relationship: string }[],
     groomPeople: { name: string; relationship: string }[],
-    sharedPeople: { name: string; relationship: string }[] = []
+    sharedPeople: { name: string; relationship: string }[] = [],
+    brideRoleLabel = "Bride",
+    groomRoleLabel = "Groom"
   ) {
     const columnGap = 8;
     const columnWidth = (this.width - columnGap) / 2;
@@ -275,8 +276,8 @@ class PdfTextFlow {
       this.doc.setFont("helvetica", "bold");
       this.doc.setFontSize(8.2);
       this.doc.setTextColor(140, 112, 67);
-      this.doc.text("BRIDE'S SIDE", leftX, this.y + 3);
-      this.doc.text("GROOM'S SIDE", rightX, this.y + 3);
+      this.doc.text(`${brideRoleLabel.toUpperCase()}'S SIDE`, leftX, this.y + 3);
+      this.doc.text(`${groomRoleLabel.toUpperCase()}'S SIDE`, rightX, this.y + 3);
       this.doc.setDrawColor(229, 221, 210);
       this.doc.line(leftX, this.y + 5, leftX + columnWidth, this.y + 5);
       this.doc.line(rightX, this.y + 5, rightX + columnWidth, this.y + 5);
@@ -458,7 +459,13 @@ export async function exportToPdf(rawSubmission: SubmissionRecord) {
   const cheatSheetText = isOutdatedCheatSheet
     ? synthesizeCheatSheet(submission.answers)
     : submission.cheatSheet!;
-  const cheatSheetDoc = parseCheatSheetDocument(cheatSheetText, p1, p2);
+  const cheatSheetDoc = parseCheatSheetDocument(
+    cheatSheetText,
+    p1,
+    p2,
+    submission.answers
+  );
+  const cheatSheetPeopleLabels = getRoleAwareQ10People(submission.answers);
 
   // 01 — THE VIBE (Across Top)
   doc.setFillColor(250, 248, 245);
@@ -578,7 +585,11 @@ export async function exportToPdf(rawSubmission: SubmissionRecord) {
   let famY = rightY + 9.5;
   cheatSheetDoc.importantPeople.slice(0, 5).forEach((p) => {
     const sidePrefix =
-      p.side === "bride" ? "[Bride] " : p.side === "groom" ? "[Groom] " : "";
+      p.side === "bride"
+        ? `[${cheatSheetPeopleLabels.brideRoleLabel}] `
+        : p.side === "groom"
+        ? `[${cheatSheetPeopleLabels.groomRoleLabel}] `
+        : "";
     doc.text(`• ${sidePrefix}${p.name} — ${p.relationship}`, col2X + 3.5, famY);
     famY += 3.8;
   });
@@ -911,8 +922,8 @@ export async function exportToPdf(rawSubmission: SubmissionRecord) {
     return parts.length > 0 ? `${label}: ${parts.join(" | ")}` : null;
   };
   const q10AnswerLines = [
-    formatPdfSideText("Bride's Side", groupedPeople.bride),
-    formatPdfSideText("Groom's Side", groupedPeople.groom),
+    formatPdfSideText(`${groupedPeople.brideRoleLabel}'s Side`, groupedPeople.bride),
+    formatPdfSideText(`${groupedPeople.groomRoleLabel}'s Side`, groupedPeople.groom),
     groupedPeople.sharedMembers.length > 0
       ? `Both Sides: ${groupedPeople.sharedMembers
           .map((m) => `${m.name} (${m.relationship})`)
@@ -951,8 +962,8 @@ export async function exportToPdf(rawSubmission: SubmissionRecord) {
   const q13PdfAnswerText = groupedWardrobe.legacyShared
     ? `Notes: ${groupedWardrobe.legacyShared.notes || "None"}\nLinks: ${groupedWardrobe.legacyShared.links.join(", ") || "None"}`
     : [
-        formatWardrobePdfSideText("Bride's wardrobe", groupedWardrobe.bride) || "Bride's wardrobe: None",
-        formatWardrobePdfSideText("Groom's wardrobe", groupedWardrobe.groom) || "Groom's wardrobe: None",
+        formatWardrobePdfSideText(`${groupedWardrobe.brideRoleLabel}'s wardrobe`, groupedWardrobe.bride) || `${groupedWardrobe.brideRoleLabel}'s wardrobe: None`,
+        formatWardrobePdfSideText(`${groupedWardrobe.groomRoleLabel}'s wardrobe`, groupedWardrobe.groom) || `${groupedWardrobe.groomRoleLabel}'s wardrobe: None`,
       ].join("\n\n");
 
   const groupedDecor = getGroupedDecorEvents(ans);
@@ -982,7 +993,7 @@ export async function exportToPdf(rawSubmission: SubmissionRecord) {
     { q: "Q7. What do you love most about each other?", a: `${p1}: ${ans.q7_loveMost?.partnerA || "N/A"}\n${p2}: ${ans.q7_loveMost?.partnerB || "N/A"}` },
     { q: "Q8. Funny story / inside joke?", a: ans.q8_funnyStory || "Not answered" },
     { q: "Q9. How did the proposal happen?", a: ans.q9_proposal?.story || "Not answered" },
-    { q: "Q10. Family members & tree (Bride & Groom sides)", a: q10AnswerLines.join("\n") || "None" },
+    { q: `Q10. Family members & tree (${groupedPeople.brideRoleLabel} & ${groupedPeople.groomRoleLabel} sides)`, a: q10AnswerLines.join("\n") || "None" },
     { q: "Q11. Film & photo feel?", a: formatSplitTextForExport(ans, "q11_filmFeel", filmFeelStr || "Not answered") },
     { q: "Q12. References & Links", a: `Links: ${(ans.q12_references?.links || []).join(", ") || "None"}\nNotes: ${ans.q12_references?.notes || "None"}` },
     { q: "Q13. Have you finalised your wedding wardrobe? Share your outfit plans, colour preferences, and styling ideas. Knowing these details helps us plan your photography and films more thoughtfully.", a: q13PdfAnswerText },
@@ -1105,7 +1116,7 @@ export async function exportToPdf(rawSubmission: SubmissionRecord) {
         y += 30;
       };
 
-      await renderPdfSidePhotos("Bride's Side Family & VIP Photos", [
+      await renderPdfSidePhotos(`${groupedPeople.brideRoleLabel}'s Side Family & VIP Photos`, [
         ...groupedPeople.bride.photos.map((ph, idx) => ({
           url: ph.url,
           label: ph.caption?.trim() || `Photo ${idx + 1}`,
@@ -1115,7 +1126,7 @@ export async function exportToPdf(rawSubmission: SubmissionRecord) {
           .map((m) => ({ url: m.photoUrl!, label: m.name })),
       ]);
 
-      await renderPdfSidePhotos("Groom's Side Family & VIP Photos", [
+      await renderPdfSidePhotos(`${groupedPeople.groomRoleLabel}'s Side Family & VIP Photos`, [
         ...groupedPeople.groom.photos.map((ph, idx) => ({
           url: ph.url,
           label: ph.caption?.trim() || `Photo ${idx + 1}`,
@@ -1244,11 +1255,11 @@ export async function exportToPdf(rawSubmission: SubmissionRecord) {
         );
       } else {
         await renderPdfWardrobePhotos(
-          "Bride's wardrobe — Outfit Photos",
+          `${groupedWardrobe.brideRoleLabel}'s wardrobe — Outfit Photos`,
           groupedWardrobe.bride.photos
         );
         await renderPdfWardrobePhotos(
-          "Groom's wardrobe — Outfit Photos",
+          `${groupedWardrobe.groomRoleLabel}'s wardrobe — Outfit Photos`,
           groupedWardrobe.groom.photos
         );
       }
@@ -1397,7 +1408,7 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
   const brideSidePhotoBytes = await Promise.all(
     [
       ...groupedDocxPeople.bride.photos.map((ph, idx) => ({
-        name: ph.caption?.trim() || `Bride's Side Photo ${idx + 1}`,
+        name: ph.caption?.trim() || `${groupedDocxPeople.brideRoleLabel}'s Side Photo ${idx + 1}`,
         url: ph.url,
       })),
       ...groupedDocxPeople.bride.members
@@ -1413,7 +1424,7 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
   const groomSidePhotoBytes = await Promise.all(
     [
       ...groupedDocxPeople.groom.photos.map((ph, idx) => ({
-        name: ph.caption?.trim() || `Groom's Side Photo ${idx + 1}`,
+        name: ph.caption?.trim() || `${groupedDocxPeople.groomRoleLabel}'s Side Photo ${idx + 1}`,
         url: ph.url,
       })),
       ...groupedDocxPeople.groom.members
@@ -1768,9 +1779,9 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
           new Paragraph({ text: "" }),
 
           // Q10
-          new Paragraph({ children: [new TextRun({ text: "10. Family & People (Bride & Groom Sides)", bold: true })] }),
+          new Paragraph({ children: [new TextRun({ text: `10. Family & People (${groupedDocxPeople.brideRoleLabel} & ${groupedDocxPeople.groomRoleLabel} Sides)`, bold: true })] }),
           new Paragraph({
-            children: [new TextRun({ text: "Bride's Side:", bold: true })],
+            children: [new TextRun({ text: `${groupedDocxPeople.brideRoleLabel}'s Side:`, bold: true })],
           }),
           new Paragraph({
             text:
@@ -1804,7 +1815,7 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
                 })
             ),
           new Paragraph({
-            children: [new TextRun({ text: "Groom's Side:", bold: true })],
+            children: [new TextRun({ text: `${groupedDocxPeople.groomRoleLabel}'s Side:`, bold: true })],
           }),
           new Paragraph({
             text:
@@ -1939,7 +1950,7 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
               ]
             : [
                 new Paragraph({
-                  children: [new TextRun({ text: "Bride's wardrobe", bold: true })],
+                  children: [new TextRun({ text: `${groupedDocxWardrobe.brideRoleLabel}'s wardrobe`, bold: true })],
                 }),
                 new Paragraph({
                   text: `Notes: ${groupedDocxWardrobe.bride.notes || "None"} | Links: ${
@@ -1961,7 +1972,7 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
                       })
                   ),
                 new Paragraph({
-                  children: [new TextRun({ text: "Groom's wardrobe", bold: true })],
+                  children: [new TextRun({ text: `${groupedDocxWardrobe.groomRoleLabel}'s wardrobe`, bold: true })],
                 }),
                 new Paragraph({
                   text: `Notes: ${groupedDocxWardrobe.groom.notes || "None"} | Links: ${
@@ -2335,7 +2346,12 @@ export async function exportCheatSheetPdf(
   const cheatSheetText = isOutdatedCheatSheet
     ? synthesizeCheatSheet(submission.answers)
     : (cheatSheetTextProp || submission.cheatSheet)!;
-  const cheatSheetDoc = parseCheatSheetDocument(cheatSheetText, p1, p2);
+  const cheatSheetDoc = parseCheatSheetDocument(
+    cheatSheetText,
+    p1,
+    p2,
+    submission.answers
+  );
   const flow = new PdfTextFlow(doc, "Shoot Day Cheat Sheet", title, left, contentWidth, 50);
   const sectionLayout: PdfSectionLayout = { before: 4, after: 5 };
   const paragraphLayout: PdfFlowOptions = { lineHeight: 5, after: 3 };
@@ -2362,7 +2378,6 @@ export async function exportCheatSheetPdf(
   const inferPersonSide = (
     person: (typeof cheatSheetDoc.importantPeople)[number]
   ): "bride" | "groom" | "shared" => {
-    if (person.side) return person.side;
     const name = normalizedName(person.name);
     if (
       groupedQ10.bride.members.some((member) => normalizedName(member.name) === name) ||
@@ -2376,12 +2391,15 @@ export async function exportCheatSheetPdf(
     ) {
       return "groom";
     }
+    if (person.side) return person.side;
     const member = submission.answers.q10_people?.familyMembers?.find(
       (item) => normalizedName(item.name) === name
     );
-    return member?.side === "bride" || member?.side === "groom"
-      ? getRoleLabelForStoredSide(submission.answers, member.side).toLowerCase() as "bride" | "groom"
-      : "shared";
+    if (member?.side === "bride" || member?.side === "groom") {
+      const memberSlot = member.side === "bride" ? "partnerA" : "partnerB";
+      return groupedQ10.bridePartnerSlot === memberSlot ? "bride" : "groom";
+    }
+    return "shared";
   };
   const bridePeople = cheatSheetDoc.importantPeople.filter(
     (person) => inferPersonSide(person) === "bride"
@@ -2392,7 +2410,14 @@ export async function exportCheatSheetPdf(
   const sharedPeople = cheatSheetDoc.importantPeople.filter(
     (person) => inferPersonSide(person) === "shared"
   );
-  flow.peopleColumns("04 — IMPORTANT PEOPLE", bridePeople, groomPeople, sharedPeople);
+  flow.peopleColumns(
+    "04 — IMPORTANT PEOPLE",
+    bridePeople,
+    groomPeople,
+    sharedPeople,
+    groupedQ10.brideRoleLabel,
+    groupedQ10.groomRoleLabel
+  );
 
   if (groupedQ10.legacyTreeNotes) {
     flow.wrapped(`Family tree notes: ${groupedQ10.legacyTreeNotes}`, {

@@ -76,18 +76,39 @@ export const INITIAL_ANSWERS: QuestionnaireAnswers = createInitialAnswers();
  */
 export function sanitizeAnswers(raw: any): QuestionnaireAnswers {
   if (!raw || typeof raw !== "object") return createInitialAnswers();
-  const partnerRoles =
-    (raw.partnerRoles?.partnerA === "Bride" || raw.partnerRoles?.partnerA === "Groom") &&
-    (raw.partnerRoles?.partnerB === "Bride" || raw.partnerRoles?.partnerB === "Groom")
-      ? {
-          partnerA: raw.partnerRoles.partnerA,
-          partnerB: raw.partnerRoles.partnerB,
-        } as const
-      : undefined;
+  const partnerRoles = {
+    ...(raw.partnerRoles?.partnerA === "Bride" ||
+    raw.partnerRoles?.partnerA === "Groom" ||
+    raw.partnerRoles?.partnerA === "Other"
+      ? { partnerA: raw.partnerRoles.partnerA }
+      : {}),
+    ...(raw.partnerRoles?.partnerB === "Bride" ||
+    raw.partnerRoles?.partnerB === "Groom" ||
+    raw.partnerRoles?.partnerB === "Other"
+      ? { partnerB: raw.partnerRoles.partnerB }
+      : {}),
+  };
+  const partnerRoleLabels = partnerRoles
+    ? {
+        ...(partnerRoles.partnerA === "Other" &&
+        typeof raw.partnerRoleLabels?.partnerA === "string" &&
+        raw.partnerRoleLabels.partnerA.trim()
+          ? { partnerA: raw.partnerRoleLabels.partnerA.trim().slice(0, 48) }
+          : {}),
+        ...(partnerRoles.partnerB === "Other" &&
+        typeof raw.partnerRoleLabels?.partnerB === "string" &&
+        raw.partnerRoleLabels.partnerB.trim()
+          ? { partnerB: raw.partnerRoleLabels.partnerB.trim().slice(0, 48) }
+          : {}),
+      }
+    : undefined;
   return {
     partner1: typeof raw.partner1 === "string" ? raw.partner1 : "",
     partner2: typeof raw.partner2 === "string" ? raw.partner2 : "",
-    ...(partnerRoles ? { partnerRoles } : {}),
+    ...(Object.keys(partnerRoles).length > 0 ? { partnerRoles } : {}),
+    ...(partnerRoleLabels && Object.keys(partnerRoleLabels).length > 0
+      ? { partnerRoleLabels }
+      : {}),
     weddingDate: typeof raw.weddingDate === "string" ? raw.weddingDate : "",
     phone: typeof raw.phone === "string" ? raw.phone : "",
     email: typeof raw.email === "string" ? raw.email : "",

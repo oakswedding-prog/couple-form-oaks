@@ -873,7 +873,7 @@ export function synthesizeCoupleLetter(
     if (combinedFamilyNames.length > 0) {
       const familyNames = combinedFamilyNames.slice(0, 6).join(", ");
       lines.push(
-        `Weddings are as much about the people around you as the two of you at the altar. We've noted the important family members and loved ones from both the bride's and groom's sides who matter deeply to you — including ${familyNames}. Our team will ensure they are warmly and thoughtfully captured throughout the key ceremonies.`
+        `Weddings are as much about the people around you as the two of you at the altar. We've noted the important family members and loved ones who matter deeply to you — including ${familyNames}. Our team will ensure they are warmly and thoughtfully captured throughout the key ceremonies.`
       );
       lines.push("");
     }

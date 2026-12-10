@@ -30,7 +30,7 @@ The photography and cinematography crew should be able to scan all 27 answers in
 4. **If a question is unanswered**, output strictly: \`- Not provided\`
 5. **Zero assumptions.** Never invent, guess, or extrapolate details the couple did not provide.
 6. **Simple, clear English** readable at a glance by the photography and film crew.
-7. **Use answers.partnerRoles for Bride/Groom labels when present. Never infer roles from partner order, names, photos, or pronouns.**
+7. **Use answers.partnerRoles and answers.partnerRoleLabels for each person's role label. Never infer roles or pronouns from partner order, names, or photos. Use neutral wording unless the couple explicitly provides pronouns.**
 
 ### EXACT OUTPUT STRUCTURE
 Start with:
@@ -494,8 +494,8 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
     }
   };
 
-  appendSideBullets("Bride's Side", groupedPeople.bride);
-  appendSideBullets("Groom's Side", groupedPeople.groom);
+  appendSideBullets(`${groupedPeople.brideRoleLabel}'s Side`, groupedPeople.bride);
+  appendSideBullets(`${groupedPeople.groomRoleLabel}'s Side`, groupedPeople.groom);
 
   for (const m of groupedPeople.sharedMembers.slice(0, 6)) {
     const mustFlag = m.mustCapture ? " · Must capture" : "";
@@ -570,8 +570,8 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
   if (groupedWardrobe.legacyShared) {
     q13Bullets.push(...summarizeMediaAndNotes(answers.weddingOutfits, "Outfit"));
   } else {
-    appendWardrobeBullets("Bride's wardrobe", groupedWardrobe.bride);
-    appendWardrobeBullets("Groom's wardrobe", groupedWardrobe.groom);
+    appendWardrobeBullets(`${groupedWardrobe.brideRoleLabel}'s wardrobe`, groupedWardrobe.bride);
+    appendWardrobeBullets(`${groupedWardrobe.groomRoleLabel}'s wardrobe`, groupedWardrobe.groom);
   }
   pushQuestion(
     lines,

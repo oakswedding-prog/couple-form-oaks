@@ -179,6 +179,12 @@ export function MoodboardDocumentEditor({
     () => document.pages.find((page) => page.id === selectedPageId) || document.pages[0],
     [document.pages, selectedPageId],
   );
+  const firstRoleLabel =
+    document.pages.find((page) => page.section === "family" && page.side === "bride" && page.roleLabel)?.roleLabel ||
+    "Bride";
+  const secondRoleLabel =
+    document.pages.find((page) => page.section === "family" && page.side === "groom" && page.roleLabel)?.roleLabel ||
+    "Groom";
   const noteLimit = currentPage?.kind === "details" || currentPage?.kind === "family" || currentPage?.kind === "divider" ? 1 : 3;
   const linkLimit = currentPage?.kind === "cover" || currentPage?.kind === "family" || currentPage?.kind === "divider" ? 3 : 5;
   const canAddPageLink = currentPage?.kind !== "details" || currentPage.lines.length === 0;
@@ -831,7 +837,16 @@ export function MoodboardDocumentEditor({
             <div className="mb-3"><SectionLabel>People in frame</SectionLabel><h3 id="moodboard-people-heading" className="mt-1 text-sm font-semibold">Portraits</h3></div>
             <div className="mb-4 grid gap-2 sm:grid-cols-3">
               <label className="space-y-1 text-[11px] font-medium text-[#766B5F]"><span>Family heading</span><input data-testid="input-family-subject" maxLength={120} className={inputClass} value={familySubject} onChange={(event) => setFamilySubject(event.target.value)} /></label>
-              <label className="space-y-1 text-[11px] font-medium text-[#766B5F]"><span>Family side</span><select data-testid="select-family-side" className={inputClass} value={currentPage.side || "shared"} onChange={(event) => updatePage({ ...currentPage, side: event.target.value as MoodboardPage["side"] }, "Edit family side")}><option value="bride">Bride</option><option value="groom">Groom</option><option value="shared">Shared</option></select></label>
+              <label className="space-y-1 text-[11px] font-medium text-[#766B5F]"><span>Family side</span><select data-testid="select-family-side" className={inputClass} value={currentPage.side || "shared"} onChange={(event) => {
+                const side = event.target.value as MoodboardPage["side"];
+                const roleLabel = side === "bride" ? firstRoleLabel : side === "groom" ? secondRoleLabel : undefined;
+                updatePage({
+                  ...currentPage,
+                  side,
+                  roleLabel,
+                  title: roleLabel ? `${roleLabel}'s Family Tree` : "Shared Family Tree",
+                }, "Edit family side");
+              }}><option value="bride">{firstRoleLabel}</option><option value="groom">{secondRoleLabel}</option><option value="shared">Shared</option></select></label>
               <label className="space-y-1 text-[11px] font-medium text-[#766B5F]"><span>Group label</span><input data-testid="input-family-group" maxLength={80} className={inputClass} value={familyGroupLabel} onChange={(event) => setFamilyGroupLabel(event.target.value)} /></label>
               <div className="sm:col-span-3"><button type="button" data-testid="button-save-family-heading" className={buttonClass} onClick={() => updatePage({ ...currentPage, subject: familySubject.trim() || undefined, group: familyGroupLabel.trim() || undefined }, "Edit family heading")}>Apply family heading</button></div>
             </div>
@@ -849,7 +864,7 @@ export function MoodboardDocumentEditor({
                     <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-2">
                     <label className="space-y-1 text-[11px] font-medium text-[#766B5F]"><span>Name</span><input data-testid={`input-person-name-${person.id}`} maxLength={120} className={inputClass} value={values.name} onChange={(event) => setPersonValues((prev) => ({ ...prev, [person.id]: { ...values, name: event.target.value } }))} /></label>
                     <label className="space-y-1 text-[11px] font-medium text-[#766B5F]"><span>Relationship</span><input data-testid={`input-person-relationship-${person.id}`} maxLength={80} className={inputClass} value={values.relationship} onChange={(event) => setPersonValues((prev) => ({ ...prev, [person.id]: { ...values, relationship: event.target.value } }))} /></label>
-                      <label className="space-y-1 text-[11px] font-medium text-[#766B5F]"><span>Side</span><select data-testid={`select-person-side-${person.id}`} className={inputClass} value={values.side} onChange={(event) => setPersonValues((prev) => ({ ...prev, [person.id]: { ...values, side: event.target.value as MoodboardPerson["side"] } }))}><option value="bride">Bride’s side</option><option value="groom">Groom’s side</option><option value="both">Both sides</option></select></label>
+                      <label className="space-y-1 text-[11px] font-medium text-[#766B5F]"><span>Side</span><select data-testid={`select-person-side-${person.id}`} className={inputClass} value={values.side} onChange={(event) => setPersonValues((prev) => ({ ...prev, [person.id]: { ...values, side: event.target.value as MoodboardPerson["side"] } }))}><option value="bride">{firstRoleLabel}’s side</option><option value="groom">{secondRoleLabel}’s side</option><option value="both">Both sides</option></select></label>
                       <label className="flex items-center gap-2 self-end pb-2 text-[11px] font-medium text-[#766B5F]"><input data-testid={`checkbox-person-must-capture-${person.id}`} type="checkbox" checked={values.mustCapture} onChange={(event) => setPersonValues((prev) => ({ ...prev, [person.id]: { ...values, mustCapture: event.target.checked } }))} /> Must capture</label>
                     <div className="flex flex-wrap gap-2 sm:col-span-2">
                       <button type="button" data-testid={`button-save-person-details-${person.id}`} className={buttonClass} onClick={() => updatePage({

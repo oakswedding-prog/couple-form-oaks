@@ -1053,6 +1053,11 @@ export default function App() {
 
   // Welcome screen handlers
   const handleBegin = () => {
+    if (editingFromReview) {
+      setCurrentStep(28);
+      setEditingFromReview(false);
+      return;
+    }
     navigateToStep(1, true);
   };
 
@@ -1394,6 +1399,8 @@ export default function App() {
       <PartnerIdentityGate
         partner1={answers.partner1}
         partner2={answers.partner2}
+        partnerRoles={answers.partnerRoles}
+        partnerRoleLabels={answers.partnerRoleLabels}
         onSelectPartner={(slot) => {
           setActivePartner(slot);
           setNeedsPartnerGate(false);
@@ -1450,6 +1457,8 @@ export default function App() {
       <WelcomeScreen
         partner1={answers.partner1}
         partner2={answers.partner2}
+        partnerRoles={answers.partnerRoles}
+        partnerRoleLabels={answers.partnerRoleLabels}
         weddingDate={answers.weddingDate || ""}
         phone={answers.phone || ""}
         email={answers.email || ""}
@@ -1458,6 +1467,23 @@ export default function App() {
         }
         onPartner2Change={(v) =>
           setAnswers((prev) => ({ ...prev, partner2: v }))
+        }
+        onPartnerRoleChange={(slot, role) =>
+          setAnswers((prev) => {
+            const partnerRoleLabels = { ...prev.partnerRoleLabels };
+            if (role !== "Other") delete partnerRoleLabels[slot];
+            return {
+              ...prev,
+              partnerRoles: { ...prev.partnerRoles, [slot]: role },
+              partnerRoleLabels,
+            };
+          })
+        }
+        onPartnerRoleLabelChange={(slot, label) =>
+          setAnswers((prev) => ({
+            ...prev,
+            partnerRoleLabels: { ...prev.partnerRoleLabels, [slot]: label },
+          }))
         }
         onWeddingDateChange={(v) =>
           setAnswers((prev) => ({ ...prev, weddingDate: v }))
@@ -1497,6 +1523,11 @@ export default function App() {
           setReviewDeepLink(null);
           setEditingFromReview(true);
           setCurrentStep(stepNum);
+        }}
+        onEditRoles={() => {
+          setReviewDeepLink(null);
+          setEditingFromReview(true);
+          setCurrentStep(0);
         }}
         onGoToPhotoIssue={(target) => {
           setReviewDeepLink({ ...target, nonce: Date.now() });
@@ -1685,7 +1716,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Main One-Question Container (widened on Step 10 for side-by-side Bride & Groom cards) */}
+      {/* Main One-Question Container (widened on Step 10 for side-by-side partner cards) */}
       <main
         className={`flex-1 w-full mx-auto px-5 py-6 sm:py-10 flex flex-col justify-between animate-in fade-in duration-150 will-change-[opacity,transform] ${
           currentStep === 10 ? "max-w-[980px]" : "max-w-[640px]"
@@ -2220,6 +2251,7 @@ export default function App() {
                   partner1={p1}
                   partner2={p2}
                   partnerRoles={answers.partnerRoles}
+                  partnerRoleLabels={answers.partnerRoleLabels}
                   value={answers.q10_people}
                   splitModeEnabled={splitModeEnabled}
                   fillMode={fillMode}
@@ -2530,6 +2562,7 @@ export default function App() {
                   partner1={p1}
                   partner2={p2}
                   partnerRoles={answers.partnerRoles}
+                  partnerRoleLabels={answers.partnerRoleLabels}
                   splitModeEnabled={splitModeEnabled}
                   fillMode={fillMode}
                   activePartner={activePartner}
@@ -3286,9 +3319,9 @@ export default function App() {
                       }
                       placeholder={
                         answers.primaryContact?.role === "Bride"
-                          ? "Enter her full name"
+                          ? "Enter the bride's full name"
                           : answers.primaryContact?.role === "Groom"
-                          ? "Enter his full name"
+                          ? "Enter the groom's full name"
                           : "Enter contact person's full name"
                       }
                       className="w-full px-4 py-3 text-[18px] bg-white border border-[#E8E8E8] rounded-xl focus:outline-hidden focus:border-[#1A1A1A]"

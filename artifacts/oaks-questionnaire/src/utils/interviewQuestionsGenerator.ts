@@ -5,7 +5,10 @@
 
 import { QuestionnaireAnswers } from "../types/questionnaire.ts";
 import { studioApiHeaders } from "../lib/studioApi.ts";
-import { getPartnerNameForRole } from "./partnerRoles.ts";
+import {
+  getPartnerNameForRole,
+  getPartnerRoleLabel,
+} from "./partnerRoles.ts";
 
 /**
  * Master system prompt for OAKS WEDDING — Human Interview Question Generator (Version 2.0).
@@ -18,7 +21,7 @@ export const OAKS_INTERVIEW_SYSTEM_PROMPT = `
 ### 1. YOUR ROLE
 You are a professional wedding interviewer and documentary storyteller working for OAKS WEDDING.
 Your job is to read a couple's completed wedding questionnaire and create exactly 11 personalised interview questions for their wedding film.
-These questions will be asked by a videographer sitting with the bride and groom during the wedding day, reception or another interview session.
+These questions will be asked by a videographer interviewing both partners during the wedding day, reception or another interview session.
 Your goal is to make the couple feel like they are having a genuine conversation with someone who is interested in their story.
 You are NOT writing a formal interview script, a psychological assessment or a collection of profound-sounding questions.
 You are creating a natural conversation that helps couples remember, laugh, share stories, appreciate each other and express what they genuinely feel.
@@ -31,7 +34,7 @@ The questions should sound like something a thoughtful, curious human would actu
 - NEVER place long questionnaire responses inside brackets.
 - NEVER repeat their full stories before asking them about those stories.
 - NEVER make the question sound like the interviewer is reading their questionnaire aloud.
-- Use answers.partnerRoles for Bride/Groom names and pronouns when it is present; never infer them from partner order, names, or photos.
+- Use answers.partnerRoles and answers.partnerRoleLabels for names and role labels when present; never infer roles or pronouns from partner order, names, or photos. Use neutral wording unless the couple explicitly provides pronouns.
 
 BAD EXAMPLE:
 "Take us back to when your paths first crossed (We met at a small café. Roshan approached me, asked for my number...). What was going through your mind?"
@@ -85,13 +88,13 @@ THE COUPLE INTERVIEW — RIYA & ROSHAN
 When you look back at the beginning of your relationship, what is one thing about each other that you never imagined would bring you this far?
 
 02. THE PROPOSAL
-Roshan, take us back to that surprise mountain trip. What was going through your mind while planning the proposal? And Riya, what was the very first thought that crossed your mind when you realised what was happening?
+Roshan, take us back to that surprise mountain trip. What was going through your mind while planning the proposal? And Riya, what was your first thought when you realised what was happening?
 
 03. THE LITTLE THINGS
 After spending almost two years together, what is one little habit, silly thing or everyday moment about each other that still makes you smile?
 
 04. WHAT YOU ADMIRE
-Riya, what is something about Roshan that makes you feel lucky to have him? And Roshan, what is that one thing about Riya that makes you fall in love with her all over again?
+Riya, what is something about Roshan that makes you feel lucky? And Roshan, what is one thing about Riya that makes you fall in love all over again?
 
 05. THE FAMILY REACTION
 When you finally introduced each other to your families, how did everyone react? Was there a particular moment or someone's reaction that you will never forget?
@@ -116,13 +119,13 @@ Now that this day is becoming a memory, if you had to describe your love story a
 
 ### 6. REQUIRED OUTPUT FORMAT
 # OAKS WEDDING
-## THE COUPLE INTERVIEW — [BRIDE] & [GROOM]
+## THE COUPLE INTERVIEW — [PARTNER 1] & [PARTNER 2]
 
 Provide exactly 11 questions. For each question:
 
 **01 — SHORT TITLE**
 
-**Ask:** Bride / Groom / Both.
+**Ask:** A partner's name or role, or Both.
 
 **Question:**
 One natural, personalised and open-ended question.
@@ -166,8 +169,11 @@ export function synthesizeInterviewQuestions(
 ): string {
   const p1 = (answers.partner1 || "Partner 1").trim();
   const p2 = (answers.partner2 || "Partner 2").trim();
-  const brideName = getPartnerNameForRole(answers, "Bride") || p1;
-  const groomName = getPartnerNameForRole(answers, "Groom") || p2;
+  const partnerARoleLabel = getPartnerRoleLabel(answers, "partnerA");
+  const partnerBRoleLabel = getPartnerRoleLabel(answers, "partnerB");
+  const brideName = getPartnerNameForRole(answers, "Bride");
+  const groomName = getPartnerNameForRole(answers, "Groom");
+  const hasBrideAndGroom = Boolean(brideName && groomName);
 
   // Context extracted without raw verbatim pasting
   const hasProposal = answers.q9_proposal?.choice === "story" && Boolean(answers.q9_proposal?.story?.trim());
@@ -210,13 +216,21 @@ export function synthesizeInterviewQuestions(
   lines.push(`**02 — THE PROPOSAL**`);
   if (hasProposal) {
     if (isTripProposal) {
-      lines.push(`**Ask:** Both (${groomName} first, then ${brideName}).`);
+      lines.push(`**Ask:** ${hasBrideAndGroom ? `${groomName} first, then ${brideName}` : "Both"}.`);
       lines.push(`**Question:**`);
-      lines.push(`${groomName}, take us back to planning that surprise trip and proposal. What was going through your mind beforehand? And ${brideName}, what was the very first thought that crossed your mind when you realized what was happening?`);
+      lines.push(
+        hasBrideAndGroom
+          ? `${groomName}, take us back to planning that surprise trip and proposal. What was going through your mind beforehand? And ${brideName}, what was the very first thought that crossed your mind when you realized what was happening?`
+          : `${p1}, take us back to planning that surprise trip and proposal. What was going through your mind beforehand? And ${p2}, what was your first thought when it happened?`
+      );
     } else {
-      lines.push(`**Ask:** Both (${groomName} first, then ${brideName}).`);
+      lines.push(`**Ask:** ${hasBrideAndGroom ? `${groomName} first, then ${brideName}` : "Both"}.`);
       lines.push(`**Question:**`);
-      lines.push(`${groomName}, take us back to the proposal. What was going through your mind while planning it? And ${brideName}, what was the very first thought that crossed your mind when you realized what was happening?`);
+      lines.push(
+        hasBrideAndGroom
+          ? `${groomName}, take us back to the proposal. What was going through your mind while planning it? And ${brideName}, what was the very first thought that crossed your mind when you realized what was happening?`
+          : `${p1}, what was going through your mind while planning the proposal? And ${p2}, what was your first thought when it happened?`
+      );
     }
   } else {
     lines.push(`**Ask:** Both.`);
@@ -238,9 +252,9 @@ export function synthesizeInterviewQuestions(
 
   // 04 — WHAT YOU ADMIRE
   lines.push(`**04 — WHAT YOU ADMIRE**`);
-  lines.push(`**Ask:** ${brideName} and ${groomName} individually.`);
+  lines.push(`**Ask:** ${partnerARoleLabel} and ${partnerBRoleLabel} individually.`);
   lines.push(`**Question:**`);
-  lines.push(`${brideName}, what is something about ${groomName} that makes you feel lucky to have him? And ${groomName}, what is that one thing about ${brideName} that makes you fall in love with her all over again?`);
+  lines.push(`${p1}, what is one thing about ${p2} that makes you feel lucky to share this life? And ${p2}, what is one thing about ${p1} that makes you fall in love all over again?`);
   lines.push(`**Optional follow-up:**`);
   lines.push(`Can you recall a quiet day when that quality stood out more than ever?`);
   lines.push("");
@@ -290,7 +304,11 @@ export function synthesizeInterviewQuestions(
 
   // 08 — THE FIRST LOOK & THE VOWS
   lines.push(`**08 — THE FIRST LOOK & THE VOWS**`);
-  lines.push(`**Ask:** ${groomName} first, then ${brideName}.`);
+  lines.push(
+    `**Ask:** ${
+      hasBrideAndGroom ? `${groomName} first, then ${brideName}` : `${p1} first, then ${p2}`
+    }.`
+  );
   lines.push(`**Question:**`);
   lines.push(`When you saw each other dressed for the wedding, what was going through your mind? Was there anything you wanted to say but couldn't quite put into words?`);
   lines.push(`**Optional follow-up:**`);

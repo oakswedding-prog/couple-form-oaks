@@ -20,7 +20,7 @@ import {
   type WardrobeSideKey,
   withWardrobePhotoEvents,
 } from "../utils/wardrobe.ts";
-import { getPartnerRole } from "../utils/partnerRoles.ts";
+import { getPartnerRoleLabel } from "../utils/partnerRoles.ts";
 import {
   MIN_WARDROBE_LINKS,
   MIN_WARDROBE_PHOTOS,
@@ -44,6 +44,7 @@ interface WardrobeQuestionProps {
   partner1?: string;
   partner2?: string;
   partnerRoles?: PartnerRoleAssignments;
+  partnerRoleLabels?: QuestionnaireAnswers["partnerRoleLabels"];
   splitModeEnabled?: boolean;
   fillMode?: FillMode;
   activePartner?: PartnerSlot;
@@ -63,6 +64,7 @@ export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
   partner1,
   partner2,
   partnerRoles,
+  partnerRoleLabels,
   splitModeEnabled = false,
   fillMode = "together",
   activePartner = "partnerA",
@@ -88,8 +90,8 @@ export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
     }
   }, [focusTarget?.side, focusTarget?.nonce]);
 
-  const partnerARole = getPartnerRole({ partnerRoles }, "partnerA");
-  const partnerBRole = getPartnerRole({ partnerRoles }, "partnerB");
+  const partnerARole = getPartnerRoleLabel({ partnerRoles, partnerRoleLabels }, "partnerA");
+  const partnerBRole = getPartnerRoleLabel({ partnerRoles, partnerRoleLabels }, "partnerB");
   const brideTabLabel =
     splitModeEnabled && partner1?.trim()
       ? `${partner1.trim()}'s Wardrobe · ${partnerARole}`

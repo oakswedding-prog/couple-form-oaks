@@ -40,6 +40,7 @@ export interface MoodboardPage {
   people: MoodboardPerson[];
   subject?: string;
   side?: "bride" | "groom" | "shared";
+  roleLabel?: string;
   group?: string;
 }
 export interface MoodboardDocument {

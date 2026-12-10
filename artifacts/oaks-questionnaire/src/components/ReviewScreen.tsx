@@ -42,7 +42,11 @@ import {
 } from "../lib/errorLogger.ts";
 import { generateBriefSummary } from "../utils/briefGenerator.ts";
 import { getMissingMandatoryQuestions } from "../utils/questionnaireValidation.ts";
-import { getRoleAwareQ10People, getRoleAwareWardrobe } from "../utils/partnerRoles.ts";
+import {
+  getPartnerRoleLabel,
+  getRoleAwareQ10People,
+  getRoleAwareWardrobe,
+} from "../utils/partnerRoles.ts";
 import { getGroupedDecorEvents } from "../utils/decorEvents.ts";
 import {
   countAllPhotosInAnswers,
@@ -77,6 +81,7 @@ interface ReviewScreenProps {
   savedPhotoStatuses?: Record<string, PhotoStatusEntry> | null;
   resumeToken?: string | null;
   onEditQuestion: (stepNumber: number) => void;
+  onEditRoles: () => void;
   onGoToPhotoIssue?: (target: PhotoIssueTarget) => void;
   onUpdateAnswers?: (updater: (prev: QuestionnaireAnswers) => QuestionnaireAnswers) => void;
   onClearSavedPhotoStatus?: (key: string) => void;
@@ -98,6 +103,7 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
   savedPhotoStatuses = null,
   resumeToken = null,
   onEditQuestion,
+  onEditRoles,
   onGoToPhotoIssue,
   onUpdateAnswers,
   onClearSavedPhotoStatus,
@@ -536,6 +542,44 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
         </p>
       </div>
 
+      <section className="rounded-2xl border border-[#E8DFD3] bg-[#FAF8F5] p-4 sm:p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="font-cormorant text-xl text-[#1A1A1A]">Confirm your roles</h2>
+            <p className="mt-1 text-sm text-[#7A756D]">
+              Check the role saved next to each person&apos;s name.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onEditRoles}
+            className="rounded-full border border-[#E5DDD2] bg-white px-4 py-2 text-sm text-[#4A453E] transition-colors hover:border-[#B08D57]"
+          >
+            Edit roles
+          </button>
+        </div>
+        <div className="mt-4 grid gap-2 sm:grid-cols-2">
+          {(
+            [
+              ["partnerA", p1],
+              ["partnerB", p2],
+            ] as const
+          ).map(([slot, name]) => (
+            <div
+              key={slot}
+              className="rounded-xl border border-[#E8DFD3] bg-white px-4 py-3"
+            >
+              <span className="block text-xs uppercase tracking-wide text-[#7A756D]">
+                {name || "Partner"}
+              </span>
+              <span className="mt-1 block font-medium text-[#1A1A1A]">
+                {getPartnerRoleLabel(answers, slot)}
+              </span>
+            </div>
+          ))}
+        </div>
+      </section>
+
       {/* Photo health panel */}
       {photoSendGateActive && (
         <ReviewPhotoIssuesPanel
@@ -755,8 +799,8 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
             return (
               <div className="space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {renderSideSummary("Bride's Side", grouped.bride)}
-                  {renderSideSummary("Groom's Side", grouped.groom)}
+                  {renderSideSummary(`${grouped.brideRoleLabel}'s Side`, grouped.bride)}
+                  {renderSideSummary(`${grouped.groomRoleLabel}'s Side`, grouped.groom)}
                 </div>
 
                 {grouped.sharedMembers.length > 0 && (
@@ -927,8 +971,8 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
 
             return (
               <div className="space-y-2.5">
-                {renderSide("Bride's wardrobe", groupedWardrobe.bride)}
-                {renderSide("Groom's wardrobe", groupedWardrobe.groom)}
+                {renderSide(`${groupedWardrobe.brideRoleLabel}'s wardrobe`, groupedWardrobe.bride)}
+                {renderSide(`${groupedWardrobe.groomRoleLabel}'s wardrobe`, groupedWardrobe.groom)}
               </div>
             );
           })()}

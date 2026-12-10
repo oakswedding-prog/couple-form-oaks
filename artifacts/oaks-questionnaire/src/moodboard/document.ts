@@ -1,6 +1,6 @@
 import type { SubmissionRecord, FamilyMember, DecorEventBoard } from "../types/questionnaire.ts";
 import { getGroupedDecorEvents } from "../utils/decorEvents.ts";
-import { getRoleAwareQ10People, getRoleAwareWardrobe, getPartnerNameForRole } from "../utils/partnerRoles.ts";
+import { getPartnerName, getRoleAwareQ10People, getRoleAwareWardrobe } from "../utils/partnerRoles.ts";
 import { getWardrobePhotoEvents } from "../utils/wardrobe.ts";
 import { decorMapToEvents } from "../utils/splitModeHelpers.ts";
 import type { MoodboardDocument, MoodboardPage, MoodboardPerson, MoodboardSection } from "./types.ts";
@@ -46,8 +46,8 @@ export function paginateNotes(notes: string, maxChars = 700): string[][] {
 /** Read-only normalization: never infer an event from an unlabelled image or a person's gender from a photo. */
 export function buildMoodboardDocument(submission: SubmissionRecord): MoodboardDocument {
   const a = submission.answers;
-  const p1 = submission.partner1 || a.partner1 || "Bride";
-  const p2 = submission.partner2 || a.partner2 || "Groom";
+  const p1 = submission.partner1 || a.partner1 || "Partner 1";
+  const p2 = submission.partner2 || a.partner2 || "Partner 2";
   const title = `${p1} & ${p2}`;
   const pages: MoodboardPage[] = [];
   const pageOccurrences = new Map<string, number>();
@@ -122,8 +122,8 @@ export function buildMoodboardDocument(submission: SubmissionRecord): MoodboardD
   }
 
   const wardrobe = getRoleAwareWardrobe(a);
-  const brideName = getPartnerNameForRole(a, "Bride") || p1;
-  const groomName = getPartnerNameForRole(a, "Groom") || p2;
+  const brideName = getPartnerName(a, wardrobe.bridePartnerSlot) || p1;
+  const groomName = getPartnerName(a, wardrobe.groomPartnerSlot) || p2;
   const boards: { heading: string; data: typeof wardrobe.bride; sourceKey: string }[] = [];
   const addWardrobeBoards = (heading: string, data: typeof wardrobe.bride, sourceKey: string) => {
     const events = getWardrobePhotoEvents(data);
@@ -152,8 +152,8 @@ export function buildMoodboardDocument(submission: SubmissionRecord): MoodboardD
     }
   };
   if (wardrobe.legacyShared) addWardrobeBoards("Wedding outfit references", wardrobe.legacyShared, "wardrobe:legacy-shared");
-  addWardrobeBoards(`${brideName} — Bride's wardrobe`, wardrobe.bride, "wardrobe:bride");
-  addWardrobeBoards(`${groomName} — Groom's wardrobe`, wardrobe.groom, "wardrobe:groom");
+  addWardrobeBoards(`${brideName} — ${wardrobe.brideRoleLabel}'s wardrobe`, wardrobe.bride, "wardrobe:bride");
+  addWardrobeBoards(`${groomName} — ${wardrobe.groomRoleLabel}'s wardrobe`, wardrobe.groom, "wardrobe:groom");
   // Preserve legacy references that coexist with newer partner-specific boards without inventing ownership.
   if (!wardrobe.legacyShared && a.weddingOutfits && (a.weddingOutfits.images?.length || a.weddingOutfits.links?.length || a.weddingOutfits.notes?.trim())) {
     const knownPhotos = new Set(boards.flatMap(b => b.data.photos));
@@ -187,22 +187,33 @@ export function buildMoodboardDocument(submission: SubmissionRecord): MoodboardD
   }
 
   const family = getRoleAwareQ10People(a);
+  const firstFamilyName = getPartnerName(a, family.bridePartnerSlot) || p1;
+  const secondFamilyName = getPartnerName(a, family.groomPartnerSlot) || p2;
   const total = family.totalMembers;
   if (total || family.totalPhotos || family.legacyTreeNotes || family.bride.notes || family.groom.notes) {
     page("family", "divider", "Family Tree", { subtitle: "The people who matter" });
-    const addPeople = (heading: string, subject: string | undefined, side: "bride" | "groom" | "shared", people: FamilyMember[]) => {
+    const addPeople = (
+      heading: string,
+      subject: string | undefined,
+      side: "bride" | "groom" | "shared",
+      people: FamilyMember[],
+      roleLabel?: string
+    ) => {
       const groups: MoodboardPerson["group"][] = ["Grandparents", "Parents", "Siblings", "Family & friends", "Relationship not specified"];
       for (const group of groups) {
         const members = people.filter(m => familyGroup(m.relationship) === group);
         const batchSize = members.some(m => m.name.length > 65 || m.relationship.length > 40) ? 3 : 6;
         chunks(members, batchSize).forEach((batch, i) => page("family", "family", heading, {
-          subject, side, group, subtitle: `${group}${i ? ` · Continued ${i + 1}` : ""}`,
+          subject, side, roleLabel, group, subtitle: `${group}${i ? ` · Continued ${i + 1}` : ""}`,
           people: batch.map(m => ({ ...m, group })),
         }, `family|${side}|${group}|${i}`));
       }
     };
-    for (const [side, subject, heading] of [["groom", groomName, "Groom's Family Tree"], ["bride", brideName, "Bride's Family Tree"]] as const) {
-      addPeople(heading, subject, side, family[side].members);
+    for (const [side, subject, heading, roleLabel] of [
+      ["groom", secondFamilyName, `${family.groomRoleLabel}'s Family Tree`, family.groomRoleLabel],
+      ["bride", firstFamilyName, `${family.brideRoleLabel}'s Family Tree`, family.brideRoleLabel],
+    ] as const) {
+      addPeople(heading, subject, side, family[side].members, roleLabel);
       for (const batch of chunks(family[side].photos, 6)) page("family", "gallery", `${subject} — Family references`, {
         images: batch.map(p => ({ id: p.id, src: p.url, label: p.caption?.trim() || "Family reference" })),
       });

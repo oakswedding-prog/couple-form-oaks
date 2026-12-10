@@ -143,8 +143,8 @@ export function generateBriefSummary(
   ) {
     lines.push(`   (No specific individual VIP cards entered)`);
   } else {
-    formatSideBlock("Bride's Side", groupedPeople.bride);
-    formatSideBlock("Groom's Side", groupedPeople.groom);
+    formatSideBlock(`${groupedPeople.brideRoleLabel}'s Side`, groupedPeople.bride);
+    formatSideBlock(`${groupedPeople.groomRoleLabel}'s Side`, groupedPeople.groom);
     if (groupedPeople.sharedMembers.length > 0) {
       lines.push(`   [Both Sides / Mutual]:`);
       groupedPeople.sharedMembers.forEach((m) => {
@@ -229,8 +229,8 @@ export function generateBriefSummary(
   } else if (!groupedWardrobe.hasBrideContent && !groupedWardrobe.hasGroomContent) {
     lines.push(`   —`);
   } else {
-    pushWardrobeSide("Bride's wardrobe", groupedWardrobe.bride);
-    pushWardrobeSide("Groom's wardrobe", groupedWardrobe.groom);
+    pushWardrobeSide(`${groupedWardrobe.brideRoleLabel}'s wardrobe`, groupedWardrobe.bride);
+    pushWardrobeSide(`${groupedWardrobe.groomRoleLabel}'s wardrobe`, groupedWardrobe.groom);
   }
   lines.push("");
 

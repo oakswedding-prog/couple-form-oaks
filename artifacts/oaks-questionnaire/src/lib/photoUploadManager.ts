@@ -31,6 +31,7 @@ import {
   isLegacyNonFailurePhotoError,
   normalizeMediaPathKey,
 } from "../utils/photoStatusSummary.ts";
+import { getPartnerRoleLabel } from "../utils/partnerRoles.ts";
 
 export const PENDING_PHOTO_PREFIX = "pending_photo:";
 export const PHOTO_UPLOAD_TIMEOUT_MS = 60_000; // 60 seconds per attempt
@@ -178,18 +179,23 @@ const photoWorkQueue = createBoundedWorkQueue(PHOTO_UPLOAD_CONCURRENCY_LIMIT);
 const listeners = new Set<() => void>();
 const completionListeners = new Set<(entry: PhotoUploadEntry) => void>();
 
-export function getPhotoCategoryLabel(category: string): string {
+export function getPhotoCategoryLabel(
+  category: string,
+  answers?: Pick<QuestionnaireAnswers, "partnerRoles" | "partnerRoleLabels">
+): string {
   const slug = (category || "").toLowerCase();
+  const partnerARole = getPartnerRoleLabel(answers || {}, "partnerA");
+  const partnerBRole = getPartnerRoleLabel(answers || {}, "partnerB");
   if (slug === "couple_photo") return "Couple Photo (Q1)";
   if (slug === "family_tree") return "Family Tree Photo (Q10)";
-  if (slug.startsWith("bride_vip")) return "Bride's Side VIP Photo (Q10)";
-  if (slug.startsWith("groom_vip")) return "Groom's Side VIP Photo (Q10)";
+  if (slug.startsWith("bride_vip")) return `${partnerARole}'s Side VIP Photo (Q10)`;
+  if (slug.startsWith("groom_vip")) return `${partnerBRole}'s Side VIP Photo (Q10)`;
   if (slug === "family_member") return "VIP Reference Photo (Q10)";
-  if (slug.startsWith("bride_family")) return "Bride's Side Family Photo (Q10)";
-  if (slug.startsWith("groom_family")) return "Groom's Side Family Photo (Q10)";
+  if (slug.startsWith("bride_family")) return `${partnerARole}'s Side Family Photo (Q10)`;
+  if (slug.startsWith("groom_family")) return `${partnerBRole}'s Side Family Photo (Q10)`;
   if (slug === "reference") return "Visual Reference (Q12)";
-  if (slug === "bride_outfit") return "Bride's Wardrobe Photo (Q13)";
-  if (slug === "groom_outfit") return "Groom's Wardrobe Photo (Q13)";
+  if (slug === "bride_outfit") return `${partnerARole}'s Wardrobe Photo (Q13)`;
+  if (slug === "groom_outfit") return `${partnerBRole}'s Wardrobe Photo (Q13)`;
   if (slug === "outfit" || slug === "wardrobe") return "Wardrobe Photo (Q13)";
   if (slug.startsWith("decor_")) {
     const rawEvent = slug.replace(/^decor_/, "").replace(/_/g, " ").trim();

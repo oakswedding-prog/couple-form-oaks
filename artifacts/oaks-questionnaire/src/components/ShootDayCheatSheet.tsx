@@ -29,9 +29,7 @@ import {
 import { exportCheatSheetPdf } from "../utils/exportBrief.ts";
 import { LightboxModal, LightboxImage } from "./MediaGallery.tsx";
 import {
-  getPartnerRole,
   getRoleAwareQ10People,
-  getRoleLabelForStoredSide,
 } from "../utils/partnerRoles.ts";
 import { getCachedResolvedMediaUrl, resolveMediaUrl } from "../lib/submissions.ts";
 
@@ -150,16 +148,16 @@ export const ShootDayCheatSheet: React.FC<ShootDayCheatSheetProps> = ({
   }, [rawSavedText, isLegacy]);
 
   const doc = useMemo(
-    () => parseCheatSheetDocument(currentText, p1, p2),
-    [currentText, p1, p2]
+    () => parseCheatSheetDocument(currentText, p1, p2, answers),
+    [currentText, p1, p2, answers]
   );
 
   const groupedQ10 = useMemo(
     () => getRoleAwareQ10People(answers),
     [answers]
   );
-  const brideSideLabel = "Bride's Side";
-  const groomSideLabel = "Groom's Side";
+  const brideSideLabel = `${groupedQ10.brideRoleLabel}'s Side`;
+  const groomSideLabel = `${groupedQ10.groomRoleLabel}'s Side`;
 
   // Approximate word count
   const wordCount = useMemo(
@@ -531,7 +529,9 @@ export const ShootDayCheatSheet: React.FC<ShootDayCheatSheetProps> = ({
                     04 — Important People
                   </h2>
                 </div>
-                <span className="text-[10px] text-[#7A756D]">Bride &amp; Groom Sides</span>
+                    <span className="text-[10px] text-[#7A756D]">
+                      {groupedQ10.brideRoleLabel} &amp; {groupedQ10.groomRoleLabel} Sides
+                    </span>
               </div>
 
               {(() => {
@@ -575,7 +575,6 @@ export const ShootDayCheatSheet: React.FC<ShootDayCheatSheetProps> = ({
                   relationship: string;
                   side?: "bride" | "groom";
                 }): "bride" | "groom" | "shared" => {
-                  if (p.side === "bride" || p.side === "groom") return p.side;
                   const low = p.name.toLowerCase().trim();
                   if (
                     groupedQ10.bride.members.some((m) => m.name.toLowerCase().trim() === low) ||
@@ -597,10 +596,10 @@ export const ShootDayCheatSheet: React.FC<ShootDayCheatSheetProps> = ({
                     (m) => m.name.toLowerCase().trim() === low
                   );
                   if (matched?.side === "bride" || matched?.side === "groom") {
-                    return getRoleLabelForStoredSide(answers, matched.side).toLowerCase() as
-                      | "bride"
-                      | "groom";
+                    const matchedSlot = matched.side === "bride" ? "partnerA" : "partnerB";
+                    return groupedQ10.bridePartnerSlot === matchedSlot ? "bride" : "groom";
                   }
+                  if (p.side === "bride" || p.side === "groom") return p.side;
                   return "shared";
                 };
 
@@ -636,9 +635,9 @@ export const ShootDayCheatSheet: React.FC<ShootDayCheatSheetProps> = ({
                                 title: p.name,
                                 subtitle: `${p.relationship}${
                                   targetSide === "bride"
-                                    ? " · Bride's Side"
+                                    ? ` · ${brideSideLabel}`
                                     : targetSide === "groom"
-                                    ? " · Groom's Side"
+                                    ? ` · ${groomSideLabel}`
                                     : ""
                                 }`,
                               },

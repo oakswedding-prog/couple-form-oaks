@@ -20,8 +20,14 @@ import { STUDIO_LOGO_URL, STUDIO_NAME } from "../constants.ts";
 import { LOCKED_LINK_MESSAGE } from "../config/splitMode.ts";
 import { buildResumeUrl } from "../lib/coupleSession.ts";
 import { ShareLinkMenu } from "./ShareLinkMenu.tsx";
-import type { FillMode, PartnerSlot } from "../types/questionnaire.ts";
+import type {
+  FillMode,
+  PartnerRoleAssignments,
+  PartnerRoleLabels,
+  PartnerSlot,
+} from "../types/questionnaire.ts";
 import { getPartnerDisplayName } from "../utils/splitModeHelpers.ts";
+import { getPartnerRoleLabel } from "../utils/partnerRoles.ts";
 
 /**
  * Shown whenever a resume or invite link is locked, revoked, or expired,
@@ -89,6 +95,8 @@ export const LockedLinkScreen: React.FC<{
 interface PartnerIdentityGateProps {
   partner1: string;
   partner2: string;
+  partnerRoles?: PartnerRoleAssignments;
+  partnerRoleLabels?: PartnerRoleLabels;
   onSelectPartner: (slot: PartnerSlot) => void;
 }
 
@@ -99,10 +107,14 @@ interface PartnerIdentityGateProps {
 export const PartnerIdentityGate: React.FC<PartnerIdentityGateProps> = ({
   partner1,
   partner2,
+  partnerRoles,
+  partnerRoleLabels,
   onSelectPartner,
 }) => {
   const nameA = (partner1 || "Partner 1").trim();
   const nameB = (partner2 || "Partner 2").trim();
+  const roleA = getPartnerRoleLabel({ partnerRoles, partnerRoleLabels }, "partnerA");
+  const roleB = getPartnerRoleLabel({ partnerRoles, partnerRoleLabels }, "partnerB");
 
   return (
     <div className="min-h-[100dvh] bg-white flex flex-col items-center justify-center px-5 py-12">
@@ -136,14 +148,16 @@ export const PartnerIdentityGate: React.FC<PartnerIdentityGateProps> = ({
               onClick={() => onSelectPartner("partnerA")}
               className="min-h-[58px] px-5 py-3.5 rounded-2xl bg-white hover:bg-[#1A1A1A] text-[#1A1A1A] hover:text-white border border-[#DFD4C3] hover:border-[#1A1A1A] font-cormorant text-[22px] transition-all shadow-2xs cursor-pointer"
             >
-              I&apos;m {nameA}
+              <span className="block">I&apos;m {nameA}</span>
+              <span className="mt-1 block text-xs font-sans opacity-75">{roleA}</span>
             </button>
             <button
               type="button"
               onClick={() => onSelectPartner("partnerB")}
               className="min-h-[58px] px-5 py-3.5 rounded-2xl bg-white hover:bg-[#1A1A1A] text-[#1A1A1A] hover:text-white border border-[#DFD4C3] hover:border-[#1A1A1A] font-cormorant text-[22px] transition-all shadow-2xs cursor-pointer"
             >
-              I&apos;m {nameB}
+              <span className="block">I&apos;m {nameB}</span>
+              <span className="mt-1 block text-xs font-sans opacity-75">{roleB}</span>
             </button>
           </div>
         </div>

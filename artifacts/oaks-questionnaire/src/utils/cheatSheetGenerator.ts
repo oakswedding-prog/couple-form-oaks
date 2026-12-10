@@ -97,7 +97,7 @@ TECHNICAL NON-NEGOTIABLE
 ### 4. STRICT RULES
 - Never invent names, relationships, preferences, moments or requirements.
 - Never replace the couple's selected answers with assumptions.
-- When answers.partnerRoles is present, use it for Bride/Groom labels. Do not infer roles from partner order, names, photos, or pronouns.
+- Use answers.partnerRoles and answers.partnerRoleLabels for each person's role label. Do not infer roles or pronouns from partner order, names, or photos. Use neutral wording unless the couple explicitly provides pronouns.
 - Use the original questionnaire answers as the source of truth.
 - Do not omit important family members simply because they were mentioned in a different question.
 - If the same preference appears in multiple answers, mention it only once.
@@ -317,7 +317,7 @@ export function synthesizeCheatSheet(
     mustCapture.push("Family portraits and candid interactions.");
   }
 
-  // 4. Important People (grouped into Bride's Side and Groom's Side)
+  // 4. Important People grouped under each person's saved role label
   const groupedPeople = getRoleAwareQ10People(answers);
   const peopleLines: string[] = [];
   let hasGrandparents = false;
@@ -366,10 +366,10 @@ export function synthesizeCheatSheet(
     .filter((b): b is string => Boolean(b));
 
   if (brideBullets.length > 0) {
-    peopleLines.push("Bride's Side:");
+    peopleLines.push(`${groupedPeople.brideRoleLabel}'s Side:`);
     peopleLines.push(...brideBullets);
   } else if (groupedPeople.bride.photos.length > 0) {
-    peopleLines.push("Bride's Side:");
+    peopleLines.push(`${groupedPeople.brideRoleLabel}'s Side:`);
     peopleLines.push(
       `* ${groupedPeople.bride.photos.length} family/friend ${
         groupedPeople.bride.photos.length === 1 ? "photo" : "photos"
@@ -378,10 +378,10 @@ export function synthesizeCheatSheet(
   }
 
   if (groomBullets.length > 0) {
-    peopleLines.push("Groom's Side:");
+    peopleLines.push(`${groupedPeople.groomRoleLabel}'s Side:`);
     peopleLines.push(...groomBullets);
   } else if (groupedPeople.groom.photos.length > 0) {
-    peopleLines.push("Groom's Side:");
+    peopleLines.push(`${groupedPeople.groomRoleLabel}'s Side:`);
     peopleLines.push(
       `* ${groupedPeople.groom.photos.length} family/friend ${
         groupedPeople.groom.photos.length === 1 ? "photo" : "photos"
@@ -561,7 +561,8 @@ export function synthesizeCheatSheet(
 export function parseCheatSheetDocument(
   text: string,
   defaultP1 = "Partner 1",
-  defaultP2 = "Partner 2"
+  defaultP2 = "Partner 2",
+  answers?: QuestionnaireAnswers
 ): ParsedCheatSheet {
   const rawLines = text.replace(/\r\n?/g, "\n").split("\n");
   const lines = rawLines.map((line) => line.trim());
@@ -573,6 +574,11 @@ export function parseCheatSheetDocument(
   const topPriorities: string[] = [];
   const mustCaptureMoments: string[] = [];
   const importantPeople: { name: string; relationship: string; side?: "bride" | "groom" }[] = [];
+  const peopleRoleLabels = answers
+    ? getRoleAwareQ10People(answers)
+    : { brideRoleLabel: "Bride", groomRoleLabel: "Groom" };
+  const firstSideHeading = `${peopleRoleLabels.brideRoleLabel}'s side`;
+  const secondSideHeading = `${peopleRoleLabels.groomRoleLabel}'s side`;
   let importantPeopleNote = "Capture individual portraits, group photographs, blessings, hugs and candid interactions with them.";
   const pleaseAvoid: string[] = [];
   const workingWithCouple: { label: string; value: string }[] = [];
@@ -663,9 +669,15 @@ export function parseCheatSheetDocument(
         break;
       }
       case "people": {
-        if (/^bride's side:?$/i.test(line)) {
+        if (
+          line.toLowerCase().replace(/:$/, "") === firstSideHeading.toLowerCase() ||
+          /^bride's side:?$/i.test(line)
+        ) {
           currentPeopleSide = "bride";
-        } else if (/^groom's side:?$/i.test(line)) {
+        } else if (
+          line.toLowerCase().replace(/:$/, "") === secondSideHeading.toLowerCase() ||
+          /^groom's side:?$/i.test(line)
+        ) {
           currentPeopleSide = "groom";
         } else if (line.startsWith("*") || line.startsWith("-") || line.startsWith("•")) {
           const raw = line.replace(/^[*•\-]\s*/, "");

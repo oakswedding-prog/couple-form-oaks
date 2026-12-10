@@ -69,7 +69,11 @@ import { CoupleInterviewView } from "../components/CoupleInterviewView.tsx";
 import { CoupleLetterView } from "../components/CoupleLetterView.tsx";
 import { synthesizeCoupleLetter } from "../utils/coupleLetterGenerator.ts";
 import { exportToPdf, exportToDocx } from "../utils/exportBrief.ts";
-import { getRoleAwareQ10People, getRoleAwareWardrobe } from "../utils/partnerRoles.ts";
+import {
+  getPartnerRoleLabel,
+  getRoleAwareQ10People,
+  getRoleAwareWardrobe,
+} from "../utils/partnerRoles.ts";
 import type { MoodboardEditState } from "../moodboard/types.ts";
 import { applyGlobalMoodboardCorrections, hasGlobalMoodboardCorrections } from "../moodboard/derivedText.ts";
 import { findMoodboardSourceConflicts } from "../moodboard/corrections.ts";
@@ -907,6 +911,14 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
               {submission.weddingDate ? `Wedding: ${submission.weddingDate}` : "Wedding date: TBD"}
               {submission.phone ? ` · 📞 ${submission.phone}` : ""}
             </p>
+            <div className="mt-2 flex flex-wrap gap-2 text-[11px]">
+              <span className="rounded-full border border-[#E8DFD3] bg-[#FAF8F5] px-2.5 py-1 text-[#5F5F5F]">
+                {p1}: {getPartnerRoleLabel(ans, "partnerA")}
+              </span>
+              <span className="rounded-full border border-[#E8DFD3] bg-[#FAF8F5] px-2.5 py-1 text-[#5F5F5F]">
+                {p2}: {getPartnerRoleLabel(ans, "partnerB")}
+              </span>
+            </div>
           </div>
         </div>
       </header>
@@ -1861,8 +1873,8 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
                 return (
                   <div className="space-y-4">
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                      {renderAdminSideBlock("Bride's Side", grouped.bride)}
-                      {renderAdminSideBlock("Groom's Side", grouped.groom)}
+                      {renderAdminSideBlock(`${grouped.brideRoleLabel}'s Side`, grouped.bride)}
+                      {renderAdminSideBlock(`${grouped.groomRoleLabel}'s Side`, grouped.groom)}
                     </div>
 
                     {/* Legacy Shared / Tree Sketch fallback for older submissions */}
@@ -2093,8 +2105,8 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
 
                 return (
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                    {renderWardrobeSide("Bride's wardrobe", groupedWardrobeData.bride)}
-                    {renderWardrobeSide("Groom's wardrobe", groupedWardrobeData.groom)}
+                    {renderWardrobeSide(`${groupedWardrobeData.brideRoleLabel}'s wardrobe`, groupedWardrobeData.bride)}
+                    {renderWardrobeSide(`${groupedWardrobeData.groomRoleLabel}'s wardrobe`, groupedWardrobeData.groom)}
                   </div>
                 );
               })()}

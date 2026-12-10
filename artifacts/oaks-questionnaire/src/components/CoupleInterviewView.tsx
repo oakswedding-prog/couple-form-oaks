@@ -29,6 +29,7 @@ import {
   synthesizeInterviewQuestions,
 } from "../utils/interviewQuestionsGenerator.ts";
 import { exportToPdf } from "../utils/exportBrief.ts";
+import { getPartnerRoleLabel } from "../utils/partnerRoles.ts";
 
 interface CoupleInterviewViewProps {
   questionsText?: string;
@@ -397,9 +398,15 @@ export const CoupleInterviewView: React.FC<CoupleInterviewViewProps> = ({
           <div className="grid grid-cols-1 gap-4">
             {doc.questions.map((q) => {
               const isChecked = !!completedQuestions[q.number];
-              const isBride = q.askTarget.toLowerCase().includes("bride");
-              const isGroom = q.askTarget.toLowerCase().includes("groom") && !isBride;
-              const isBoth = q.askTarget.toLowerCase().includes("both") || (isBride && q.askTarget.toLowerCase().includes("groom"));
+              const askTarget = q.askTarget.toLowerCase();
+              const partnerARoleLabel = getPartnerRoleLabel(answers, "partnerA").toLowerCase();
+              const partnerBRoleLabel = getPartnerRoleLabel(answers, "partnerB").toLowerCase();
+              const mentionsPartnerA =
+                askTarget.includes(p1.toLowerCase()) || askTarget.includes(partnerARoleLabel);
+              const mentionsPartnerB =
+                askTarget.includes(p2.toLowerCase()) || askTarget.includes(partnerBRoleLabel);
+              const isBoth =
+                askTarget.includes("both") || (mentionsPartnerA && mentionsPartnerB);
 
               return (
                 <div
@@ -425,10 +432,6 @@ export const CoupleInterviewView: React.FC<CoupleInterviewViewProps> = ({
                         className={`text-xs font-medium px-2.5 py-0.5 rounded-full border ${
                           isBoth
                             ? "bg-[#FAF7F2] text-[#8C7043] border-[#E8DFD3]"
-                            : isBride
-                            ? "bg-rose-50 text-rose-800 border-rose-200"
-                            : isGroom
-                            ? "bg-blue-50 text-blue-800 border-blue-200"
                             : "bg-[#F5F2ED] text-[#5F5F5F] border-[#E8DFD3]"
                         }`}
                       >

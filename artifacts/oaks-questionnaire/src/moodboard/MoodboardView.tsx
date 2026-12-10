@@ -228,6 +228,10 @@ export const MoodboardView = ({
     [baseDoc, previewPatches],
   );
   const total = doc.pages.length;
+  const firstRoleLabel =
+    doc.pages.find((item) => item.section === "family" && item.side === "bride" && item.roleLabel)?.roleLabel || "Bride";
+  const secondRoleLabel =
+    doc.pages.find((item) => item.section === "family" && item.side === "groom" && item.roleLabel)?.roleLabel || "Groom";
   const [idx, setIdx] = useState(0);
   const [busy, setBusy] = useState<null | "pdf" | "pptx">(null);
   const [progress, setProgress] = useState("");
@@ -720,6 +724,8 @@ export const MoodboardView = ({
           basePage={basePage}
           page={page}
           rawPeople={submission.answers.q10_people.familyMembers || []}
+          firstRoleLabel={firstRoleLabel}
+          secondRoleLabel={secondRoleLabel}
           patches={draftPatches}
           onSetPatch={patch}
           onEditPerson={editPerson}

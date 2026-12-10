@@ -215,7 +215,7 @@ export function validateQuestionStep(
         isComplete: ok,
         missingMessage: ok
           ? null
-          : "Add outfit notes for Bride or Groom to continue",
+          : "Add outfit notes for either partner to continue",
       };
     }
     case 14: {

@@ -50,8 +50,9 @@ export interface DecorEventBoard {
 export type FillMode = "together" | "separate";
 
 export type PartnerSlot = "partnerA" | "partnerB";
-export type PartnerRole = "Bride" | "Groom";
-export type PartnerRoleAssignments = Record<PartnerSlot, PartnerRole>;
+export type PartnerRole = "Bride" | "Groom" | "Other";
+export type PartnerRoleAssignments = Partial<Record<PartnerSlot, PartnerRole>>;
+export type PartnerRoleLabels = Partial<Record<PartnerSlot, string>>;
 
 export interface PartnerSpecificAnswers {
   q11_filmFeel?: { selected: string[]; other: string };
@@ -118,8 +119,10 @@ export interface AdminMetaRecord {
 export interface QuestionnaireAnswers {
   partner1: string;
   partner2: string;
-  /** Explicit role labels; absent records retain legacy partner-order behavior. */
+  /** Explicit role assignments; absent records retain legacy partner-order behavior. */
   partnerRoles?: PartnerRoleAssignments;
+  /** Custom labels are required only for partners whose role is Other. */
+  partnerRoleLabels?: PartnerRoleLabels;
   weddingDate?: string;
   phone?: string;
   email?: string;

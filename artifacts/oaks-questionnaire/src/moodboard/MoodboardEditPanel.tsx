@@ -43,6 +43,8 @@ interface MoodboardEditPanelProps {
   basePage: MoodboardPage;
   page: MoodboardPage;
   rawPeople: FamilyMember[];
+  firstRoleLabel?: string;
+  secondRoleLabel?: string;
   patches: MoodboardEditPatch[];
   onSetPatch: (
     target: MoodboardEditPatch["target"],
@@ -78,6 +80,8 @@ export const MoodboardEditPanel = ({
   basePage,
   page,
   rawPeople,
+  firstRoleLabel = "Bride",
+  secondRoleLabel = "Groom",
   patches,
   onSetPatch,
   onEditPerson,
@@ -370,8 +374,8 @@ export const MoodboardEditPanel = ({
                         <FormLabel>Family side</FormLabel>
                         <FormControl>
                           <select {...field} data-testid="select-person-side" className="w-full rounded-lg border border-[#DED4C6] bg-white px-3 py-2 text-sm">
-                            <option value="bride">Bride&apos;s side</option>
-                            <option value="groom">Groom&apos;s side</option>
+                            <option value="bride">{firstRoleLabel}&apos;s side</option>
+                            <option value="groom">{secondRoleLabel}&apos;s side</option>
                             <option value="both">Shared / unassigned</option>
                           </select>
                         </FormControl>

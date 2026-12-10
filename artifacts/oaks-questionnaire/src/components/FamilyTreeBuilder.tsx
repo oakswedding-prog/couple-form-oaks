@@ -43,7 +43,7 @@ import {
 import { logSubmissionError } from "../lib/errorLogger.ts";
 import { toPlainPhotoFailureReason } from "../utils/photoIssues.ts";
 import { getGroupedQ10People } from "../utils/familyPeople.ts";
-import { getPartnerRole } from "../utils/partnerRoles.ts";
+import { getPartnerRoleLabel } from "../utils/partnerRoles.ts";
 import { MIN_VIP_PER_SIDE } from "../config/questionnaireRequirements.ts";
 import { checkVipSide, isVipMemberComplete } from "../utils/requirements.ts";
 import { VoiceTextarea } from "./VoiceTextarea.tsx";
@@ -60,6 +60,7 @@ interface FamilyTreeBuilderProps {
   partner1: string;
   partner2: string;
   partnerRoles?: PartnerRoleAssignments;
+  partnerRoleLabels?: QuestionnaireAnswers["partnerRoleLabels"];
   value: QuestionnaireAnswers["q10_people"];
   onChange: (next: QuestionnaireAnswers["q10_people"]) => void;
   splitModeEnabled?: boolean;
@@ -90,6 +91,7 @@ export const FamilyTreeBuilder: React.FC<FamilyTreeBuilderProps> = ({
   partner1,
   partner2,
   partnerRoles,
+  partnerRoleLabels,
   value,
   onChange,
   splitModeEnabled = false,
@@ -106,8 +108,8 @@ export const FamilyTreeBuilder: React.FC<FamilyTreeBuilderProps> = ({
   } as unknown as QuestionnaireAnswers;
   const brideCheck = checkVipSide(asAnswers, "partnerA");
   const groomCheck = checkVipSide(asAnswers, "partnerB");
-  const partnerARole = getPartnerRole({ partnerRoles }, "partnerA");
-  const partnerBRole = getPartnerRole({ partnerRoles }, "partnerB");
+  const partnerARole = getPartnerRoleLabel({ partnerRoles, partnerRoleLabels }, "partnerA");
+  const partnerBRole = getPartnerRoleLabel({ partnerRoles, partnerRoleLabels }, "partnerB");
   const isSeparate = splitModeEnabled && fillMode === "separate";
   const showBride = !(requireMinimums && isSeparate && activePartner === "partnerB");
   const showGroom = !(requireMinimums && isSeparate && activePartner === "partnerA");
