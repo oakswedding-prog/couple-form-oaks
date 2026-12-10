@@ -2219,6 +2219,7 @@ export default function App() {
                 <FamilyTreeBuilder
                   partner1={p1}
                   partner2={p2}
+                  partnerRoles={answers.partnerRoles}
                   value={answers.q10_people}
                   splitModeEnabled={splitModeEnabled}
                   fillMode={fillMode}
@@ -2528,6 +2529,7 @@ export default function App() {
                   legacyWeddingOutfits={answers.weddingOutfits}
                   partner1={p1}
                   partner2={p2}
+                  partnerRoles={answers.partnerRoles}
                   splitModeEnabled={splitModeEnabled}
                   fillMode={fillMode}
                   activePartner={activePartner}

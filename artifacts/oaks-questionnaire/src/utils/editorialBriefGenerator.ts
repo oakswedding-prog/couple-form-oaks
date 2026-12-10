@@ -6,8 +6,7 @@
 import { QuestionnaireAnswers } from "../types/questionnaire.ts";
 import { studioApiHeaders } from "../lib/studioApi.ts";
 import { cleanSentenceText } from "./textCleaner.ts";
-import { getGroupedQ10People } from "./familyPeople.ts";
-import { getGroupedWardrobe } from "./wardrobe.ts";
+import { getRoleAwareQ10People, getRoleAwareWardrobe } from "./partnerRoles.ts";
 import { getGroupedDecorEvents } from "./decorEvents.ts";
 import {
   getLabelledOverlayDisplay,
@@ -31,6 +30,7 @@ The photography and cinematography crew should be able to scan all 27 answers in
 4. **If a question is unanswered**, output strictly: \`- Not provided\`
 5. **Zero assumptions.** Never invent, guess, or extrapolate details the couple did not provide.
 6. **Simple, clear English** readable at a glance by the photography and film crew.
+7. **Use answers.partnerRoles for Bride/Groom labels when present. Never infer roles from partner order, names, photos, or pronouns.**
 
 ### EXACT OUTPUT STRUCTURE
 Start with:
@@ -458,7 +458,7 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
   lines.push("");
 
   const q10Bullets: string[] = [];
-  const groupedPeople = getGroupedQ10People(answers.q10_people);
+  const groupedPeople = getRoleAwareQ10People(answers);
 
   const appendSideBullets = (
     sideTitle: string,
@@ -545,7 +545,7 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
   );
 
   // Q13
-  const groupedWardrobe = getGroupedWardrobe(answers);
+  const groupedWardrobe = getRoleAwareWardrobe(answers);
   const q13Bullets: string[] = [];
   const appendWardrobeBullets = (
     heading: string,

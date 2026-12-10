@@ -76,9 +76,18 @@ export const INITIAL_ANSWERS: QuestionnaireAnswers = createInitialAnswers();
  */
 export function sanitizeAnswers(raw: any): QuestionnaireAnswers {
   if (!raw || typeof raw !== "object") return createInitialAnswers();
+  const partnerRoles =
+    (raw.partnerRoles?.partnerA === "Bride" || raw.partnerRoles?.partnerA === "Groom") &&
+    (raw.partnerRoles?.partnerB === "Bride" || raw.partnerRoles?.partnerB === "Groom")
+      ? {
+          partnerA: raw.partnerRoles.partnerA,
+          partnerB: raw.partnerRoles.partnerB,
+        } as const
+      : undefined;
   return {
     partner1: typeof raw.partner1 === "string" ? raw.partner1 : "",
     partner2: typeof raw.partner2 === "string" ? raw.partner2 : "",
+    ...(partnerRoles ? { partnerRoles } : {}),
     weddingDate: typeof raw.weddingDate === "string" ? raw.weddingDate : "",
     phone: typeof raw.phone === "string" ? raw.phone : "",
     email: typeof raw.email === "string" ? raw.email : "",

@@ -4,8 +4,7 @@
  */
 
 import type { QuestionnaireAnswers } from "../types/questionnaire.ts";
-import { getGroupedQ10People } from "./familyPeople.ts";
-import { getGroupedWardrobe } from "./wardrobe.ts";
+import { getRoleAwareQ10People, getRoleAwareWardrobe } from "./partnerRoles.ts";
 import { getGroupedDecorEvents } from "./decorEvents.ts";
 import {
   getLabelledOverlayDisplay,
@@ -106,7 +105,7 @@ export function generateBriefSummary(
   lines.push(`CHAPTER 2: YOUR PEOPLE`);
   lines.push(subDivider);
   lines.push(`10. Who are the most important people you want us to capture?`);
-  const groupedPeople = getGroupedQ10People(answers.q10_people);
+  const groupedPeople = getRoleAwareQ10People(answers);
   const formatSideBlock = (
     heading: string,
     sideData: typeof groupedPeople.bride
@@ -196,7 +195,7 @@ export function generateBriefSummary(
   lines.push("");
 
   lines.push(`13. Have you finalised your wedding wardrobe? Share your outfit plans, colour preferences, and styling ideas. Knowing these details helps us plan your photography and films more thoughtfully.`);
-  const groupedWardrobe = getGroupedWardrobe(answers);
+  const groupedWardrobe = getRoleAwareWardrobe(answers);
   const pushWardrobeSide = (
     heading: string,
     side: typeof groupedWardrobe.bride

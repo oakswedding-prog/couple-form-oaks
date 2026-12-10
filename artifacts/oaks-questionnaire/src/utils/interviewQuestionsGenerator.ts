@@ -5,6 +5,7 @@
 
 import { QuestionnaireAnswers } from "../types/questionnaire.ts";
 import { studioApiHeaders } from "../lib/studioApi.ts";
+import { getPartnerNameForRole } from "./partnerRoles.ts";
 
 /**
  * Master system prompt for OAKS WEDDING — Human Interview Question Generator (Version 2.0).
@@ -30,6 +31,7 @@ The questions should sound like something a thoughtful, curious human would actu
 - NEVER place long questionnaire responses inside brackets.
 - NEVER repeat their full stories before asking them about those stories.
 - NEVER make the question sound like the interviewer is reading their questionnaire aloud.
+- Use answers.partnerRoles for Bride/Groom names and pronouns when it is present; never infer them from partner order, names, or photos.
 
 BAD EXAMPLE:
 "Take us back to when your paths first crossed (We met at a small café. Roshan approached me, asked for my number...). What was going through your mind?"
@@ -164,6 +166,8 @@ export function synthesizeInterviewQuestions(
 ): string {
   const p1 = (answers.partner1 || "Partner 1").trim();
   const p2 = (answers.partner2 || "Partner 2").trim();
+  const brideName = getPartnerNameForRole(answers, "Bride") || p1;
+  const groomName = getPartnerNameForRole(answers, "Groom") || p2;
 
   // Context extracted without raw verbatim pasting
   const hasProposal = answers.q9_proposal?.choice === "story" && Boolean(answers.q9_proposal?.story?.trim());
@@ -206,13 +210,13 @@ export function synthesizeInterviewQuestions(
   lines.push(`**02 — THE PROPOSAL**`);
   if (hasProposal) {
     if (isTripProposal) {
-      lines.push(`**Ask:** Both (Groom first, then Bride).`);
+      lines.push(`**Ask:** Both (${groomName} first, then ${brideName}).`);
       lines.push(`**Question:**`);
-      lines.push(`${p2}, take us back to planning that surprise trip and proposal. What was going through your mind beforehand? And ${p1}, what was the very first thought that crossed your mind when you realized what was happening?`);
+      lines.push(`${groomName}, take us back to planning that surprise trip and proposal. What was going through your mind beforehand? And ${brideName}, what was the very first thought that crossed your mind when you realized what was happening?`);
     } else {
-      lines.push(`**Ask:** Both (Groom first, then Bride).`);
+      lines.push(`**Ask:** Both (${groomName} first, then ${brideName}).`);
       lines.push(`**Question:**`);
-      lines.push(`${p2}, take us back to the proposal. What was going through your mind while planning it? And ${p1}, what was the very first thought that crossed your mind when you realized what was happening?`);
+      lines.push(`${groomName}, take us back to the proposal. What was going through your mind while planning it? And ${brideName}, what was the very first thought that crossed your mind when you realized what was happening?`);
     }
   } else {
     lines.push(`**Ask:** Both.`);
@@ -234,9 +238,9 @@ export function synthesizeInterviewQuestions(
 
   // 04 — WHAT YOU ADMIRE
   lines.push(`**04 — WHAT YOU ADMIRE**`);
-  lines.push(`**Ask:** Bride & Groom individually.`);
+  lines.push(`**Ask:** ${brideName} and ${groomName} individually.`);
   lines.push(`**Question:**`);
-  lines.push(`${p1}, what is something about ${p2} that makes you feel lucky to have him? And ${p2}, what is that one thing about ${p1} that makes you fall in love with her all over again?`);
+  lines.push(`${brideName}, what is something about ${groomName} that makes you feel lucky to have him? And ${groomName}, what is that one thing about ${brideName} that makes you fall in love with her all over again?`);
   lines.push(`**Optional follow-up:**`);
   lines.push(`Can you recall a quiet day when that quality stood out more than ever?`);
   lines.push("");
@@ -273,7 +277,7 @@ export function synthesizeInterviewQuestions(
     lines.push(`**07 — THE RECEPTION NIGHT**`);
     lines.push(`**Ask:** Both.`);
     lines.push(`**Question:**`);
-    lines.push(`Now that the formal ceremonies have settled and you're celebrating tonight, what does it feel like to finally stand beside each other as husband and wife?`);
+    lines.push(`Now that the formal ceremonies have settled and you're celebrating tonight, what does it feel like to finally stand beside each other as a married couple?`);
   } else {
     lines.push(`**07 — THE WEDDING DAY SO FAR**`);
     lines.push(`**Ask:** Both.`);
@@ -286,7 +290,7 @@ export function synthesizeInterviewQuestions(
 
   // 08 — THE FIRST LOOK & THE VOWS
   lines.push(`**08 — THE FIRST LOOK & THE VOWS**`);
-  lines.push(`**Ask:** Groom first, then Bride.`);
+  lines.push(`**Ask:** ${groomName} first, then ${brideName}.`);
   lines.push(`**Question:**`);
   lines.push(`When you saw each other dressed for the wedding, what was going through your mind? Was there anything you wanted to say but couldn't quite put into words?`);
   lines.push(`**Optional follow-up:**`);

@@ -28,7 +28,11 @@ import {
 } from "../utils/cheatSheetGenerator.ts";
 import { exportCheatSheetPdf } from "../utils/exportBrief.ts";
 import { LightboxModal, LightboxImage } from "./MediaGallery.tsx";
-import { getGroupedQ10People, normalizeFamilySide } from "../utils/familyPeople.ts";
+import {
+  getPartnerRole,
+  getRoleAwareQ10People,
+  getRoleLabelForStoredSide,
+} from "../utils/partnerRoles.ts";
 import { getCachedResolvedMediaUrl, resolveMediaUrl } from "../lib/submissions.ts";
 
 const CheatSheetPhoto: React.FC<{
@@ -151,9 +155,11 @@ export const ShootDayCheatSheet: React.FC<ShootDayCheatSheetProps> = ({
   );
 
   const groupedQ10 = useMemo(
-    () => getGroupedQ10People(answers.q10_people),
-    [answers.q10_people]
+    () => getRoleAwareQ10People(answers),
+    [answers]
   );
+  const brideSideLabel = "Bride's Side";
+  const groomSideLabel = "Groom's Side";
 
   // Approximate word count
   const wordCount = useMemo(
@@ -590,7 +596,11 @@ export const ShootDayCheatSheet: React.FC<ShootDayCheatSheetProps> = ({
                   const matched = (answers.q10_people?.familyMembers || []).find(
                     (m) => m.name.toLowerCase().trim() === low
                   );
-                  if (matched) return normalizeFamilySide(matched.side);
+                  if (matched?.side === "bride" || matched?.side === "groom") {
+                    return getRoleLabelForStoredSide(answers, matched.side).toLowerCase() as
+                      | "bride"
+                      | "groom";
+                  }
                   return "shared";
                 };
 
@@ -688,28 +698,28 @@ export const ShootDayCheatSheet: React.FC<ShootDayCheatSheetProps> = ({
                     {(brideList.length > 0 || groupedQ10.bride.photos.length > 0) && (
                       <div className="space-y-1.5">
                         <div className="text-[10px] font-bold uppercase tracking-wider text-[#8C7043]">
-                          Bride&apos;s Side
+                           {brideSideLabel}
                         </div>
                         {brideList.length > 0 && (
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                             {brideList.map((p, idx) => renderPersonRow(p, idx, "bride"))}
                           </div>
                         )}
-                        {renderSidePhotoStrip("Bride's Side", groupedQ10.bride.photos)}
+                        {renderSidePhotoStrip(brideSideLabel, groupedQ10.bride.photos)}
                       </div>
                     )}
 
                     {(groomList.length > 0 || groupedQ10.groom.photos.length > 0) && (
                       <div className="space-y-1.5 pt-2 border-t border-[#E8DFD3]/70">
                         <div className="text-[10px] font-bold uppercase tracking-wider text-[#8C7043]">
-                          Groom&apos;s Side
+                           {groomSideLabel}
                         </div>
                         {groomList.length > 0 && (
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                             {groomList.map((p, idx) => renderPersonRow(p, idx, "groom"))}
                           </div>
                         )}
-                        {renderSidePhotoStrip("Groom's Side", groupedQ10.groom.photos)}
+                        {renderSidePhotoStrip(groomSideLabel, groupedQ10.groom.photos)}
                       </div>
                     )}
 

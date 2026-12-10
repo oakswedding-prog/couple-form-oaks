@@ -21,6 +21,7 @@ import type {
   FamilyMember,
   FamilySideData,
   FillMode,
+  PartnerRoleAssignments,
   PartnerSlot,
   QuestionnaireAnswers,
   SideFamilyPhoto,
@@ -42,6 +43,7 @@ import {
 import { logSubmissionError } from "../lib/errorLogger.ts";
 import { toPlainPhotoFailureReason } from "../utils/photoIssues.ts";
 import { getGroupedQ10People } from "../utils/familyPeople.ts";
+import { getPartnerRole } from "../utils/partnerRoles.ts";
 import { MIN_VIP_PER_SIDE } from "../config/questionnaireRequirements.ts";
 import { checkVipSide, isVipMemberComplete } from "../utils/requirements.ts";
 import { VoiceTextarea } from "./VoiceTextarea.tsx";
@@ -57,6 +59,7 @@ export interface FamilyTreeFocusTarget {
 interface FamilyTreeBuilderProps {
   partner1: string;
   partner2: string;
+  partnerRoles?: PartnerRoleAssignments;
   value: QuestionnaireAnswers["q10_people"];
   onChange: (next: QuestionnaireAnswers["q10_people"]) => void;
   splitModeEnabled?: boolean;
@@ -86,6 +89,7 @@ type SideTabKey = "vip" | "tree" | "notes";
 export const FamilyTreeBuilder: React.FC<FamilyTreeBuilderProps> = ({
   partner1,
   partner2,
+  partnerRoles,
   value,
   onChange,
   splitModeEnabled = false,
@@ -102,6 +106,8 @@ export const FamilyTreeBuilder: React.FC<FamilyTreeBuilderProps> = ({
   } as unknown as QuestionnaireAnswers;
   const brideCheck = checkVipSide(asAnswers, "partnerA");
   const groomCheck = checkVipSide(asAnswers, "partnerB");
+  const partnerARole = getPartnerRole({ partnerRoles }, "partnerA");
+  const partnerBRole = getPartnerRole({ partnerRoles }, "partnerB");
   const isSeparate = splitModeEnabled && fillMode === "separate";
   const showBride = !(requireMinimums && isSeparate && activePartner === "partnerB");
   const showGroom = !(requireMinimums && isSeparate && activePartner === "partnerA");
@@ -109,12 +115,12 @@ export const FamilyTreeBuilder: React.FC<FamilyTreeBuilderProps> = ({
   const groomDone = requireMinimums ? groomCheck.complete : grouped.hasGroomEntry;
   const brideLabel =
     splitModeEnabled && partner1?.trim()
-      ? `${partner1.trim()}'s Side`
-      : "Bride's Side";
+      ? `${partner1.trim()}'s Side · ${partnerARole}'s Side`
+      : `${partnerARole}'s Side`;
   const groomLabel =
     splitModeEnabled && partner2?.trim()
-      ? `${partner2.trim()}'s Side`
-      : "Groom's Side";
+      ? `${partner2.trim()}'s Side · ${partnerBRole}'s Side`
+      : `${partnerBRole}'s Side`;
   const isSeparatePartnerB =
     splitModeEnabled && fillMode === "separate" && activePartner === "partnerB";
 
@@ -274,14 +280,14 @@ export const FamilyTreeBuilder: React.FC<FamilyTreeBuilderProps> = ({
                   onClick={() => handleMoveLegacyPhotoToSide("bride")}
                   className="px-3 py-1.5 rounded-lg border border-[#E8E8E8] bg-white hover:border-[#1A1A1A] text-[#1A1A1A] font-medium whitespace-nowrap cursor-pointer"
                 >
-                  Bride&apos;s Side
+                  {partnerARole}&apos;s Side
                 </button>
                 <button
                   type="button"
                   onClick={() => handleMoveLegacyPhotoToSide("groom")}
                   className="px-3 py-1.5 rounded-lg border border-[#E8E8E8] bg-white hover:border-[#1A1A1A] text-[#1A1A1A] font-medium whitespace-nowrap cursor-pointer"
                 >
-                  Groom&apos;s Side
+                  {partnerBRole}&apos;s Side
                 </button>
               </div>
             </div>
@@ -303,14 +309,14 @@ export const FamilyTreeBuilder: React.FC<FamilyTreeBuilderProps> = ({
                       onClick={() => handleAssignSharedMember(m.id, "bride")}
                       className="px-2.5 py-1 rounded-lg border border-[#E8E8E8] hover:border-[#1A1A1A] text-[#1A1A1A] cursor-pointer whitespace-nowrap"
                     >
-                      Move to Bride
+                      Move to {partnerARole}
                     </button>
                     <button
                       type="button"
                       onClick={() => handleAssignSharedMember(m.id, "groom")}
                       className="px-2.5 py-1 rounded-lg border border-[#E8E8E8] hover:border-[#1A1A1A] text-[#1A1A1A] cursor-pointer whitespace-nowrap"
                     >
-                      Move to Groom
+                      Move to {partnerBRole}
                     </button>
                   </div>
                 </div>
@@ -337,6 +343,7 @@ export const FamilyTreeBuilder: React.FC<FamilyTreeBuilderProps> = ({
           <FamilySideSection
             side="bride"
             title={brideLabel}
+            roleLabel={`${partnerARole}'s Side`}
             subtitle={`Add at least ${MIN_VIP_PER_SIDE} important people for ${brideLabel.toLowerCase()}. Each needs a name, a relationship and a photo. Tree uploads and notes are optional extras.`}
             photos={grouped.bride.photos}
             members={grouped.bride.members}
@@ -367,6 +374,7 @@ export const FamilyTreeBuilder: React.FC<FamilyTreeBuilderProps> = ({
           <FamilySideSection
             side="groom"
             title={groomLabel}
+            roleLabel={`${partnerBRole}'s Side`}
             subtitle={`Add at least ${MIN_VIP_PER_SIDE} important people for ${groomLabel.toLowerCase()}. Each needs a name, a relationship and a photo. Tree uploads and notes are optional extras.`}
             photos={grouped.groom.photos}
             members={grouped.groom.members}
@@ -804,6 +812,7 @@ const TreePhotoCard: React.FC<{
 
 interface FamilySideSectionProps {
   side: "bride" | "groom";
+  roleLabel: string;
   title: string;
   subtitle: string;
   photos: SideFamilyPhoto[];
@@ -822,6 +831,7 @@ interface FamilySideSectionProps {
 
 const FamilySideSection: React.FC<FamilySideSectionProps> = ({
   side,
+  roleLabel,
   title,
   subtitle,
   photos,
@@ -1489,7 +1499,7 @@ const FamilySideSection: React.FC<FamilySideSectionProps> = ({
           {members.length > 0 && (
             <div className="space-y-2.5 pt-1">
               <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#5F5F5F] tabular-nums">
-                {side === "bride" ? "Bride's Side" : "Groom's Side"} ({members.length})
+                {roleLabel} ({members.length})
                 {requireMinimums &&
                   members.some((m) => !isVipMemberComplete(m)) &&
                   ` · ${members.filter((m) => !isVipMemberComplete(m)).length} without a photo (doesn't count yet)`}

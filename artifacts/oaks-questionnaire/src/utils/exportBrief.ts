@@ -23,8 +23,11 @@ import {
   loadImageAsDataUrl,
   loadImageAsUint8Array,
 } from "./imageLoader.ts";
-import { getGroupedQ10People, normalizeFamilySide } from "./familyPeople.ts";
-import { getGroupedWardrobe } from "./wardrobe.ts";
+import {
+  getRoleAwareQ10People,
+  getRoleAwareWardrobe,
+  getRoleLabelForStoredSide,
+} from "./partnerRoles.ts";
 import { getGroupedDecorEvents } from "./decorEvents.ts";
 import {
   hasUnresolvedMediaPaths,
@@ -879,7 +882,7 @@ export async function exportToPdf(rawSubmission: SubmissionRecord) {
 
   const ans = submission.answers;
   const threeWords = (ans.q5_threeWords || []).filter(Boolean).join(", ");
-  const groupedPeople = getGroupedQ10People(ans.q10_people);
+  const groupedPeople = getRoleAwareQ10People(ans);
   const formatPdfSideText = (
     label: string,
     sideData: typeof groupedPeople.bride
@@ -934,7 +937,7 @@ export async function exportToPdf(rawSubmission: SubmissionRecord) {
     ? ans.q13_tone
     : "N/A";
 
-  const groupedWardrobe = getGroupedWardrobe(ans);
+  const groupedWardrobe = getRoleAwareWardrobe(ans);
   const formatWardrobePdfSideText = (
     heading: string,
     side: typeof groupedWardrobe.bride
@@ -1388,7 +1391,7 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
   const { Document, Packer, Paragraph, TextRun, HeadingLevel, ImageRun } = await import("docx");
 
   // Pre-load image bytes asynchronously for embedding
-  const groupedDocxPeople = getGroupedQ10People(ans.q10_people);
+  const groupedDocxPeople = getRoleAwareQ10People(ans);
   const couplePhotoBytes = await loadImageAsUint8Array(ans.couplePhotoUrl);
   const treePhotoBytes = await loadImageAsUint8Array(groupedDocxPeople.legacyTreePhotoUrl);
   const brideSidePhotoBytes = await Promise.all(
@@ -1437,7 +1440,7 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
       .slice(0, 6)
       .map(async (img) => await loadImageAsUint8Array(img))
   );
-  const groupedDocxWardrobe = getGroupedWardrobe(ans);
+  const groupedDocxWardrobe = getRoleAwareWardrobe(ans);
   const outfitPhotoBytes = await Promise.all(
     (groupedDocxWardrobe.legacyShared?.photos || [])
       .slice(0, 12)
@@ -2354,7 +2357,7 @@ export async function exportCheatSheetPdf(
   flow.section("03 — MUST-CAPTURE MOMENTS", [250, 248, 245], [176, 141, 87], sectionLayout);
   cheatSheetDoc.mustCaptureMoments.forEach((item) => flow.bullet(item, bulletLayout));
 
-  const groupedQ10 = getGroupedQ10People(submission.answers.q10_people);
+  const groupedQ10 = getRoleAwareQ10People(submission.answers);
   const normalizedName = (name: string) => name.toLowerCase().trim();
   const inferPersonSide = (
     person: (typeof cheatSheetDoc.importantPeople)[number]
@@ -2376,7 +2379,9 @@ export async function exportCheatSheetPdf(
     const member = submission.answers.q10_people?.familyMembers?.find(
       (item) => normalizedName(item.name) === name
     );
-    return member ? normalizeFamilySide(member.side) : "shared";
+    return member?.side === "bride" || member?.side === "groom"
+      ? getRoleLabelForStoredSide(submission.answers, member.side).toLowerCase() as "bride" | "groom"
+      : "shared";
   };
   const bridePeople = cheatSheetDoc.importantPeople.filter(
     (person) => inferPersonSide(person) === "bride"

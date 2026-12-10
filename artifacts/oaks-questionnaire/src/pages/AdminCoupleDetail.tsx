@@ -69,12 +69,12 @@ import { CoupleInterviewView } from "../components/CoupleInterviewView.tsx";
 import { CoupleLetterView } from "../components/CoupleLetterView.tsx";
 import { synthesizeCoupleLetter } from "../utils/coupleLetterGenerator.ts";
 import { exportToPdf, exportToDocx } from "../utils/exportBrief.ts";
-import { getGroupedQ10People } from "../utils/familyPeople.ts";
+import { getRoleAwareQ10People, getRoleAwareWardrobe } from "../utils/partnerRoles.ts";
 import type { MoodboardEditState } from "../moodboard/types.ts";
 import { applyGlobalMoodboardCorrections, hasGlobalMoodboardCorrections } from "../moodboard/derivedText.ts";
 import { findMoodboardSourceConflicts } from "../moodboard/corrections.ts";
 import { saveMoodboardDerivedText, subscribeMoodboardEditState } from "../moodboard/store.ts";
-import { getGroupedWardrobe, getWardrobePhotoEvents } from "../utils/wardrobe.ts";
+import { getWardrobePhotoEvents } from "../utils/wardrobe.ts";
 import { getGroupedDecorEvents } from "../utils/decorEvents.ts";
 import { usesLatestRequirements, usesNewRequirements } from "../config/questionnaireRequirements.ts";
 import { checkDecorEvent } from "../utils/requirements.ts";
@@ -536,11 +536,11 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
     [submission, moodboardEditState],
   );
   const groupedQ10 = useMemo(
-    () => (adminSubmission?.answers ? getGroupedQ10People(adminSubmission.answers.q10_people) : null),
+    () => (adminSubmission?.answers ? getRoleAwareQ10People(adminSubmission.answers) : null),
     [adminSubmission?.answers]
   );
   const groupedWardrobe = useMemo(
-    () => (adminSubmission?.answers ? getGroupedWardrobe(adminSubmission.answers) : null),
+    () => (adminSubmission?.answers ? getRoleAwareWardrobe(adminSubmission.answers) : null),
     [adminSubmission?.answers]
   );
   const groupedDecor = useMemo(

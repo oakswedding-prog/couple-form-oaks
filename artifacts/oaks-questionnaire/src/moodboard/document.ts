@@ -1,7 +1,7 @@
 import type { SubmissionRecord, FamilyMember, DecorEventBoard } from "../types/questionnaire.ts";
-import { getGroupedQ10People } from "../utils/familyPeople.ts";
 import { getGroupedDecorEvents } from "../utils/decorEvents.ts";
-import { getGroupedWardrobe, getWardrobePhotoEvents } from "../utils/wardrobe.ts";
+import { getRoleAwareQ10People, getRoleAwareWardrobe, getPartnerNameForRole } from "../utils/partnerRoles.ts";
+import { getWardrobePhotoEvents } from "../utils/wardrobe.ts";
 import { decorMapToEvents } from "../utils/splitModeHelpers.ts";
 import type { MoodboardDocument, MoodboardPage, MoodboardPerson, MoodboardSection } from "./types.ts";
 
@@ -121,7 +121,9 @@ export function buildMoodboardDocument(submission: SubmissionRecord): MoodboardD
       e.splitSide === "partnerA" ? p1 : e.splitSide === "partnerB" ? p2 : "", `decor:${e.id}`));
   }
 
-  const wardrobe = getGroupedWardrobe(a);
+  const wardrobe = getRoleAwareWardrobe(a);
+  const brideName = getPartnerNameForRole(a, "Bride") || p1;
+  const groomName = getPartnerNameForRole(a, "Groom") || p2;
   const boards: { heading: string; data: typeof wardrobe.bride; sourceKey: string }[] = [];
   const addWardrobeBoards = (heading: string, data: typeof wardrobe.bride, sourceKey: string) => {
     const events = getWardrobePhotoEvents(data);
@@ -150,8 +152,8 @@ export function buildMoodboardDocument(submission: SubmissionRecord): MoodboardD
     }
   };
   if (wardrobe.legacyShared) addWardrobeBoards("Wedding outfit references", wardrobe.legacyShared, "wardrobe:legacy-shared");
-  addWardrobeBoards(`${p1} — Bride's wardrobe`, wardrobe.bride, "wardrobe:bride");
-  addWardrobeBoards(`${p2} — Groom's wardrobe`, wardrobe.groom, "wardrobe:groom");
+  addWardrobeBoards(`${brideName} — Bride's wardrobe`, wardrobe.bride, "wardrobe:bride");
+  addWardrobeBoards(`${groomName} — Groom's wardrobe`, wardrobe.groom, "wardrobe:groom");
   // Preserve legacy references that coexist with newer partner-specific boards without inventing ownership.
   if (!wardrobe.legacyShared && a.weddingOutfits && (a.weddingOutfits.images?.length || a.weddingOutfits.links?.length || a.weddingOutfits.notes?.trim())) {
     const knownPhotos = new Set(boards.flatMap(b => b.data.photos));
@@ -184,7 +186,7 @@ export function buildMoodboardDocument(submission: SubmissionRecord): MoodboardD
     addContent("inspiration", "Additional visual references", [...new Set(extraPhotos)], [], "");
   }
 
-  const family = getGroupedQ10People(a.q10_people);
+  const family = getRoleAwareQ10People(a);
   const total = family.totalMembers;
   if (total || family.totalPhotos || family.legacyTreeNotes || family.bride.notes || family.groom.notes) {
     page("family", "divider", "Family Tree", { subtitle: "The people who matter" });
@@ -199,7 +201,7 @@ export function buildMoodboardDocument(submission: SubmissionRecord): MoodboardD
         }, `family|${side}|${group}|${i}`));
       }
     };
-    for (const [side, subject, heading] of [["groom", p2, "Groom's Family Tree"], ["bride", p1, "Bride's Family Tree"]] as const) {
+    for (const [side, subject, heading] of [["groom", groomName, "Groom's Family Tree"], ["bride", brideName, "Bride's Family Tree"]] as const) {
       addPeople(heading, subject, side, family[side].members);
       for (const batch of chunks(family[side].photos, 6)) page("family", "gallery", `${subject} — Family references`, {
         images: batch.map(p => ({ id: p.id, src: p.url, label: p.caption?.trim() || "Family reference" })),

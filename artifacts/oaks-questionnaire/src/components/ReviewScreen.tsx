@@ -42,8 +42,7 @@ import {
 } from "../lib/errorLogger.ts";
 import { generateBriefSummary } from "../utils/briefGenerator.ts";
 import { getMissingMandatoryQuestions } from "../utils/questionnaireValidation.ts";
-import { getGroupedQ10People } from "../utils/familyPeople.ts";
-import { getGroupedWardrobe } from "../utils/wardrobe.ts";
+import { getRoleAwareQ10People, getRoleAwareWardrobe } from "../utils/partnerRoles.ts";
 import { getGroupedDecorEvents } from "../utils/decorEvents.ts";
 import {
   countAllPhotosInAnswers,
@@ -664,7 +663,7 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
           photoProblemCount={photoSendGateActive ? photoSummary.stepIssueCounts[10] || 0 : 0}
           question="Who are the most important people you want us to capture?"
           answer={(() => {
-            const grouped = getGroupedQ10People(answers.q10_people);
+            const grouped = getRoleAwareQ10People(answers);
             const hasAny =
               grouped.hasBrideEntry ||
               grouped.hasGroomEntry ||
@@ -858,7 +857,7 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
           photoProblemCount={photoSendGateActive ? photoSummary.stepIssueCounts[13] || 0 : 0}
           question="Have you finalised your wedding wardrobe? Share your outfit plans, colour preferences, and styling ideas. Knowing these details helps us plan your photography and films more thoughtfully."
           answer={(() => {
-            const groupedWardrobe = getGroupedWardrobe(answers);
+            const groupedWardrobe = getRoleAwareWardrobe(answers);
             const hasAny =
               groupedWardrobe.hasBrideContent ||
               groupedWardrobe.hasGroomContent ||

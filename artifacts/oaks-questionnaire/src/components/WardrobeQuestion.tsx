@@ -7,6 +7,7 @@ import React, { useEffect, useState } from "react";
 import { Check, Link as LinkIcon, X } from "lucide-react";
 import type {
   FillMode,
+  PartnerRoleAssignments,
   PartnerSlot,
   QuestionnaireAnswers,
   WardrobeSideData,
@@ -19,6 +20,7 @@ import {
   type WardrobeSideKey,
   withWardrobePhotoEvents,
 } from "../utils/wardrobe.ts";
+import { getPartnerRole } from "../utils/partnerRoles.ts";
 import {
   MIN_WARDROBE_LINKS,
   MIN_WARDROBE_PHOTOS,
@@ -41,6 +43,7 @@ interface WardrobeQuestionProps {
   onClearLegacy?: () => void;
   partner1?: string;
   partner2?: string;
+  partnerRoles?: PartnerRoleAssignments;
   splitModeEnabled?: boolean;
   fillMode?: FillMode;
   activePartner?: PartnerSlot;
@@ -59,6 +62,7 @@ export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
   onClearLegacy,
   partner1,
   partner2,
+  partnerRoles,
   splitModeEnabled = false,
   fillMode = "together",
   activePartner = "partnerA",
@@ -84,14 +88,20 @@ export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
     }
   }, [focusTarget?.side, focusTarget?.nonce]);
 
+  const partnerARole = getPartnerRole({ partnerRoles }, "partnerA");
+  const partnerBRole = getPartnerRole({ partnerRoles }, "partnerB");
   const brideTabLabel =
-    splitModeEnabled && partner1?.trim() ? `${partner1.trim()}'s Wardrobe` : "Bride";
+    splitModeEnabled && partner1?.trim()
+      ? `${partner1.trim()}'s Wardrobe · ${partnerARole}`
+      : partnerARole;
   const groomTabLabel =
-    splitModeEnabled && partner2?.trim() ? `${partner2.trim()}'s Wardrobe` : "Groom";
+    splitModeEnabled && partner2?.trim()
+      ? `${partner2.trim()}'s Wardrobe · ${partnerBRole}`
+      : partnerBRole;
   const bridePossessive =
-    splitModeEnabled && partner1?.trim() ? `${partner1.trim()}'s` : "Bride's";
+    splitModeEnabled && partner1?.trim() ? `${partner1.trim()}'s` : `${partnerARole}'s`;
   const groomPossessive =
-    splitModeEnabled && partner2?.trim() ? `${partner2.trim()}'s` : "Groom's";
+    splitModeEnabled && partner2?.trim() ? `${partner2.trim()}'s` : `${partnerBRole}'s`;
 
   const [linkDraftBySide, setLinkDraftBySide] = useState<
     Record<WardrobeSideKey, string>
@@ -223,7 +233,7 @@ export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
           ? "Add your own outfit notes, at least one inspiration link and at least three outfit photos. Your partner fills in their own tab."
           : requireMinimums
           ? "Both of you need outfit notes, at least one inspiration link and at least three outfit photos. Tap a name to switch."
-          : "Add ideas for both of you. Tap Bride or Groom to switch. Either of you can fill in the other's side too."}
+      : `Add ideas for both of you. Tap ${partnerARole} or ${partnerBRole} to switch. Either of you can fill in the other's side too.`}
       </p>
 
       {/* Legacy draft migration banner (only when opening an unsplit older draft) */}
@@ -244,14 +254,14 @@ export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
               onClick={() => handleMoveLegacyToSide("bride")}
               className="min-h-[36px] px-3 py-1.5 rounded-lg border border-[#E8E8E8] bg-white hover:border-[#1A1A1A] text-[#1A1A1A] font-medium cursor-pointer"
             >
-              Bride
+              {partnerARole}
             </button>
             <button
               type="button"
               onClick={() => handleMoveLegacyToSide("groom")}
               className="min-h-[36px] px-3 py-1.5 rounded-lg border border-[#E8E8E8] bg-white hover:border-[#1A1A1A] text-[#1A1A1A] font-medium cursor-pointer"
             >
-              Groom
+              {partnerBRole}
             </button>
           </div>
         </div>

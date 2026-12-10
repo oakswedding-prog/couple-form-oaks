@@ -6,7 +6,7 @@
 import type { QuestionnaireAnswers } from "../types/questionnaire.ts";
 import { studioApiHeaders } from "../lib/studioApi.ts";
 import { cleanSentenceText as cleanUserText } from "./textCleaner.ts";
-import { getGroupedQ10People } from "./familyPeople.ts";
+import { getRoleAwareQ10People } from "./partnerRoles.ts";
 import {
   getCombinedCrewPriorities,
   getLabelledOverlayDisplay,
@@ -97,6 +97,7 @@ TECHNICAL NON-NEGOTIABLE
 ### 4. STRICT RULES
 - Never invent names, relationships, preferences, moments or requirements.
 - Never replace the couple's selected answers with assumptions.
+- When answers.partnerRoles is present, use it for Bride/Groom labels. Do not infer roles from partner order, names, photos, or pronouns.
 - Use the original questionnaire answers as the source of truth.
 - Do not omit important family members simply because they were mentioned in a different question.
 - If the same preference appears in multiple answers, mention it only once.
@@ -317,7 +318,7 @@ export function synthesizeCheatSheet(
   }
 
   // 4. Important People (grouped into Bride's Side and Groom's Side)
-  const groupedPeople = getGroupedQ10People(answers.q10_people);
+  const groupedPeople = getRoleAwareQ10People(answers);
   const peopleLines: string[] = [];
   let hasGrandparents = false;
 

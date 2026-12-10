@@ -7,6 +7,7 @@ import type {
   PhotoStatusEntry,
   QuestionnaireAnswers,
 } from "../types/questionnaire.ts";
+import { getPartnerRole } from "./partnerRoles.ts";
 
 export type NormalizedPhotoState =
   | "uploaded"
@@ -142,20 +143,28 @@ export function getCanonicalSlotKey(category: string): string {
   return slug || "photo";
 }
 
-function getReadableSlotLabel(category: string, fallbackEventName?: string): string {
+function getReadableSlotLabel(
+  category: string,
+  fallbackEventName?: string,
+  answers?: QuestionnaireAnswers
+): string {
   const slug = (category || "").trim().toLowerCase();
+  const partnerARole = getPartnerRole(answers || {}, "partnerA");
+  const partnerBRole = getPartnerRole(answers || {}, "partnerB");
+  const partnerASide = `${partnerARole}'s Side`;
+  const partnerBSide = `${partnerBRole}'s Side`;
   if (slug === "couple_photo") return "Couple Photo (Q1)";
-  if (slug === "bride_people") return "Bride's Side Photo (Q10)";
-  if (slug === "groom_people") return "Groom's Side Photo (Q10)";
-  if (slug.startsWith("bride_vip")) return "Bride's Side VIP Photo (Q10)";
-  if (slug.startsWith("groom_vip")) return "Groom's Side VIP Photo (Q10)";
-  if (slug.startsWith("bride_family")) return "Bride's Side Family Photo (Q10)";
-  if (slug.startsWith("groom_family")) return "Groom's Side Family Photo (Q10)";
+  if (slug === "bride_people") return `${partnerASide} Photo (Q10)`;
+  if (slug === "groom_people") return `${partnerBSide} Photo (Q10)`;
+  if (slug.startsWith("bride_vip")) return `${partnerASide} VIP Photo (Q10)`;
+  if (slug.startsWith("groom_vip")) return `${partnerBSide} VIP Photo (Q10)`;
+  if (slug.startsWith("bride_family")) return `${partnerASide} Family Photo (Q10)`;
+  if (slug.startsWith("groom_family")) return `${partnerBSide} Family Photo (Q10)`;
   if (slug === "family_tree") return "Family Tree Photo (Q10)";
   if (slug === "family_member") return "VIP Reference Photo (Q10)";
   if (slug === "reference") return "Visual Reference (Q12)";
-  if (slug === "bride_outfit") return "Bride's Wardrobe Photo (Q13)";
-  if (slug === "groom_outfit") return "Groom's Wardrobe Photo (Q13)";
+  if (slug === "bride_outfit") return `${partnerARole}'s Wardrobe Photo (Q13)`;
+  if (slug === "groom_outfit") return `${partnerBRole}'s Wardrobe Photo (Q13)`;
   if (slug === "outfit" || slug === "wardrobe") return "Wardrobe Photo (Q13)";
   if (slug.startsWith("decor_")) {
     if (fallbackEventName) return `${fallbackEventName} Decor Photo (Q14)`;
@@ -168,6 +177,20 @@ function getReadableSlotLabel(category: string, fallbackEventName?: string): str
   if (slug === "decor") return "Decor Mood Board Photo (Q14)";
   if (slug === "last_thing") return "One Last Thing Photo (Q27)";
   return "Uploaded Photo";
+}
+
+function isRoleDependentPhotoCategory(category: string): boolean {
+  const slug = (category || "").trim().toLowerCase();
+  return (
+    slug === "bride_people" ||
+    slug === "groom_people" ||
+    slug.startsWith("bride_vip") ||
+    slug.startsWith("groom_vip") ||
+    slug.startsWith("bride_family") ||
+    slug.startsWith("groom_family") ||
+    slug === "bride_outfit" ||
+    slug === "groom_outfit"
+  );
 }
 
 interface InternalEntry {
@@ -196,11 +219,11 @@ interface CanonicalSlotDef {
 function buildCanonicalSlots(answers?: QuestionnaireAnswers): CanonicalSlotDef[] {
   const slots: CanonicalSlotDef[] = [
     { slotKey: "couple_photo", category: "couple_photo", label: "Couple Photo (Q1)" },
-    { slotKey: "bride_people", category: "bride_people", label: "Bride's Side Photo (Q10)" },
-    { slotKey: "groom_people", category: "groom_people", label: "Groom's Side Photo (Q10)" },
+    { slotKey: "bride_people", category: "bride_people", label: getReadableSlotLabel("bride_people", undefined, answers) },
+    { slotKey: "groom_people", category: "groom_people", label: getReadableSlotLabel("groom_people", undefined, answers) },
     { slotKey: "reference", category: "reference", label: "Visual Reference (Q12)" },
-    { slotKey: "bride_outfit", category: "bride_outfit", label: "Bride's Wardrobe Photo (Q13)" },
-    { slotKey: "groom_outfit", category: "groom_outfit", label: "Groom's Wardrobe Photo (Q13)" },
+    { slotKey: "bride_outfit", category: "bride_outfit", label: getReadableSlotLabel("bride_outfit", undefined, answers) },
+    { slotKey: "groom_outfit", category: "groom_outfit", label: getReadableSlotLabel("groom_outfit", undefined, answers) },
   ];
 
   const decorEvents =
@@ -253,7 +276,7 @@ function extractUploadedFromAnswers(
       id: `ans_${category}_${seq}`,
       slotKey: getCanonicalSlotKey(category),
       category,
-      label: customLabel || getReadableSlotLabel(category),
+      label: customLabel || getReadableSlotLabel(category, undefined, answers),
       status: "uploaded",
       storagePath: raw,
       normalizedPath,
@@ -342,7 +365,9 @@ export function buildNormalizedPhotoReport(
     const id = raw.id || key;
     const category = raw.category || "photo";
     const slotKey = getCanonicalSlotKey(category);
-    const label = raw.label || getReadableSlotLabel(category);
+    const label = isRoleDependentPhotoCategory(category)
+      ? getReadableSlotLabel(category, undefined, answers)
+      : raw.label || getReadableSlotLabel(category, undefined, answers);
     const normalizedPath = normalizeMediaPathKey(raw.storagePath);
 
     if (raw.status === "uploaded") {
