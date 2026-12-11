@@ -5,7 +5,7 @@
 
 import type { DraftRecord, PartnerSlot } from "../types/questionnaire.ts";
 import { usesNewRequirements } from "../config/questionnaireRequirements.ts";
-import { CURRENT_QUESTIONNAIRE_VERSION } from "../config/questionnaireContent.ts";
+import { PHASE_ONE_QUESTIONNAIRE_VERSION } from "../config/questionnaireContent.ts";
 import { checkCouplePhoto, checkVipSide } from "./requirements.ts";
 import {
   getMissingMandatoryQuestions,
@@ -59,7 +59,8 @@ export function getDraftMissingFlags(
 ): DraftMissingFlags {
   const answers = {
     ...draft.answers,
-    questionnaireVersion: CURRENT_QUESTIONNAIRE_VERSION,
+    questionnaireVersion:
+      draft.answers.questionnaireVersion ?? PHASE_ONE_QUESTIONNAIRE_VERSION,
   };
   const couplePhoto =
     usesNewRequirements(answers) && !checkCouplePhoto(answers).complete;

@@ -46,8 +46,8 @@ try {
   await page.getByRole("button", { name: "Together" }).click();
   await page.getByRole("button").filter({ hasText: "Fill separately on own phones" }).click();
   await page.getByRole("button", { name: "MigrationTest", exact: true }).waitFor();
-  // Phase 1 removed Q1 nicknames; new drafts show 22 questions and only require the shared couple photo on Q1.
-  await page.getByText("1 of 22").first().waitFor();
+  // Phase 2 adds song preferences and vendor form; new drafts show 24 questions and only require the shared couple photo on Q1.
+  await page.getByText("1 of 24").first().waitFor();
   assert.equal(await page.getByPlaceholder("e.g. Honey, Meeru").count(), 0);
   assert.equal(await page.getByPlaceholder("e.g. Captain, Aaru").count(), 0);
   // New drafts also need the couple photo, so Continue stays disabled and says why.
@@ -73,12 +73,12 @@ try {
   if (await resume.isVisible().catch(() => false)) await resume.click();
   await page.getByRole("button", { name: "MigrationTest", exact: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: "Together" }).count(), 0);
-  await page.getByText("1 of 22").first().waitFor();
+  await page.getByText("1 of 24").first().waitFor();
   await page.goto(`${origin}/admin`, { waitUntil: "networkidle" });
   await page.locator('input[type="password"]').waitFor();
   await page.screenshot({ path: `${output}/admin-login-mobile.jpg`, fullPage: true });
   assert.deepEqual(errors, [], "No uncaught browser errors");
-  console.log("PASS: mobile welcome, start, 22-question flow without removed Q1 nicknames, required couple photo, mode survives reload, admin sign-in gate.");
+  console.log("PASS: mobile welcome, start, 24-question flow without removed Q1 nicknames, required couple photo, mode survives reload, admin sign-in gate.");
   console.log("Cloud requests deliberately blocked: no live Firebase records, emails, or uploads created.");
 } finally {
   await context.close();

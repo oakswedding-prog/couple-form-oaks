@@ -78,14 +78,16 @@ export function sanitizeWardrobeSide(raw: unknown): WardrobeSideData {
     }))
     .filter(({ photo }) => typeof photo === "string" && photo.trim().length > 0);
 
+  const videoLinks = Array.isArray(obj.videoLinks)
+    ? obj.videoLinks.filter((l): l is string => typeof l === "string" && l.trim().length > 0)
+    : [];
+
   return {
     notes: typeof obj.notes === "string" ? obj.notes : "",
     links: Array.isArray(obj.links)
       ? obj.links.filter((l): l is string => typeof l === "string" && l.trim().length > 0)
       : [],
-    videoLinks: Array.isArray(obj.videoLinks)
-      ? obj.videoLinks.filter((l): l is string => typeof l === "string" && l.trim().length > 0)
-      : [],
+    ...(videoLinks.length > 0 ? { videoLinks } : {}),
     photos: photosWithEvents.map(({ photo }) => photo as string),
     ...(photosWithEvents.some(({ event }) => event)
       ? { photoEvents: photosWithEvents.map(({ event }) => event) }
