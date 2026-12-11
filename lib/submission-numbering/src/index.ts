@@ -570,6 +570,60 @@ export async function readAdminMoodboardImage(input: {
   }
 }
 
+export async function readCoupleDraftPhotoPreview(input: {
+  authorization?: string;
+  resumeToken: string;
+  source: string;
+}): Promise<{ bytes: Buffer; contentType: string }> {
+  const token = input.resumeToken.trim();
+  if (!token || token.length > 256 || token.includes("/")) {
+    throw new NumberingServiceError(400, "invalid_resume_token", "A valid draft token is required.");
+  }
+
+  const { app, db } = await getAuthorizedContext(input.authorization);
+  const { bucket, objectPath } = parseFirebaseMoodboardImageSource(input.source);
+  const segments = objectPath.split("/");
+  const pathSubmissionId = segments[1];
+  if (!pathSubmissionId) {
+    throw new NumberingServiceError(403, "media_not_allowed", "This image cannot be loaded.");
+  }
+
+  const draftSnap = await db.collection("drafts").doc(token).get();
+  if (!draftSnap.exists) {
+    throw new NumberingServiceError(403, "draft_not_found", "Draft access is not available.");
+  }
+  const draftData = draftSnap.data() as Record<string, unknown> | undefined;
+  const draftSubmissionId =
+    typeof draftData?.submissionId === "string" ? draftData.submissionId : "";
+  if (!draftSubmissionId || draftSubmissionId !== pathSubmissionId) {
+    throw new NumberingServiceError(403, "media_not_allowed", "This image does not belong to your draft.");
+  }
+  if (draftData?.revoked === true) {
+    throw new NumberingServiceError(403, "draft_revoked", "This draft link is no longer active.");
+  }
+
+  const file = getStorage(app).bucket(bucket).file(objectPath);
+  try {
+    const [metadata] = await file.getMetadata();
+    const contentType = metadata.contentType || "";
+    if (!contentType.toLowerCase().startsWith("image/")) {
+      throw new NumberingServiceError(415, "not_an_image", "The selected file is not an image.");
+    }
+    const [bytes] = await file.download();
+    if (metadata.size && bytes.byteLength !== Number(metadata.size)) {
+      throw new NumberingServiceError(502, "incomplete_image", "The photo could not be read completely.");
+    }
+    return { bytes, contentType };
+  } catch (error) {
+    if (error instanceof NumberingServiceError) throw error;
+    const code = (error as { code?: number | string })?.code;
+    if (code === 404 || code === "404") {
+      throw new NumberingServiceError(404, "image_not_found", "The photo could not be found.");
+    }
+    throw new NumberingServiceError(502, "image_unavailable", "The photo could not be downloaded.");
+  }
+}
+
 export async function handleSubmissionNumberingRequest(input: {
   authorization?: string;
   body: unknown;

@@ -9,6 +9,9 @@
     },
     "api/moodboard-image.ts": {
       "includeFiles": "lib/submission-numbering/dist/**"
+    },
+    "api/couple-photo-preview.ts": {
+      "includeFiles": "lib/submission-numbering/dist/**"
     }
   },
   "rewrites": [

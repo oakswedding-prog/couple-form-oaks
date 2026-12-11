@@ -6,10 +6,19 @@
 import type { QuestionnaireAnswers } from "../types/questionnaire.ts";
 
 const IDB_NAME = "oaks_photo_upload_queue_v1";
-const IDB_VERSION = 1;
+const IDB_VERSION = 2;
 const STORE_NAME = "pending_photos";
+const PREVIEW_STORE_NAME = "uploaded_photo_previews";
 
 export const PENDING_POST_SUBMIT_KEY = "oaks_pending_post_submit_v1";
+
+export interface PersistedUploadedPreview {
+  storagePath: string;
+  submissionId: string;
+  contentType: string;
+  blob: Blob;
+  savedAt: string;
+}
 
 export interface PersistedPendingPhoto {
   localToken: string;
@@ -81,6 +90,14 @@ function openPhotoQueueDb(): Promise<IDBDatabase | null> {
         if (!db.objectStoreNames.contains(STORE_NAME)) {
           const store = db.createObjectStore(STORE_NAME, { keyPath: "localToken" });
           store.createIndex("by_submissionId", "submissionId", { unique: false });
+        }
+        if (!db.objectStoreNames.contains(PREVIEW_STORE_NAME)) {
+          const previewStore = db.createObjectStore(PREVIEW_STORE_NAME, {
+            keyPath: "storagePath",
+          });
+          previewStore.createIndex("by_submissionId", "submissionId", {
+            unique: false,
+          });
         }
       };
       request.onsuccess = () => resolve(request.result);
@@ -190,6 +207,84 @@ export async function clearPendingPhotosForSubmissionIdb(
   if (!submissionId) return;
   const existing = await getAllPendingPhotosFromIdb(submissionId);
   await Promise.all(existing.map((item) => deletePendingPhotoFromIdb(item.localToken)));
+}
+
+/**
+ * Caches an uploaded photo Blob in IndexedDB keyed by its Firebase Storage path
+ * so the couple still sees the actual thumbnail when revisiting questions after a reload.
+ */
+export async function saveUploadedPhotoPreviewToIdb(
+  record: PersistedUploadedPreview
+): Promise<boolean> {
+  if (!record.storagePath) return false;
+  const db = await openPhotoQueueDb();
+  if (!db) return false;
+
+  return new Promise<boolean>((resolve) => {
+    try {
+      const tx = db.transaction(PREVIEW_STORE_NAME, "readwrite");
+      tx.objectStore(PREVIEW_STORE_NAME).put(record);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+      tx.onabort = () => resolve(false);
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+export async function getUploadedPhotoPreviewsFromIdb(
+  submissionId?: string
+): Promise<PersistedUploadedPreview[]> {
+  const db = await openPhotoQueueDb();
+  if (!db) return [];
+
+  return new Promise<PersistedUploadedPreview[]>((resolve) => {
+    try {
+      const tx = db.transaction(PREVIEW_STORE_NAME, "readonly");
+      const store = tx.objectStore(PREVIEW_STORE_NAME);
+      const req = submissionId
+        ? store.index("by_submissionId").getAll(IDBKeyRange.only(submissionId))
+        : store.getAll();
+      req.onsuccess = () => {
+        const result = Array.isArray(req.result) ? req.result : [];
+        resolve(result as PersistedUploadedPreview[]);
+      };
+      req.onerror = () => resolve([]);
+    } catch {
+      resolve([]);
+    }
+  });
+}
+
+export async function deleteUploadedPhotoPreviewFromIdb(
+  storagePath: string
+): Promise<void> {
+  if (!storagePath) return;
+  const db = await openPhotoQueueDb();
+  if (!db) return;
+
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(PREVIEW_STORE_NAME, "readwrite");
+      tx.objectStore(PREVIEW_STORE_NAME).delete(storagePath);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+export async function clearUploadedPhotoPreviewsForSubmissionIdb(
+  submissionId: string
+): Promise<void> {
+  if (!submissionId) return;
+  const existing = await getUploadedPhotoPreviewsFromIdb(submissionId);
+  await Promise.all(
+    existing.map((item) => deleteUploadedPhotoPreviewFromIdb(item.storagePath))
+  );
 }
 
 /**

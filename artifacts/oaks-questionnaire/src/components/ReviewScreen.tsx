@@ -1889,6 +1889,7 @@ const ReviewAvatar: React.FC<{
   alt: string;
   sizeClass?: string;
 }> = ({ src, alt, sizeClass = "w-8 h-8 rounded-full" }) => {
+  usePhotoUploadStatus(src);
   const previewSrc = getPhotoPreviewSrc(src);
 
   if (isRenderablePhotoSrc(previewSrc)) {

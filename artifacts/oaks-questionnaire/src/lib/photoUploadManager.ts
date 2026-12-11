@@ -5,20 +5,25 @@
 
 import { useEffect, useState } from "react";
 import { ref, uploadBytesResumable, getDownloadURL } from "firebase/storage";
-import { storage } from "./firebase.ts";
+import { auth, storage } from "./firebase.ts";
 import { preparePhotoForUpload } from "../utils/imageCompressor.ts";
 import {
   ensureCoupleAnonymousAuth,
+  getActiveCoupleSession,
   getOrCreateCoupleSession,
 } from "./coupleSession.ts";
 import { extractShortErrorCode, logSubmissionError } from "./errorLogger.ts";
 import { createBoundedWorkQueue } from "./boundedWorkQueue.ts";
 import {
   clearPendingPhotosForSubmissionIdb,
+  clearUploadedPhotoPreviewsForSubmissionIdb,
   deletePendingPhotoFromIdb,
+  deleteUploadedPhotoPreviewFromIdb,
   getAllPendingPhotosFromIdb,
+  getUploadedPhotoPreviewsFromIdb,
   isPhotoIndexedDbUnavailable,
   savePendingPhotoToIdb,
+  saveUploadedPhotoPreviewToIdb,
   subscribePhotoIndexedDbStatus,
 } from "./photoIndexedDb.ts";
 import type { PersistedPendingPhoto } from "./photoIndexedDb.ts";
@@ -175,7 +180,11 @@ export function createRestoredPhotoUploadEntry(
 const entriesMap = new Map<string, PhotoUploadEntry>();
 const activePromisesMap = new Map<string, Promise<string>>();
 const initialPersistencePromisesMap = new Map<string, Promise<boolean>>();
+const cachedPreviewUrlsMap = new Map<string, string>();
+const inFlightPreviewFetches = new Set<string>();
+const failedPreviewFetches = new Set<string>();
 const photoWorkQueue = createBoundedWorkQueue(PHOTO_UPLOAD_CONCURRENCY_LIMIT);
+const previewFetchQueue = createBoundedWorkQueue(4);
 const listeners = new Set<() => void>();
 const completionListeners = new Set<(entry: PhotoUploadEntry) => void>();
 
@@ -289,10 +298,97 @@ export function getAllTrackedPhotoEntries(): PhotoUploadEntry[] {
   return Array.from(entriesMap.values());
 }
 
+function isStorageSubmissionPath(value: string): boolean {
+  return value.startsWith("submissions/");
+}
+
+function getCouplePhotoPreviewEndpoint(): string {
+  const base =
+    typeof import.meta !== "undefined" &&
+    typeof import.meta.env?.BASE_URL === "string"
+      ? import.meta.env.BASE_URL
+      : "/";
+  return `${base.endsWith("/") ? base : `${base}/`}api/couple-photo-preview`;
+}
+
+function requestCouplePhotoPreview(storagePath: string): void {
+  if (
+    typeof window === "undefined" ||
+    typeof fetch !== "function" ||
+    !isStorageSubmissionPath(storagePath) ||
+    cachedPreviewUrlsMap.has(storagePath) ||
+    inFlightPreviewFetches.has(storagePath) ||
+    failedPreviewFetches.has(storagePath)
+  ) {
+    return;
+  }
+
+  const session = getActiveCoupleSession();
+  const resumeToken = session?.resumeToken?.trim();
+  if (!resumeToken) return;
+
+  inFlightPreviewFetches.add(storagePath);
+  void previewFetchQueue
+    .run(async () => {
+      try {
+        let user = auth.currentUser;
+        if (!user) {
+          try {
+            await ensureCoupleAnonymousAuth();
+            user = auth.currentUser;
+          } catch {
+            // Fall through if auth is unavailable
+          }
+        }
+        const idToken = user ? await user.getIdToken() : "";
+        if (!idToken) {
+          failedPreviewFetches.add(storagePath);
+          return;
+        }
+        const response = await fetch(getCouplePhotoPreviewEndpoint(), {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            source: storagePath,
+            resumeToken,
+          }),
+        });
+        if (!response.ok) {
+          if (response.status === 400 || response.status === 403 || response.status === 404) {
+            failedPreviewFetches.add(storagePath);
+          }
+          return;
+        }
+        const blob = await response.blob();
+        if (!blob || blob.size === 0) return;
+        const objectUrl = URL.createObjectURL(blob);
+        cachedPreviewUrlsMap.set(storagePath, objectUrl);
+        void saveUploadedPhotoPreviewToIdb({
+          storagePath,
+          submissionId: session?.submissionId || storagePath.split("/")[1] || "",
+          contentType: blob.type || "image/jpeg",
+          blob,
+          savedAt: new Date().toISOString(),
+        });
+        notifyListeners();
+      } catch {
+        // Non-blocking preview fetch; fallback tile remains visible if offline
+      } finally {
+        inFlightPreviewFetches.delete(storagePath);
+      }
+    })
+    .catch(() => {
+      inFlightPreviewFetches.delete(storagePath);
+    });
+}
+
 /**
  * Returns the fastest previewable URL during the couple's current session
- * (in-memory blob preview or resolved downloadUrl), while Firestore only ever
- * receives verified Firebase Storage paths ("submissions/...").
+ * (in-memory blob preview, IndexedDB cached preview, or resolved downloadUrl),
+ * while Firestore only ever receives verified Firebase Storage paths ("submissions/...").
  */
 export function getPhotoPreviewSrc(
   tokenOrPath: string | undefined | null
@@ -301,6 +397,13 @@ export function getPhotoPreviewSrc(
   const entry = getPhotoUploadEntry(tokenOrPath);
   if (entry) {
     return entry.downloadUrl || entry.previewUrl;
+  }
+  const cached = cachedPreviewUrlsMap.get(tokenOrPath);
+  if (cached) {
+    return cached;
+  }
+  if (isStorageSubmissionPath(tokenOrPath)) {
+    requestCouplePhotoPreview(tokenOrPath);
   }
   return tokenOrPath;
 }
@@ -361,10 +464,21 @@ export function resetDraftUploadFolder(submissionIdToClear?: string): void {
     }
   });
   entriesMap.clear();
+  cachedPreviewUrlsMap.forEach((url) => {
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // ignore
+    }
+  });
+  cachedPreviewUrlsMap.clear();
+  inFlightPreviewFetches.clear();
+  failedPreviewFetches.clear();
   activePromisesMap.clear();
   initialPersistencePromisesMap.clear();
   if (submissionIdToClear) {
     void clearPendingPhotosForSubmissionIdb(submissionIdToClear);
+    void clearUploadedPhotoPreviewsForSubmissionIdb(submissionIdToClear);
   }
   notifyListeners();
 }
@@ -548,6 +662,19 @@ async function performSingleUploadWithTimeout(
       }
     );
   });
+
+  // Keep a local preview copy in IndexedDB keyed by storage path so revisits show the real image
+  void saveUploadedPhotoPreviewToIdb({
+    storagePath: uploadPath,
+    submissionId,
+    contentType: entry.contentType || "image/jpeg",
+    blob: entry.blob,
+    savedAt: new Date().toISOString(),
+  });
+  if (entry.previewUrl) {
+    cachedPreviewUrlsMap.set(uploadPath, entry.previewUrl);
+  }
+  failedPreviewFetches.delete(uploadPath);
 
   // Upload is confirmed in Firebase Storage — safe to remove from IndexedDB queue now!
   await deletePendingPhotoFromIdb(entry.localToken);
@@ -881,8 +1008,23 @@ export async function resumePendingUploadsFromIndexedDb(
   answers: QuestionnaireAnswers,
   savedPhotoStatuses?: Record<string, PhotoStatusEntry>
 ): Promise<{ resumedCount: number; missingSlots: MissingPhotoSlot[] }> {
-  const persistedItems = await getAllPendingPhotosFromIdb(submissionId);
+  const [persistedItems, cachedPreviews] = await Promise.all([
+    getAllPendingPhotosFromIdb(submissionId),
+    getUploadedPhotoPreviewsFromIdb(submissionId),
+  ]);
   let resumedCount = 0;
+  let restoredPreviewCount = 0;
+
+  for (const preview of cachedPreviews) {
+    if (preview.storagePath && !cachedPreviewUrlsMap.has(preview.storagePath)) {
+      try {
+        cachedPreviewUrlsMap.set(preview.storagePath, URL.createObjectURL(preview.blob));
+        restoredPreviewCount++;
+      } catch {
+        // ignore if object URL creation fails
+      }
+    }
+  }
 
   for (const item of persistedItems) {
     if (entriesMap.has(item.localToken)) {
@@ -907,7 +1049,7 @@ export async function resumePendingUploadsFromIndexedDb(
     void runUploadWithRetries(item.localToken).catch(() => {});
   }
 
-  if (resumedCount > 0) {
+  if (resumedCount > 0 || restoredPreviewCount > 0) {
     notifyListeners();
   }
 
@@ -1078,6 +1220,11 @@ installPhotoUploadLifecycleRetries();
 export function removeBackgroundPhotoEntry(tokenOrPath: string): void {
   const entry = getPhotoUploadEntry(tokenOrPath);
   if (entry) {
+    const storagePath = entry.uploadedStoragePath || entry.targetStoragePath;
+    if (storagePath) {
+      cachedPreviewUrlsMap.delete(storagePath);
+      void deleteUploadedPhotoPreviewFromIdb(storagePath);
+    }
     try {
       URL.revokeObjectURL(entry.previewUrl);
     } catch {
@@ -1088,6 +1235,18 @@ export function removeBackgroundPhotoEntry(tokenOrPath: string): void {
     notifyListeners();
   } else if (isPendingPhotoToken(tokenOrPath)) {
     void deletePendingPhotoFromIdb(tokenOrPath);
+  } else if (isStorageSubmissionPath(tokenOrPath)) {
+    const cachedUrl = cachedPreviewUrlsMap.get(tokenOrPath);
+    if (cachedUrl) {
+      try {
+        URL.revokeObjectURL(cachedUrl);
+      } catch {
+        // ignore
+      }
+      cachedPreviewUrlsMap.delete(tokenOrPath);
+    }
+    void deleteUploadedPhotoPreviewFromIdb(tokenOrPath);
+    notifyListeners();
   }
 }
 
