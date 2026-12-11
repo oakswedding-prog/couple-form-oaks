@@ -55,6 +55,15 @@ import {
 } from "./lib/drafts.ts";
 import { isSplitModeEnabled, isPerPersonQuestion } from "./config/splitMode.ts";
 import {
+  CURRENT_QUESTIONNAIRE_VERSION,
+  getNextVisibleQuestionStep,
+  getPreviousVisibleQuestionStep,
+  getVisibleQuestionCount,
+  getVisibleQuestionNumber,
+  isLegacyQuestionnaire,
+  normalizeToVisibleQuestionStep,
+} from "./config/questionnaireContent.ts";
+import {
   usesLatestRequirements,
   usesNewRequirements,
 } from "./config/questionnaireRequirements.ts";
@@ -177,7 +186,7 @@ const CHAPTERS = [
     subtitle: "How two worlds came together and what makes you smile.",
     startQ: 1,
     endQ: 9,
-    range: "Questions 1–9",
+    range: "Questions 1–4",
   },
   {
     chapter: 2,
@@ -185,7 +194,7 @@ const CHAPTERS = [
     subtitle: "The family and friends who mean the world to you both.",
     startQ: 10,
     endQ: 10,
-    range: "Question 10",
+    range: "Question 5",
   },
   {
     chapter: 3,
@@ -193,7 +202,7 @@ const CHAPTERS = [
     subtitle: "Visual atmosphere, aesthetic tone, and creative inspiration.",
     startQ: 11,
     endQ: 15,
-    range: "Questions 11–15",
+    range: "Questions 6–10",
   },
   {
     chapter: 4,
@@ -201,7 +210,7 @@ const CHAPTERS = [
     subtitle: "The unmissable moments, traditions, and emotions.",
     startQ: 16,
     endQ: 19,
-    range: "Questions 16–19",
+    range: "Questions 11–14",
   },
   {
     chapter: 5,
@@ -209,7 +218,7 @@ const CHAPTERS = [
     subtitle: "Making you feel relaxed, confident, and completely yourself.",
     startQ: 20,
     endQ: 25,
-    range: "Questions 20–25",
+    range: "Questions 15–20",
   },
   {
     chapter: 6,
@@ -217,7 +226,7 @@ const CHAPTERS = [
     subtitle: "Any quiet details, surprises, or notes we should keep close.",
     startQ: 26,
     endQ: 27,
-    range: "Questions 26–27",
+    range: "Questions 21–22",
   },
 ];
 
@@ -479,7 +488,14 @@ export default function App() {
           const restored = loadResult.draft;
           if (!cancelled && restored) {
             setInactiveLinkReason(null);
-            const cleanAnswers = sanitizeAnswers(restored.answers);
+            const sanitizedAnswers = sanitizeAnswers(restored.answers);
+            const cleanAnswers =
+              restored.status === "submitted"
+                ? sanitizedAnswers
+                : {
+                    ...sanitizedAnswers,
+                    questionnaireVersion: CURRENT_QUESTIONNAIRE_VERSION,
+                  };
             draftOwnerUidRef.current = restored.ownerUid;
             participantUidsRef.current = restored.participantUids;
             if (restored.partnerProgress) {
@@ -518,7 +534,10 @@ export default function App() {
               restored.status === "submitted"
                 ? 29
                 : typeof restored.currentStep === "number" && restored.currentStep >= 1
-                ? Math.min(28, restored.currentStep)
+                ? normalizeToVisibleQuestionStep(
+                    Math.min(28, restored.currentStep),
+                    cleanAnswers,
+                  )
                 : 1;
 
             let bannerText = "Welcome back — your saved answers have been restored.";
@@ -600,7 +619,10 @@ export default function App() {
         if (stored) {
           const parsed = JSON.parse(stored);
           if (parsed.answers) {
-            const cleanLocal = sanitizeAnswers(parsed.answers);
+            const cleanLocal = {
+              ...sanitizeAnswers(parsed.answers),
+              questionnaireVersion: CURRENT_QUESTIONNAIRE_VERSION,
+            };
             restoredAnswersForIdb = cleanLocal;
             setAnswers(cleanLocal);
             // Restore the chosen filling mode (and which partner this phone is) too. Without this the
@@ -618,7 +640,7 @@ export default function App() {
             }
           }
           if (typeof parsed.step === "number" && parsed.step > 0) {
-            setSavedStepNotice(parsed.step);
+            setSavedStepNotice(normalizeToVisibleQuestionStep(parsed.step));
           }
         }
 
@@ -999,11 +1021,14 @@ export default function App() {
       setEditingFromReview(false);
       return;
     }
-    navigateToStep(currentStep + 1, true);
+    navigateToStep(
+      getNextVisibleQuestionStep(currentStep, answersRef.current),
+      true,
+    );
   };
 
   const handleSkip = () => {
-    if (isQuestionMandatory(currentStep)) {
+    if (isQuestionMandatory(currentStep, answersRef.current)) {
       return;
     }
     if (editingFromReview) {
@@ -1011,7 +1036,10 @@ export default function App() {
       setEditingFromReview(false);
       return;
     }
-    navigateToStep(currentStep + 1, true);
+    navigateToStep(
+      getNextVisibleQuestionStep(currentStep, answersRef.current),
+      true,
+    );
   };
 
   const handleBack = () => {
@@ -1021,7 +1049,10 @@ export default function App() {
       return;
     }
     if (currentStep > 0) {
-      navigateToStep(currentStep - 1, false);
+      navigateToStep(
+        getPreviousVisibleQuestionStep(currentStep, answersRef.current),
+        false,
+      );
     }
   };
 
@@ -1065,7 +1096,9 @@ export default function App() {
     if (savedStepNotice >= 28) {
       setCurrentStep(28);
     } else if (savedStepNotice >= 1) {
-      setCurrentStep(savedStepNotice);
+        setCurrentStep(
+          normalizeToVisibleQuestionStep(savedStepNotice, answersRef.current),
+        );
     } else {
       setCurrentStep(1);
     }
@@ -1497,7 +1530,12 @@ export default function App() {
         onOpenAdmin={() => navigateTo("/admin")}
         onBegin={handleBegin}
         hasSavedProgress={savedStepNotice > 0}
-        savedStep={savedStepNotice}
+        savedStep={
+          savedStepNotice >= 28
+            ? 28
+            : getVisibleQuestionNumber(savedStepNotice, answers)
+        }
+        savedTotalSteps={getVisibleQuestionCount(answers)}
         onResume={handleResume}
         splitModeEnabled={splitModeEnabled}
         fillMode={fillMode}
@@ -1599,8 +1637,10 @@ export default function App() {
     <div className="min-h-[100dvh] flex flex-col justify-between bg-white safe-bottom">
       {/* Sticky Header with Progress Bar, Real Auto-Save Status & Resume Link */}
       <Header
-        currentStep={currentStep}
-        totalSteps={27}
+        currentStep={getVisibleQuestionNumber(currentStep, answers)}
+        totalSteps={
+          getVisibleQuestionCount(answers)
+        }
         chapterTitle={currentChapter ? currentChapter.title : undefined}
         onBack={handleBack}
         canGoBack={true}
@@ -1745,6 +1785,8 @@ export default function App() {
           {/* QUESTION 1 */}
           {currentStep === 1 && (
             <div className="space-y-6">
+              {isLegacyQuestionnaire(answers) && (
+                <>
               <QuestionHeader
                 title="What do you call each other?"
                 helper="Nicknames, pet names, or whatever makes you both smile."
@@ -1816,6 +1858,8 @@ export default function App() {
                 </div>
                 )}
               </div>
+                </>
+              )}
 
               {/* Optional Couple Photo Upload */}
               <div className="p-4 sm:p-5 bg-[#FAFAFA] border border-[#E8E8E8] rounded-2xl space-y-2">
@@ -1917,7 +1961,7 @@ export default function App() {
           )}
 
           {/* QUESTION 3 */}
-          {currentStep === 3 && (
+          {currentStep === 3 && isLegacyQuestionnaire(answers) && (
             <div className="space-y-6">
               <QuestionHeader
                 title="How did you first meet?"
@@ -1937,7 +1981,7 @@ export default function App() {
           )}
 
           {/* QUESTION 4 */}
-          {currentStep === 4 && (
+          {currentStep === 4 && isLegacyQuestionnaire(answers) && (
             <div className="space-y-6">
               <QuestionHeader
                 title="What was your first impression of each other?"
@@ -2038,7 +2082,7 @@ export default function App() {
           )}
 
           {/* QUESTION 6 */}
-          {currentStep === 6 && (
+          {currentStep === 6 && isLegacyQuestionnaire(answers) && (
             <div className="space-y-6">
               <QuestionHeader
                 title="What do you enjoy doing together?"
@@ -2105,7 +2149,7 @@ export default function App() {
           )}
 
           {/* QUESTION 7 */}
-          {currentStep === 7 && (
+          {currentStep === 7 && isLegacyQuestionnaire(answers) && (
             <div className="space-y-6">
               <QuestionHeader
                 title="What do you love most about each other?"
@@ -2166,7 +2210,7 @@ export default function App() {
           )}
 
           {/* QUESTION 8 */}
-          {currentStep === 8 && (
+          {currentStep === 8 && isLegacyQuestionnaire(answers) && (
             <div className="space-y-6">
               <QuestionHeader
                 title="Is there a funny story, inside joke, or special moment that defines your relationship?"
@@ -2523,7 +2567,8 @@ export default function App() {
                 />
               </div>
 
-              {/* Way C: Write/Voice Notes */}
+              {/* Legacy saved notes remain supported, but new drafts no longer ask this prompt. */}
+              {isLegacyQuestionnaire(answers) && (
               <div className="p-4 sm:p-5 bg-[#FAFAFA] border border-[#E8E8E8] rounded-2xl space-y-2">
                 <label className="block text-sm font-semibold text-[#1A1A1A]">
                   Favorite photographers, directors, or film scenes
@@ -2543,6 +2588,7 @@ export default function App() {
                   rows={3}
                 />
               </div>
+              )}
             </div>
           )}
 

@@ -327,6 +327,22 @@ test("empty, notes-only and legacy submissions do not generate empty section pag
   assert.deepEqual(sources(legacy), ["legacy-decor.jpg", "legacy-outfit.jpg"]);
   for (const page of legacy.pages.filter(p => p.kind !== "divider" && p.kind !== "cover")) assert.ok(page.images.length || page.lines.length || page.links.length || page.people.length);
   assert.equal(buildMoodboardDocument(submission({ q12_references: { images:[], links:[], notes: "Muted colours" } })).pages.filter(p => p.section === "inspiration").length, 2);
+  const currentNotesOnly = buildMoodboardDocument(submission({
+    questionnaireVersion: 2,
+    q12_references: { images: [], links: [], notes: "REMOVED_REFERENCE_NOTE" },
+  }));
+  assert.equal(currentNotesOnly.pages.filter(p => p.section === "inspiration").length, 0);
+  const currentReferences = buildMoodboardDocument(submission({
+    questionnaireVersion: 2,
+    q12_references: {
+      images: ["reference.jpg"],
+      links: ["https://example.com/reference"],
+      notes: "REMOVED_REFERENCE_NOTE",
+    },
+  }));
+  assert.ok(sources(currentReferences).includes("reference.jpg"));
+  assert.ok(currentReferences.pages.some(p => p.links.includes("https://example.com/reference")));
+  assert.equal(currentReferences.pages.some(p => p.lines.join(" ").includes("REMOVED_REFERENCE_NOTE")), false);
 });
 
 test("long names, notes and multiple photos remain inside page boundaries", () => {

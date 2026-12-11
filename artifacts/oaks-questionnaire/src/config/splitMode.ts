@@ -51,14 +51,9 @@ export interface QuestionConfigEntry {
  */
 export const QUESTION_CONFIG: readonly QuestionConfigEntry[] = [
   // Chapter 1: Your Story
-  { number: 1, key: "q1_calls", chapter: 1, type: "perPerson", mandatory: true, alreadySplitInAnswers: true },
+  { number: 1, key: "couplePhotoUrl", chapter: 1, type: "shared", mandatory: true },
   { number: 2, key: "q2_workPassion", chapter: 1, type: "perPerson", mandatory: true, alreadySplitInAnswers: true },
-  { number: 3, key: "q3_firstMeet", chapter: 1, type: "shared", mandatory: true },
-  { number: 4, key: "q4_firstImpression", chapter: 1, type: "perPerson", mandatory: false, alreadySplitInAnswers: true },
   { number: 5, key: "q5_threeWords", chapter: 1, type: "shared", mandatory: false },
-  { number: 6, key: "q6_activities", chapter: 1, type: "shared", mandatory: true },
-  { number: 7, key: "q7_loveMost", chapter: 1, type: "perPerson", mandatory: true, alreadySplitInAnswers: true },
-  { number: 8, key: "q8_funnyStory", chapter: 1, type: "shared", mandatory: false },
   { number: 9, key: "q9_proposal", chapter: 1, type: "shared", mandatory: false },
 
   // Chapter 2: Your People

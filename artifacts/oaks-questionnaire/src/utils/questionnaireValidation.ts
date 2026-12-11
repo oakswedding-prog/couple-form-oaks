@@ -4,6 +4,7 @@
  */
 
 import type { QuestionnaireAnswers } from "../types/questionnaire.ts";
+import { isLegacyQuestionnaire } from "../config/questionnaireContent.ts";
 import { getGroupedWardrobe } from "./wardrobe.ts";
 import { getGroupedDecorEvents } from "./decorEvents.ts";
 import { usesNewRequirements } from "../config/questionnaireRequirements.ts";
@@ -17,7 +18,13 @@ import {
 } from "./requirements.ts";
 
 export const MANDATORY_QUESTION_STEPS: readonly number[] = [
-  1, 2, 3, 6, 7, 10, 11, 12, 13, 14, 15, 16, 18, 20, 21, 22, 25, 26,
+  1, 2, 10, 11, 12, 13, 14, 15, 16, 18, 20, 21, 22, 25, 26,
+];
+const LEGACY_MANDATORY_QUESTION_STEPS = [
+  ...MANDATORY_QUESTION_STEPS,
+  3,
+  6,
+  7,
 ];
 
 export const Q11_REQUIRED_SELECTIONS = 3;
@@ -26,8 +33,16 @@ export const Q11_MAX_SELECTIONS = 3;
 export const Q15_MIN_SELECTIONS = 1;
 export const Q15_MAX_SELECTIONS = 3;
 
-export function isQuestionMandatory(step: number): boolean {
-  return MANDATORY_QUESTION_STEPS.includes(step);
+export function isQuestionMandatory(
+  step: number,
+  answers?: QuestionnaireAnswers,
+): boolean {
+  return (
+    (answers && isLegacyQuestionnaire(answers)
+      ? LEGACY_MANDATORY_QUESTION_STEPS
+      : MANDATORY_QUESTION_STEPS
+    ).includes(step)
+  );
 }
 
 export function isPrimaryContactComplete(
@@ -75,17 +90,26 @@ export function validateQuestionStep(
   step: number,
   answers: QuestionnaireAnswers
 ): StepValidationResult {
-  const mandatory = isQuestionMandatory(step);
+  const mandatory = isQuestionMandatory(step, answers);
   if (!mandatory) {
     return { isMandatory: false, isComplete: true, missingMessage: null };
   }
 
   switch (step) {
     case 1: {
-      const ok = Boolean(
-        answers.q1_calls?.aCallsB?.trim() && answers.q1_calls?.bCallsA?.trim()
+      const legacy = isLegacyQuestionnaire(answers);
+      const nicknamesComplete = Boolean(
+        answers.q1_calls?.aCallsB?.trim() &&
+          answers.q1_calls?.bCallsA?.trim()
       );
-      if (ok && usesNewRequirements(answers)) {
+      if (usesNewRequirements(answers)) {
+        if (legacy && !nicknamesComplete) {
+          return {
+            isMandatory: true,
+            isComplete: false,
+            missingMessage: "Enter nicknames for both partners to continue",
+          };
+        }
         const photo = checkCouplePhoto(answers);
         return {
           isMandatory: true,
@@ -94,10 +118,55 @@ export function validateQuestionStep(
           progress: photo.progress,
         };
       }
+      if (legacy) {
+        return {
+          isMandatory: true,
+          isComplete: nicknamesComplete,
+          missingMessage: nicknamesComplete
+            ? null
+            : "Enter nicknames for both partners to continue",
+        };
+      }
       return {
         isMandatory: true,
+        isComplete: true,
+        missingMessage: null,
+      };
+    }
+    case 3: {
+      const ok =
+        !isLegacyQuestionnaire(answers) ||
+        Boolean(answers.q3_firstMeet?.trim());
+      return {
+        isMandatory: mandatory,
         isComplete: ok,
-        missingMessage: ok ? null : "Enter nicknames for both partners to continue",
+        missingMessage: ok ? null : "Share how you first met to continue",
+      };
+    }
+    case 6: {
+      const ok =
+        !isLegacyQuestionnaire(answers) ||
+        (answers.q6_activities?.selected?.length || 0) > 0 ||
+        Boolean(answers.q6_activities?.other?.trim());
+      return {
+        isMandatory: mandatory,
+        isComplete: ok,
+        missingMessage: ok ? null : "Select or enter an activity to continue",
+      };
+    }
+    case 7: {
+      const ok =
+        !isLegacyQuestionnaire(answers) ||
+        Boolean(
+          answers.q7_loveMost?.partnerA?.trim() &&
+            answers.q7_loveMost?.partnerB?.trim()
+        );
+      return {
+        isMandatory: mandatory,
+        isComplete: ok,
+        missingMessage: ok
+          ? null
+          : "Fill in what you love about each other to continue",
       };
     }
     case 2: {
@@ -111,39 +180,6 @@ export function validateQuestionStep(
         missingMessage: ok
           ? null
           : "Fill in work & passions for both partners to continue",
-      };
-    }
-    case 3: {
-      const ok = Boolean(answers.q3_firstMeet?.trim());
-      return {
-        isMandatory: true,
-        isComplete: ok,
-        missingMessage: ok ? null : "Share how you first met to continue",
-      };
-    }
-    case 6: {
-      const ok =
-        (answers.q6_activities?.selected?.length || 0) > 0 ||
-        Boolean(answers.q6_activities?.other?.trim());
-      return {
-        isMandatory: true,
-        isComplete: ok,
-        missingMessage: ok
-          ? null
-          : "Select or enter an activity to continue",
-      };
-    }
-    case 7: {
-      const ok = Boolean(
-        answers.q7_loveMost?.partnerA?.trim() &&
-          answers.q7_loveMost?.partnerB?.trim()
-      );
-      return {
-        isMandatory: true,
-        isComplete: ok,
-        missingMessage: ok
-          ? null
-          : "Fill in what you love about each other to continue",
       };
     }
     case 10: {
@@ -186,13 +222,16 @@ export function validateQuestionStep(
       const ok =
         (answers.q12_references?.links?.length || 0) > 0 ||
         (answers.q12_references?.images?.length || 0) > 0 ||
-        Boolean(answers.q12_references?.notes?.trim());
+        (isLegacyQuestionnaire(answers) &&
+          Boolean(answers.q12_references?.notes?.trim()));
       return {
         isMandatory: true,
         isComplete: ok,
         missingMessage: ok
           ? null
-          : "Add a reference link, photo, or note to continue",
+          : isLegacyQuestionnaire(answers)
+            ? "Add a reference link, photo, or note to continue"
+            : "Add a reference link or image to continue",
       };
     }
     case 13: {
@@ -337,7 +376,10 @@ export function validateQuestionStep(
 export function getMissingMandatoryQuestions(
   answers: QuestionnaireAnswers
 ): number[] {
-  return MANDATORY_QUESTION_STEPS.filter(
+  const requiredSteps = isLegacyQuestionnaire(answers)
+    ? LEGACY_MANDATORY_QUESTION_STEPS
+    : MANDATORY_QUESTION_STEPS;
+  return requiredSteps.filter(
     (step) => !validateQuestionStep(step, answers).isComplete
   );
 }

@@ -3,6 +3,7 @@ import { getGroupedDecorEvents } from "../utils/decorEvents.ts";
 import { getPartnerName, getRoleAwareQ10People, getRoleAwareWardrobe } from "../utils/partnerRoles.ts";
 import { getWardrobePhotoEvents } from "../utils/wardrobe.ts";
 import { decorMapToEvents } from "../utils/splitModeHelpers.ts";
+import { isLegacyQuestionnaire } from "../config/questionnaireContent.ts";
 import type { MoodboardDocument, MoodboardPage, MoodboardPerson, MoodboardSection } from "./types.ts";
 
 const chunks = <T,>(items: T[], size: number): T[][] =>
@@ -48,6 +49,7 @@ export function buildMoodboardDocument(submission: SubmissionRecord): MoodboardD
   const a = submission.answers;
   const p1 = submission.partner1 || a.partner1 || "Partner 1";
   const p2 = submission.partner2 || a.partner2 || "Partner 2";
+  const legacyQuestionnaire = isLegacyQuestionnaire(a);
   const title = `${p1} & ${p2}`;
   const pages: MoodboardPage[] = [];
   const pageOccurrences = new Map<string, number>();
@@ -172,7 +174,8 @@ export function buildMoodboardDocument(submission: SubmissionRecord): MoodboardD
     ...strings(a.partnerAnswers?.partnerA?.q23_oneLastThing?.images),
     ...strings(a.partnerAnswers?.partnerB?.q23_oneLastThing?.images),
   ];
-  if (ref?.images?.length || ref?.links?.length || ref?.notes?.trim() || extraPhotos.length) {
+  const referenceNotes = legacyQuestionnaire ? ref?.notes || "" : "";
+  if (ref?.images?.length || ref?.links?.length || referenceNotes.trim() || extraPhotos.length) {
     page("inspiration", "divider", "Inspo Pictures and Film", { subtitle: "Moodboard" });
     const isFilm = (link: string) => {
       try {
@@ -182,7 +185,7 @@ export function buildMoodboardDocument(submission: SubmissionRecord): MoodboardD
     };
     addContent("inspiration", "Inspo Pictures", strings(ref?.images), strings(ref?.links).filter(l => !isFilm(l)), "");
     addContent("inspiration", "Inspo Film", [], strings(ref?.links).filter(isFilm), "");
-    addContent("inspiration", "Reference notes", [], [], ref?.notes || "");
+    addContent("inspiration", "Reference notes", [], [], referenceNotes);
     addContent("inspiration", "Additional visual references", [...new Set(extraPhotos)], [], "");
   }
 

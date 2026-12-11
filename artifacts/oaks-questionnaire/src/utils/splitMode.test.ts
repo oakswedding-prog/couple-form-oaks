@@ -115,11 +115,12 @@ function createBaseAnswers(): QuestionnaireAnswers {
 }
 
 describe("Together or Separately Filling + Phase 0 Security Hardening Suite", () => {
-  test("1. Feature switch is ON with override support and QUESTION_CONFIG classifies all 27 questions cleanly (Q25 & Q26 shared)", () => {
+  test("1. Feature switch is ON with override support and QUESTION_CONFIG lists 22 retained questions", () => {
     assert.equal(ENABLE_SPLIT_MODE, true);
     assert.equal(isSplitModeEnabled(), true);
     assert.equal(isSplitModeEnabled(false), false);
-    assert.equal(QUESTION_CONFIG.length, 27);
+    assert.equal(QUESTION_CONFIG.length, 22);
+    assert.equal(QUESTION_CONFIG.some((q) => [3, 4, 6, 7, 8].includes(q.number)), false);
     assert.equal(QUESTION_CONFIG.find((q) => q.number === 25)?.type, "shared");
     assert.equal(QUESTION_CONFIG.find((q) => q.number === 26)?.type, "shared");
     assert.equal(QUESTION_CONFIG.find((q) => q.number === 11)?.type, "perPerson");

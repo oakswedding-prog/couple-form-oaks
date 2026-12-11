@@ -193,6 +193,8 @@ export interface QuestionnaireAnswers {
   fieldMeta?: Record<string, FieldEditMeta>;
   /** Stamped on new drafts; absent on older records, which keep the older (lighter) rules. */
   requirementsVersion?: number;
+  /** Content version keeps retired answers available without showing retired questions in new flows. */
+  questionnaireVersion?: number;
   /** Stamped on new drafts to enable photo send-gating; absent on older drafts/submissions. */
   photoSendGate?: boolean;
 }

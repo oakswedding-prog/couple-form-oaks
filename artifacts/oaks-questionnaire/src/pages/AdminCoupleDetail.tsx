@@ -81,6 +81,10 @@ import { saveMoodboardDerivedText, subscribeMoodboardEditState } from "../moodbo
 import { getWardrobePhotoEvents } from "../utils/wardrobe.ts";
 import { getGroupedDecorEvents } from "../utils/decorEvents.ts";
 import { usesLatestRequirements, usesNewRequirements } from "../config/questionnaireRequirements.ts";
+import {
+  getVisibleQuestionNumber,
+  isLegacyQuestionnaire,
+} from "../config/questionnaireContent.ts";
 import { checkDecorEvent } from "../utils/requirements.ts";
 import {
   LightboxModal,
@@ -607,6 +611,7 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
 
   const effectiveSubmission = adminSubmission || submission;
   const ans = effectiveSubmission.answers;
+  const legacyQuestionnaire = isLegacyQuestionnaire(ans);
   const p1 = effectiveSubmission.partner1 || "Partner 1";
   const p2 = effectiveSubmission.partner2 || "Partner 2";
   const deliveryState = getSubmissionDeliveryState(submission, errorLogs);
@@ -1486,14 +1491,15 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
           <ChapterSection
             chapter="Chapter 1"
             title="Your Story"
-            range="Questions 1–9"
+            range={legacyQuestionnaire ? "Questions 1–9" : "Questions 1–4"}
           >
             {/* Q1 */}
             <AnswerBlock
-              num={1}
-              question="What do you call each other?"
+              num={getVisibleQuestionNumber(1, ans)}
+              question={legacyQuestionnaire ? "What do you call each other?" : "Couple photo"}
               content={
                 <div className="space-y-4">
+                  {legacyQuestionnaire && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
                     <div className="bg-[#FAF8F5] p-3 rounded-xl border border-[#E8DFD3]">
                       <span className="text-xs text-[#7A756D] font-medium block mb-0.5">
@@ -1512,6 +1518,7 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
                       </span>
                     </div>
                   </div>
+                  )}
 
                   {ans.couplePhotoUrl && (
                     <div className="space-y-1.5">
@@ -1551,7 +1558,7 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
 
             {/* Q2 */}
             <AnswerBlock
-              num={2}
+              num={getVisibleQuestionNumber(2, ans)}
               question="What do you both do for living and what are you truly passionate about doing?"
               content={
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
@@ -1576,15 +1583,17 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
             />
 
             {/* Q3 */}
-            <AnswerBlock
-              num={3}
-              question="How did you first meet?"
-              content={<TextAnswer text={ans.q3_firstMeet} />}
-            />
+            {legacyQuestionnaire && (
+              <AnswerBlock
+                num={getVisibleQuestionNumber(3, ans)}
+                question="How did you first meet?"
+                content={<TextAnswer text={ans.q3_firstMeet} />}
+              />
+            )}
 
             {/* Q4 */}
-            <AnswerBlock
-              num={4}
+            {legacyQuestionnaire && <AnswerBlock
+              num={getVisibleQuestionNumber(4, ans)}
               question="What was your first impression of each other?"
               content={
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
@@ -1606,11 +1615,11 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
                   </div>
                 </div>
               }
-            />
+            />}
 
             {/* Q5 */}
             <AnswerBlock
-              num={5}
+              num={getVisibleQuestionNumber(5, ans)}
               question="How would you describe yourselves as a couple in three words?"
               content={
                 ans.q5_threeWords?.filter(Boolean).length > 0 ? (
@@ -1634,8 +1643,8 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
             />
 
             {/* Q6 */}
-            <AnswerBlock
-              num={6}
+            {legacyQuestionnaire && <AnswerBlock
+              num={getVisibleQuestionNumber(6, ans)}
               question="What do you enjoy doing together?"
               content={
                 <div className="space-y-2">
@@ -1648,11 +1657,11 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
                   )}
                 </div>
               }
-            />
+            />}
 
             {/* Q7 */}
-            <AnswerBlock
-              num={7}
+            {legacyQuestionnaire && <AnswerBlock
+              num={getVisibleQuestionNumber(7, ans)}
               question="What do you love most about each other?"
               content={
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
@@ -1674,18 +1683,18 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
                   </div>
                 </div>
               }
-            />
+            />}
 
             {/* Q8 */}
-            <AnswerBlock
-              num={8}
+            {legacyQuestionnaire && <AnswerBlock
+              num={getVisibleQuestionNumber(8, ans)}
               question="Is there a funny story, inside joke, or special moment that defines your relationship?"
               content={<TextAnswer text={ans.q8_funnyStory} />}
-            />
+            />}
 
             {/* Q9 */}
             <AnswerBlock
-              num={9}
+              num={getVisibleQuestionNumber(9, ans)}
               question="How did the proposal happen? (If applicable.)"
               content={<TextAnswer text={ans.q9_proposal?.story} />}
             />
@@ -1695,10 +1704,10 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
           <ChapterSection
             chapter="Chapter 2"
             title="Your People"
-            range="Question 10"
+            range={legacyQuestionnaire ? "Question 10" : "Question 5"}
           >
             <AnswerBlock
-              num={10}
+              num={getVisibleQuestionNumber(10, ans)}
               question="Who are the most important people you want us to capture?"
               content={(() => {
                 const grouped = groupedQ10!;
@@ -1933,11 +1942,11 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
           <ChapterSection
             chapter="Chapter 3"
             title="The Look and Feel"
-            range="Questions 11–15"
+            range={legacyQuestionnaire ? "Questions 11–15" : "Questions 6–10"}
           >
             {/* Q11 */}
             <AnswerBlock
-              num={11}
+              num={getVisibleQuestionNumber(11, ans)}
               question="How do you want your wedding photographs and films to feel?"
               content={renderSplitOverlayText(
                 "q11_filmFeel",
@@ -1964,11 +1973,11 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
 
             {/* Q12 */}
             <AnswerBlock
-              num={12}
+              num={getVisibleQuestionNumber(12, ans)}
               question="Are there any photographers, films, or Pinterest references you love?"
               content={
                 <div className="space-y-4">
-                  {ans.q12_references?.notes && (
+                  {legacyQuestionnaire && ans.q12_references?.notes && (
                     <TextAnswer text={ans.q12_references.notes} />
                   )}
 
@@ -2000,7 +2009,7 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
 
             {/* Q13: WEDDING OUTFITS */}
             <AnswerBlock
-              num={13}
+              num={getVisibleQuestionNumber(13, ans)}
               question="Have you finalised your wedding wardrobe? Share your outfit plans, colour preferences, and styling ideas. Knowing these details helps us plan your photography and films more thoughtfully."
               content={(() => {
                 const groupedWardrobeData = groupedWardrobe!;
@@ -2114,7 +2123,7 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
 
             {/* Q14: DECOR MOOD BOARD (BY EVENT) */}
             <AnswerBlock
-              num={14}
+              num={getVisibleQuestionNumber(14, ans)}
               question="Do you have a wedding decor mood board or any visual references for your celebration?"
               content={(() => {
                 const groupedDecorData = groupedDecor!;
@@ -2194,7 +2203,7 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
 
             {/* Q15 (previously Q13) */}
             <AnswerBlock
-              num={15}
+              num={getVisibleQuestionNumber(15, ans)}
               question="What tone are you expecting to set for your wedding day"
               content={renderSplitOverlayText(
                 "q13_tone",
@@ -2223,11 +2232,11 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
           <ChapterSection
             chapter="Chapter 4"
             title="Your Day"
-            range="Questions 16–19"
+            range={legacyQuestionnaire ? "Questions 16–19" : "Questions 11–14"}
           >
             {/* Q16 (previously Q14) */}
             <AnswerBlock
-              num={16}
+              num={getVisibleQuestionNumber(16, ans)}
               question="What are the moments you are most looking forward to during your wedding?"
               content={renderSplitOverlayText(
                 "q14_moments",
@@ -2245,7 +2254,7 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
 
             {/* Q17 (previously Q15) */}
             <AnswerBlock
-              num={17}
+              num={getVisibleQuestionNumber(17, ans)}
               question="Is there anything you definitely want us to capture or avoid?"
               content={
                 hasSplitOverlayAnswers(ans, "q15_captureAvoid") ? (
@@ -2305,7 +2314,7 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
 
             {/* Q18 (previously Q16) */}
             <AnswerBlock
-              num={18}
+              num={getVisibleQuestionNumber(18, ans)}
               question="Please mention your non negotiables in your films and photographs?"
               content={renderSplitOverlayText(
                 "q16_nonNegotiables",
@@ -2315,7 +2324,7 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
 
             {/* Q19 (previously Q17) */}
             <AnswerBlock
-              num={19}
+              num={getVisibleQuestionNumber(19, ans)}
               question="Who do you think is going to be more emotional during wedding?"
               content={renderSplitOverlayText(
                 "q17_emotional",
@@ -2328,11 +2337,11 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
           <ChapterSection
             chapter="Chapter 5"
             title="Working Together"
-            range="Questions 20–25"
+            range={legacyQuestionnaire ? "Questions 20–25" : "Questions 15–20"}
           >
             {/* Q20 (previously Q18) */}
             <AnswerBlock
-              num={20}
+              num={getVisibleQuestionNumber(20, ans)}
               question="How versatile are you with the camera?"
               content={renderSplitOverlayText(
                 "q18_cameraVersatility",
@@ -2343,7 +2352,7 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
 
             {/* Q21 (previously Q19) */}
             <AnswerBlock
-              num={21}
+              num={getVisibleQuestionNumber(21, ans)}
               question="What mattered most to you when choosing OAKS Wedding to capture your wedding?"
               content={renderSplitOverlayText(
                 "choosingOaks",
@@ -2353,7 +2362,7 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
 
             {/* Q22 (previously Q23) */}
             <AnswerBlock
-              num={22}
+              num={getVisibleQuestionNumber(22, ans)}
               question="How comfortable are you with being guided or directed during portraits and filming?"
               content={renderSplitOverlayText(
                 "q20_guidanceComfort",
@@ -2364,7 +2373,7 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
 
             {/* Q23 (previously Q24) */}
             <AnswerBlock
-              num={23}
+              num={getVisibleQuestionNumber(23, ans)}
               question="Is there anything that would help you feel more comfortable in front of the camera?"
               content={renderSplitOverlayText(
                 "q21_comfortTips",
@@ -2382,7 +2391,7 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
 
             {/* Q24 (previously Q25) */}
             <AnswerBlock
-              num={24}
+              num={getVisibleQuestionNumber(24, ans)}
               question="What do you hope to feel when you watch your wedding film years from now?"
               content={renderSplitOverlayText(
                 "q22_futureFeeling",
@@ -2392,7 +2401,7 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
 
             {/* Q25 (previously Q26): YOUR PRIMARY POINT OF CONTACT */}
             <AnswerBlock
-              num={25}
+              num={getVisibleQuestionNumber(25, ans)}
               question="Who should be our primary point of contact for wedding-related communication and coordination?"
               content={
                 ans.primaryContact?.role ? (
@@ -2436,16 +2445,16 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
           <ChapterSection
             chapter="Chapter 6"
             title="One Last Thing"
-            range="Questions 26–27"
+            range={legacyQuestionnaire ? "Questions 26–27" : "Questions 21–22"}
           >
             <AnswerBlock
-              num={26}
+              num={getVisibleQuestionNumber(26, ans)}
               question="Last but not least, we'd love to hear your story. How did your journey begin, and what would you love us to know about the two of you?"
               content={<TextAnswer text={ans.loveStoryNarrative} />}
             />
 
             <AnswerBlock
-              num={27}
+              num={getVisibleQuestionNumber(27, ans)}
               question="Is there anything else you'd like to let us know?"
               content={
                 hasSplitOverlayAnswers(ans, "q23_oneLastThing") ? (

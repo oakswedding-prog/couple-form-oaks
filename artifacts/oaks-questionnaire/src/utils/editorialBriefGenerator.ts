@@ -9,6 +9,11 @@ import { cleanSentenceText } from "./textCleaner.ts";
 import { getRoleAwareQ10People, getRoleAwareWardrobe } from "./partnerRoles.ts";
 import { getGroupedDecorEvents } from "./decorEvents.ts";
 import {
+  getVisibleQuestionNumber,
+  getVisibleQuestionCount,
+  isLegacyQuestionnaire,
+} from "../config/questionnaireContent.ts";
+import {
   getLabelledOverlayDisplay,
   hasSplitOverlayAnswers,
   OverlayFieldKey,
@@ -330,10 +335,14 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
   const p1 = (answers.partner1 || "Partner 1").trim();
   const p2 = (answers.partner2 || "Partner 2").trim();
   const coupleHeader = `${p1.toUpperCase()} & ${p2.toUpperCase()}`;
+  const legacyQuestionnaire = isLegacyQuestionnaire(answers);
+  const questionCode = (step: number) =>
+    `Q${String(getVisibleQuestionNumber(step, answers)).padStart(2, "0")}`;
+  const totalQuestions = getVisibleQuestionCount(answers);
 
   const lines: string[] = [];
   lines.push(coupleHeader);
-  lines.push("EDITORIAL CREATIVE BRIEF — ALL 27 QUESTIONS");
+  lines.push(`EDITORIAL CREATIVE BRIEF — ALL ${totalQuestions} QUESTIONS`);
   lines.push("");
 
   const buildSplitOrLegacyBullets = (
@@ -352,7 +361,11 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
 
   // CHAPTER 1: YOUR STORY (Q1–Q9)
   lines.push(CHAPTER_DIVIDER);
-  lines.push("CHAPTER 1 — YOUR STORY (Q1–Q9)");
+  lines.push(
+    legacyQuestionnaire
+      ? "CHAPTER 1 — YOUR STORY (Q1–Q9)"
+      : "CHAPTER 1 — YOUR STORY (Q1–Q4)"
+  );
   lines.push(CHAPTER_DIVIDER);
   lines.push("");
 
@@ -360,10 +373,15 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
   const q1Bullets: string[] = [];
   const aCallsB = answers.q1_calls?.aCallsB?.trim();
   const bCallsA = answers.q1_calls?.bCallsA?.trim();
-  if (aCallsB) q1Bullets.push(`${p1} calls ${p2}: ${aCallsB}`);
-  if (bCallsA) q1Bullets.push(`${p2} calls ${p1}: ${bCallsA}`);
+  if (legacyQuestionnaire && aCallsB) q1Bullets.push(`${p1} calls ${p2}: ${aCallsB}`);
+  if (legacyQuestionnaire && bCallsA) q1Bullets.push(`${p2} calls ${p1}: ${bCallsA}`);
   if (answers.couplePhotoUrl?.trim()) q1Bullets.push("Couple photo uploaded");
-  pushQuestion(lines, "Q01", "What do you call each other?", q1Bullets);
+  pushQuestion(
+    lines,
+    questionCode(1),
+    legacyQuestionnaire ? "What do you call each other?" : "Couple photo",
+    q1Bullets
+  );
 
   // Q02
   const q2Bullets = formatPartnerPairSummary(
@@ -374,23 +392,23 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
   );
   pushQuestion(
     lines,
-    "Q02",
+    questionCode(2),
     "What do you both do for a living and what are you truly passionate about?",
     q2Bullets
   );
 
   // Q03
-  pushQuestion(
+  if (legacyQuestionnaire) pushQuestion(
     lines,
-    "Q03",
+    questionCode(3),
     "How did you first meet?",
     summarizeToPoints(answers.q3_firstMeet, { maxBullets: 4, maxWordsPerBullet: 24 })
   );
 
   // Q04
-  pushQuestion(
+  if (legacyQuestionnaire) pushQuestion(
     lines,
-    "Q04",
+    questionCode(4),
     "What was your first impression of each other?",
     formatPartnerPairSummary(
       p1,
@@ -404,23 +422,23 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
   const threeWords = (answers.q5_threeWords || []).map((w) => w.trim()).filter(Boolean);
   pushQuestion(
     lines,
-    "Q05",
+    questionCode(5),
     "How would you describe yourselves as a couple in three words?",
     threeWords.length > 0 ? [threeWords.join(" · ")] : []
   );
 
   // Q06
-  pushQuestion(
+  if (legacyQuestionnaire) pushQuestion(
     lines,
-    "Q06",
+    questionCode(6),
     "What do you enjoy doing together?",
     summarizeSelectionsAndNotes(answers.q6_activities?.selected, answers.q6_activities?.other, "Also")
   );
 
   // Q07
-  pushQuestion(
+  if (legacyQuestionnaire) pushQuestion(
     lines,
-    "Q07",
+    questionCode(7),
     "What do you love most about each other?",
     formatPartnerPairSummary(
       p1,
@@ -431,9 +449,9 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
   );
 
   // Q08
-  pushQuestion(
+  if (legacyQuestionnaire) pushQuestion(
     lines,
-    "Q08",
+    questionCode(8),
     "Is there a funny story, inside joke, or special moment that defines your relationship?",
     summarizeToPoints(answers.q8_funnyStory, { maxBullets: 4, maxWordsPerBullet: 24 })
   );
@@ -449,11 +467,15 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
   } else if (answers.q9_proposal?.choice === "story") {
     q9Bullets.push("Proposal story selected (details not provided)");
   }
-  pushQuestion(lines, "Q09", "How did the proposal happen?", q9Bullets);
+  pushQuestion(lines, questionCode(9), "How did the proposal happen?", q9Bullets);
 
   // CHAPTER 2: YOUR PEOPLE (Q10)
   lines.push(CHAPTER_DIVIDER);
-  lines.push("CHAPTER 2 — YOUR PEOPLE (Q10)");
+  lines.push(
+    legacyQuestionnaire
+      ? "CHAPTER 2 — YOUR PEOPLE (Q10)"
+      : `CHAPTER 2 — YOUR PEOPLE (${questionCode(10)})`
+  );
   lines.push(CHAPTER_DIVIDER);
   lines.push("");
 
@@ -514,21 +536,25 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
   }
   pushQuestion(
     lines,
-    "Q10",
+    questionCode(10),
     "Who are the most important people you want us to capture?",
     q10Bullets
   );
 
   // CHAPTER 3: THE LOOK AND FEEL (Q11–Q15)
   lines.push(CHAPTER_DIVIDER);
-  lines.push("CHAPTER 3 — THE LOOK AND FEEL (Q11–Q15)");
+  lines.push(
+    legacyQuestionnaire
+      ? "CHAPTER 3 — THE LOOK AND FEEL (Q11–Q15)"
+      : `CHAPTER 3 — THE LOOK AND FEEL (${questionCode(11)}–${questionCode(15)})`
+  );
   lines.push(CHAPTER_DIVIDER);
   lines.push("");
 
   // Q11
   pushQuestion(
     lines,
-    "Q11",
+    questionCode(11),
     "How do you want your wedding photographs and films to feel?",
     buildSplitOrLegacyBullets(
       "q11_filmFeel",
@@ -539,9 +565,14 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
   // Q12
   pushQuestion(
     lines,
-    "Q12",
+    questionCode(12),
     "Are there any photographers, films, or Pinterest references you love?",
-    summarizeMediaAndNotes(answers.q12_references, "Reference")
+    summarizeMediaAndNotes(
+      legacyQuestionnaire
+        ? answers.q12_references
+        : { ...answers.q12_references, notes: "" },
+      "Reference"
+    )
   );
 
   // Q13
@@ -575,7 +606,7 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
   }
   pushQuestion(
     lines,
-    "Q13",
+    questionCode(13),
     "Have you finalised your wedding wardrobe? Share your outfit plans, colour preferences, and styling ideas. Knowing these details helps us plan your photography and films more thoughtfully.",
     q13Bullets
   );
@@ -602,7 +633,7 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
   }
   pushQuestion(
     lines,
-    "Q14",
+    questionCode(14),
     "Do you have a wedding decor mood board or visual references?",
     q14Bullets
   );
@@ -610,7 +641,7 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
   // Q15
   pushQuestion(
     lines,
-    "Q15",
+    questionCode(15),
     "What tone are you expecting to set for your wedding day?",
     buildSplitOrLegacyBullets(
       "q13_tone",
@@ -620,14 +651,18 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
 
   // CHAPTER 4: YOUR DAY (Q16–Q19)
   lines.push(CHAPTER_DIVIDER);
-  lines.push("CHAPTER 4 — YOUR DAY (Q16–Q19)");
+  lines.push(
+    legacyQuestionnaire
+      ? "CHAPTER 4 — YOUR DAY (Q16–Q19)"
+      : `CHAPTER 4 — YOUR DAY (${questionCode(16)}–${questionCode(19)})`
+  );
   lines.push(CHAPTER_DIVIDER);
   lines.push("");
 
   // Q16
   pushQuestion(
     lines,
-    "Q16",
+    questionCode(16),
     "What are the moments you are most looking forward to?",
     buildSplitOrLegacyBullets(
       "q14_moments",
@@ -666,7 +701,7 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
   }
   pushQuestion(
     lines,
-    "Q17",
+    questionCode(17),
     "Is there anything you definitely want us to capture or avoid?",
     q17Bullets
   );
@@ -674,7 +709,7 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
   // Q18
   pushQuestion(
     lines,
-    "Q18",
+    questionCode(18),
     "What are your non-negotiables in your films and photographs?",
     buildSplitOrLegacyBullets(
       "q16_nonNegotiables",
@@ -685,7 +720,7 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
   // Q19
   pushQuestion(
     lines,
-    "Q19",
+    questionCode(19),
     "Who do you think is going to be more emotional during the wedding?",
     buildSplitOrLegacyBullets(
       "q17_emotional",
@@ -695,14 +730,18 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
 
   // CHAPTER 5: WORKING TOGETHER (Q20–Q25)
   lines.push(CHAPTER_DIVIDER);
-  lines.push("CHAPTER 5 — WORKING TOGETHER (Q20–Q25)");
+  lines.push(
+    legacyQuestionnaire
+      ? "CHAPTER 5 — WORKING TOGETHER (Q20–Q25)"
+      : `CHAPTER 5 — WORKING TOGETHER (${questionCode(20)}–${questionCode(25)})`
+  );
   lines.push(CHAPTER_DIVIDER);
   lines.push("");
 
   // Q20
   pushQuestion(
     lines,
-    "Q20",
+    questionCode(20),
     "How versatile are you with the camera?",
     buildSplitOrLegacyBullets(
       "q18_cameraVersatility",
@@ -713,7 +752,7 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
   // Q21
   pushQuestion(
     lines,
-    "Q21",
+    questionCode(21),
     "What mattered most when choosing OAKS Wedding?",
     buildSplitOrLegacyBullets(
       "choosingOaks",
@@ -724,7 +763,7 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
   // Q22
   pushQuestion(
     lines,
-    "Q22",
+    questionCode(22),
     "How comfortable are you with being guided or directed during portraits and filming?",
     buildSplitOrLegacyBullets(
       "q20_guidanceComfort",
@@ -735,7 +774,7 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
   // Q23
   pushQuestion(
     lines,
-    "Q23",
+    questionCode(23),
     "Is there anything that would help you feel more comfortable in front of the camera?",
     buildSplitOrLegacyBullets(
       "q21_comfortTips",
@@ -750,7 +789,7 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
   // Q24
   pushQuestion(
     lines,
-    "Q24",
+    questionCode(24),
     "What do you hope to feel when you watch your wedding film years from now?",
     buildSplitOrLegacyBullets(
       "q22_futureFeeling",
@@ -773,21 +812,25 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
   }
   pushQuestion(
     lines,
-    "Q25",
+    questionCode(25),
     "Who should be our primary point of contact?",
     q25Bullets
   );
 
   // CHAPTER 6: ONE LAST THING (Q26–Q27)
   lines.push(CHAPTER_DIVIDER);
-  lines.push("CHAPTER 6 — ONE LAST THING (Q26–Q27)");
+  lines.push(
+    legacyQuestionnaire
+      ? "CHAPTER 6 — ONE LAST THING (Q26–Q27)"
+      : `CHAPTER 6 — ONE LAST THING (${questionCode(26)}–${questionCode(27)})`
+  );
   lines.push(CHAPTER_DIVIDER);
   lines.push("");
 
   // Q26
   pushQuestion(
     lines,
-    "Q26",
+    questionCode(26),
     "What is your story and journey together?",
     summarizeToPoints(answers.loveStoryNarrative, { maxBullets: 4, maxWordsPerBullet: 24 })
   );
@@ -818,7 +861,7 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
   }
   pushQuestion(
     lines,
-    "Q27",
+    questionCode(27),
     "Is there anything else you would like us to know?",
     q27Bullets
   );
@@ -843,7 +886,8 @@ export function isOutdatedEditorialBrief(briefText?: string): boolean {
     return true;
   }
   const questionMatches = briefText.match(/^Q\d{2}\.\s+/gm) || [];
-  return questionMatches.length < 27;
+  const expectedQuestions = briefText.includes("ALL 22 QUESTIONS") ? 22 : 27;
+  return questionMatches.length < expectedQuestions;
 }
 
 export interface ParsedBriefQuestion {
@@ -952,6 +996,7 @@ export async function generateEditorialBrief(
   _options?: { forceAI?: boolean }
 ): Promise<string> {
   const fallback = synthesizeEditorialBrief(answers);
+  if (!isLegacyQuestionnaire(answers)) return fallback;
 
   try {
     const controller = new AbortController();

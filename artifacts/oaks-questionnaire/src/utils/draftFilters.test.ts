@@ -89,9 +89,9 @@ function makeDraft(
     q13_tone: { selected: ["Natural"], other: "" },
     q14_moments: { selected: ["Vows"], other: "" },
     q15_captureAvoid: { definitelyCapture: "", pleaseAvoid: "" },
-    q16_nonNegotiables: "",
+    q16_nonNegotiables: "Clear vows audio",
     q17_emotional: "",
-    q18_cameraVersatility: "",
+    q18_cameraVersatility: "Comfortable",
     choosingOaks: "Loved your films",
     q19_whatMattersMost: { selected: ["Family"], other: "" },
     q20_guidanceComfort: "Gentle direction",
@@ -276,7 +276,7 @@ describe("Admin unfinished draft missing-detail filters", () => {
 
     assert.equal(flags.couplePhoto, false);
     assert.equal(flags.vipFamily, false);
-    assert.equal(flags.references, false);
+    assert.equal(flags.references, true);
     assert.equal(flags.wardrobe, false);
     assert.equal(flags.decor, false);
     assert.equal(JSON.stringify(legacyDraft), before);

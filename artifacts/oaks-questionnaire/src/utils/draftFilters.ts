@@ -5,8 +5,12 @@
 
 import type { DraftRecord, PartnerSlot } from "../types/questionnaire.ts";
 import { usesNewRequirements } from "../config/questionnaireRequirements.ts";
+import { CURRENT_QUESTIONNAIRE_VERSION } from "../config/questionnaireContent.ts";
 import { checkCouplePhoto, checkVipSide } from "./requirements.ts";
-import { validateQuestionStep } from "./questionnaireValidation.ts";
+import {
+  getMissingMandatoryQuestions,
+  validateQuestionStep,
+} from "./questionnaireValidation.ts";
 import {
   getPartnerDisplayName,
   validateQuestionStepForContext,
@@ -53,7 +57,10 @@ export interface DraftMissingFlags {
 export function getDraftMissingFlags(
   draft: Pick<DraftRecord, "answers" | "mandatoryRemaining">
 ): DraftMissingFlags {
-  const answers = draft.answers;
+  const answers = {
+    ...draft.answers,
+    questionnaireVersion: CURRENT_QUESTIONNAIRE_VERSION,
+  };
   const couplePhoto =
     usesNewRequirements(answers) && !checkCouplePhoto(answers).complete;
   const vipFamily = !validateQuestionStep(10, answers).isComplete;
@@ -62,7 +69,7 @@ export function getDraftMissingFlags(
   const decor = !validateQuestionStep(14, answers).isComplete;
 
   return {
-    ready: draft.mandatoryRemaining === 0,
+    ready: getMissingMandatoryQuestions(answers).length === 0,
     couplePhoto,
     vipFamily,
     references,
@@ -70,6 +77,7 @@ export function getDraftMissingFlags(
     decor,
   };
 }
+
 
 export function matchesDraftMissingFilter(
   draft: Pick<DraftRecord, "answers" | "mandatoryRemaining">,

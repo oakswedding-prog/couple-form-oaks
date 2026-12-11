@@ -37,6 +37,22 @@ import {
   hasSplitOverlayAnswers,
   OverlayFieldKey,
 } from "./splitModeHelpers.ts";
+import {
+  getVisibleQuestionNumber,
+  isLegacyQuestionnaire,
+} from "../config/questionnaireContent.ts";
+
+function questionHeading(
+  answers: SubmissionRecord["answers"],
+  step: number,
+  title: string,
+): string {
+  return `Q${getVisibleQuestionNumber(step, answers)}. ${title}`;
+}
+
+function questionNumber(answers: SubmissionRecord["answers"], step: number): number {
+  return getVisibleQuestionNumber(step, answers);
+}
 
 function formatSplitTextForExport(
   answers: SubmissionRecord["answers"],
@@ -892,6 +908,7 @@ export async function exportToPdf(rawSubmission: SubmissionRecord) {
   y += 8;
 
   const ans = submission.answers;
+  const legacyQuestionnaire = isLegacyQuestionnaire(ans);
   const threeWords = (ans.q5_threeWords || []).filter(Boolean).join(", ");
   const groupedPeople = getRoleAwareQ10People(ans);
   const formatPdfSideText = (
@@ -981,35 +998,53 @@ export async function exportToPdf(rawSubmission: SubmissionRecord) {
       : "Not answered";
 
   const fullQuestions = [
+    ...(legacyQuestionnaire
+      ? [{
+          q: questionHeading(ans, 1, "What do you call each other?"),
+          a: `${p1} calls ${p2}: "${ans.q1_calls?.aCallsB || ""}" · ${p2} calls ${p1}: "${ans.q1_calls?.bCallsA || ""}"${ans.couplePhotoUrl ? "\nCouple photo attached: Yes" : ""}`,
+        }]
+      : [{
+          q: questionHeading(ans, 1, "Couple photo"),
+          a: ans.couplePhotoUrl ? "Couple photo attached: Yes" : "No couple photo provided",
+        }]),
+    { q: questionHeading(ans, 2, "What do you do for living & passions?"), a: `${p1}: ${ans.q2_workPassion?.partnerA || "N/A"}\n${p2}: ${ans.q2_workPassion?.partnerB || "N/A"}` },
+    ...(legacyQuestionnaire ? [
+      { q: questionHeading(ans, 3, "How did you first meet?"), a: ans.q3_firstMeet || "Not answered" },
+      { q: questionHeading(ans, 4, "First impression of each other?"), a: `${p1}: ${ans.q4_firstImpression?.partnerA || "N/A"}\n${p2}: ${ans.q4_firstImpression?.partnerB || "N/A"}` },
+    ] : []),
+    { q: questionHeading(ans, 5, "Couple in three words?"), a: threeWords || "Not answered" },
+    ...(legacyQuestionnaire ? [
+      { q: questionHeading(ans, 6, "What do you enjoy doing together?"), a: `${(ans.q6_activities?.selected || []).join(", ")} ${ans.q6_activities?.other || ""}` },
+      { q: questionHeading(ans, 7, "What do you love most about each other?"), a: `${p1}: ${ans.q7_loveMost?.partnerA || "N/A"}\n${p2}: ${ans.q7_loveMost?.partnerB || "N/A"}` },
+      { q: questionHeading(ans, 8, "Funny story / inside joke?"), a: ans.q8_funnyStory || "Not answered" },
+    ] : []),
+    { q: questionHeading(ans, 9, "How did the proposal happen?"), a: ans.q9_proposal?.story || "Not answered" },
+    { q: questionHeading(ans, 10, `Family members & tree (${groupedPeople.brideRoleLabel} & ${groupedPeople.groomRoleLabel} sides)`), a: q10AnswerLines.join("\n") || "None" },
+    { q: questionHeading(ans, 11, "Film & photo feel?"), a: formatSplitTextForExport(ans, "q11_filmFeel", filmFeelStr || "Not answered") },
+    ...((ans.q12_references?.links?.length || ans.q12_references?.images?.length || (legacyQuestionnaire && ans.q12_references?.notes?.trim()))
+      ? [{
+          q: questionHeading(ans, 12, "References & Links"),
+          a: [
+            `Links: ${(ans.q12_references?.links || []).join(", ") || "None"}`,
+            ans.q12_references?.images?.length ? `Reference images: ${ans.q12_references.images.length}` : "",
+            legacyQuestionnaire ? `Notes: ${ans.q12_references?.notes || "None"}` : "",
+          ].filter(Boolean).join("\n"),
+        }]
+      : []),
+    { q: questionHeading(ans, 13, "Have you finalised your wedding wardrobe? Share your outfit plans, colour preferences, and styling ideas. Knowing these details helps us plan your photography and films more thoughtfully."), a: q13PdfAnswerText },
+    { q: questionHeading(ans, 14, "Wedding Decor Mood Board & References"), a: q14PdfAnswerText },
+    { q: questionHeading(ans, 15, "Wedding day tone?"), a: formatSplitTextForExport(ans, "q13_tone", toneStr || "Not answered") },
+    { q: questionHeading(ans, 16, "Moments looking forward to?"), a: formatSplitTextForExport(ans, "q14_moments", `${(ans.q14_moments?.selected || []).join(", ")} ${ans.q14_moments?.other || ""}`) },
+    { q: questionHeading(ans, 17, "Definitely capture / avoid?"), a: formatSplitTextForExport(ans, "q15_captureAvoid", `Capture: ${ans.q15_captureAvoid?.definitelyCapture || "N/A"}\nAvoid: ${ans.q15_captureAvoid?.pleaseAvoid || "N/A"}`) },
+    { q: questionHeading(ans, 18, "Non-negotiables?"), a: formatSplitTextForExport(ans, "q16_nonNegotiables", ans.q16_nonNegotiables || "Not answered") },
+    { q: questionHeading(ans, 19, "Who will be more emotional?"), a: formatSplitTextForExport(ans, "q17_emotional", ans.q17_emotional || "Not answered") },
+    { q: questionHeading(ans, 20, "Camera versatility?"), a: formatSplitTextForExport(ans, "q18_cameraVersatility", ans.q18_cameraVersatility || "Not answered") },
+    { q: questionHeading(ans, 21, "What mattered most when choosing OAKS Wedding?"), a: formatSplitTextForExport(ans, "choosingOaks", ans.choosingOaks || "Not answered") },
+    { q: questionHeading(ans, 22, "Guidance comfort?"), a: formatSplitTextForExport(ans, "q20_guidanceComfort", ans.q20_guidanceComfort || "Not answered") },
+    { q: questionHeading(ans, 23, "Comfort tips?"), a: formatSplitTextForExport(ans, "q21_comfortTips", `${(ans.q21_comfortTips?.selected || []).join(", ")} ${ans.q21_comfortTips?.notes || ""}`) },
+    { q: questionHeading(ans, 24, "Future film feeling?"), a: formatSplitTextForExport(ans, "q22_futureFeeling", ans.q22_futureFeeling || "Not answered") },
     {
-      q: "Q1. What do you call each other?",
-      a: `${p1} calls ${p2}: "${ans.q1_calls?.aCallsB || ""}" · ${p2} calls ${p1}: "${ans.q1_calls?.bCallsA || ""}"${ans.couplePhotoUrl ? "\nCouple photo attached: Yes" : ""}`,
-    },
-    { q: "Q2. What do you do for living & passions?", a: `${p1}: ${ans.q2_workPassion?.partnerA || "N/A"}\n${p2}: ${ans.q2_workPassion?.partnerB || "N/A"}` },
-    { q: "Q3. How did you first meet?", a: ans.q3_firstMeet || "Not answered" },
-    { q: "Q4. First impression of each other?", a: `${p1}: ${ans.q4_firstImpression?.partnerA || "N/A"}\n${p2}: ${ans.q4_firstImpression?.partnerB || "N/A"}` },
-    { q: "Q5. Couple in three words?", a: threeWords || "Not answered" },
-    { q: "Q6. What do you enjoy doing together?", a: `${(ans.q6_activities?.selected || []).join(", ")} ${ans.q6_activities?.other || ""}` },
-    { q: "Q7. What do you love most about each other?", a: `${p1}: ${ans.q7_loveMost?.partnerA || "N/A"}\n${p2}: ${ans.q7_loveMost?.partnerB || "N/A"}` },
-    { q: "Q8. Funny story / inside joke?", a: ans.q8_funnyStory || "Not answered" },
-    { q: "Q9. How did the proposal happen?", a: ans.q9_proposal?.story || "Not answered" },
-    { q: `Q10. Family members & tree (${groupedPeople.brideRoleLabel} & ${groupedPeople.groomRoleLabel} sides)`, a: q10AnswerLines.join("\n") || "None" },
-    { q: "Q11. Film & photo feel?", a: formatSplitTextForExport(ans, "q11_filmFeel", filmFeelStr || "Not answered") },
-    { q: "Q12. References & Links", a: `Links: ${(ans.q12_references?.links || []).join(", ") || "None"}\nNotes: ${ans.q12_references?.notes || "None"}` },
-    { q: "Q13. Have you finalised your wedding wardrobe? Share your outfit plans, colour preferences, and styling ideas. Knowing these details helps us plan your photography and films more thoughtfully.", a: q13PdfAnswerText },
-    { q: "Q14. Wedding Decor Mood Board & References", a: q14PdfAnswerText },
-    { q: "Q15. Wedding day tone?", a: formatSplitTextForExport(ans, "q13_tone", toneStr || "Not answered") },
-    { q: "Q16. Moments looking forward to?", a: formatSplitTextForExport(ans, "q14_moments", `${(ans.q14_moments?.selected || []).join(", ")} ${ans.q14_moments?.other || ""}`) },
-    { q: "Q17. Definitely capture / avoid?", a: formatSplitTextForExport(ans, "q15_captureAvoid", `Capture: ${ans.q15_captureAvoid?.definitelyCapture || "N/A"}\nAvoid: ${ans.q15_captureAvoid?.pleaseAvoid || "N/A"}`) },
-    { q: "Q18. Non-negotiables?", a: formatSplitTextForExport(ans, "q16_nonNegotiables", ans.q16_nonNegotiables || "Not answered") },
-    { q: "Q19. Who will be more emotional?", a: formatSplitTextForExport(ans, "q17_emotional", ans.q17_emotional || "Not answered") },
-    { q: "Q20. Camera versatility?", a: formatSplitTextForExport(ans, "q18_cameraVersatility", ans.q18_cameraVersatility || "Not answered") },
-    { q: "Q21. What mattered most when choosing OAKS Wedding?", a: formatSplitTextForExport(ans, "choosingOaks", ans.choosingOaks || "Not answered") },
-    { q: "Q22. Guidance comfort?", a: formatSplitTextForExport(ans, "q20_guidanceComfort", ans.q20_guidanceComfort || "Not answered") },
-    { q: "Q23. Comfort tips?", a: formatSplitTextForExport(ans, "q21_comfortTips", `${(ans.q21_comfortTips?.selected || []).join(", ")} ${ans.q21_comfortTips?.notes || ""}`) },
-    { q: "Q24. Future film feeling?", a: formatSplitTextForExport(ans, "q22_futureFeeling", ans.q22_futureFeeling || "Not answered") },
-    {
-      q: "Q25. Primary point of contact?",
+      q: questionHeading(ans, 25, "Primary point of contact?"),
       a: ans.primaryContact?.role
         ? [
             `Role: ${ans.primaryContact.role}`,
@@ -1024,8 +1059,8 @@ export async function exportToPdf(rawSubmission: SubmissionRecord) {
             .join("\n")
         : "Not answered",
     },
-    { q: "Q26. Your story & journey?", a: ans.loveStoryNarrative || "Not answered" },
-    { q: "Q27. Is there anything else you'd like to let us know?", a: formatSplitTextForExport(ans, "q23_oneLastThing", `${ans.q23_oneLastThing?.notes || "Not answered"}`) },
+    { q: questionHeading(ans, 26, "Your story & journey?"), a: ans.loveStoryNarrative || "Not answered" },
+    { q: questionHeading(ans, 27, "Is there anything else you'd like to let us know?"), a: formatSplitTextForExport(ans, "q23_oneLastThing", `${ans.q23_oneLastThing?.notes || "Not answered"}`) },
   ];
 
   for (const item of fullQuestions) {
@@ -1355,6 +1390,7 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
   const p1 = submission.partner1 || "Partner 1";
   const p2 = submission.partner2 || "Partner 2";
   const ans = submission.answers;
+  const legacyQuestionnaire = isLegacyQuestionnaire(ans);
   const docxDisplayId = submission.displayId || "OAKS";
   const filename = `${docxDisplayId}_${p1}_${p2}_OAKS_Brief.docx`.replace(/[^a-zA-Z0-9_-]/g, "_");
 
@@ -1718,8 +1754,15 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
           }),
 
           // Q1
-          new Paragraph({ children: [new TextRun({ text: "1. What do you call each other?", bold: true })] }),
-          new Paragraph({ text: `${p1} calls ${p2}: "${ans.q1_calls?.aCallsB || ""}" · ${p2} calls ${p1}: "${ans.q1_calls?.bCallsA || ""}"` }),
+          ...(legacyQuestionnaire
+            ? [
+                new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 1)}. What do you call each other?`, bold: true })] }),
+                new Paragraph({ text: `${p1} calls ${p2}: "${ans.q1_calls?.aCallsB || ""}" · ${p2} calls ${p1}: "${ans.q1_calls?.bCallsA || ""}"` }),
+              ]
+            : [
+                new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 1)}. Couple photo`, bold: true })] }),
+                new Paragraph({ text: couplePhotoBytes ? "Couple photo attached" : "No couple photo provided" }),
+              ]),
           ...(couplePhotoBytes
             ? [
                 new Paragraph({
@@ -1739,47 +1782,67 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
           new Paragraph({ text: "" }),
 
           // Q2
-          new Paragraph({ children: [new TextRun({ text: "2. Work & Passions", bold: true })] }),
+          new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 2)}. Work & Passions`, bold: true })] }),
           new Paragraph({ text: `${p1}: ${ans.q2_workPassion?.partnerA || "N/A"} | ${p2}: ${ans.q2_workPassion?.partnerB || "N/A"}` }),
           new Paragraph({ text: "" }),
 
           // Q3
-          new Paragraph({ children: [new TextRun({ text: "3. How did you first meet?", bold: true })] }),
-          new Paragraph({ text: ans.q3_firstMeet || "Not answered" }),
-          new Paragraph({ text: "" }),
+          ...(legacyQuestionnaire
+            ? [
+                new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 3)}. How did you first meet?`, bold: true })] }),
+                new Paragraph({ text: ans.q3_firstMeet || "Not answered" }),
+                new Paragraph({ text: "" }),
+              ]
+            : []),
 
           // Q4
-          new Paragraph({ children: [new TextRun({ text: "4. First impressions", bold: true })] }),
-          new Paragraph({ text: `${p1}: ${ans.q4_firstImpression?.partnerA || "N/A"} | ${p2}: ${ans.q4_firstImpression?.partnerB || "N/A"}` }),
-          new Paragraph({ text: "" }),
+          ...(legacyQuestionnaire
+            ? [
+                new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 4)}. First impressions`, bold: true })] }),
+                new Paragraph({ text: `${p1}: ${ans.q4_firstImpression?.partnerA || "N/A"} | ${p2}: ${ans.q4_firstImpression?.partnerB || "N/A"}` }),
+                new Paragraph({ text: "" }),
+              ]
+            : []),
 
           // Q5
-          new Paragraph({ children: [new TextRun({ text: "5. Three words", bold: true })] }),
+          new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 5)}. Three words`, bold: true })] }),
           new Paragraph({ text: (ans.q5_threeWords || []).filter(Boolean).join(", ") || "Not answered" }),
           new Paragraph({ text: "" }),
 
           // Q6
-          new Paragraph({ children: [new TextRun({ text: "6. Activities together", bold: true })] }),
-          new Paragraph({ text: `${(ans.q6_activities?.selected || []).join(", ")} ${ans.q6_activities?.other || ""}` }),
-          new Paragraph({ text: "" }),
+          ...(legacyQuestionnaire
+            ? [
+                new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 6)}. Activities together`, bold: true })] }),
+                new Paragraph({ text: `${(ans.q6_activities?.selected || []).join(", ")} ${ans.q6_activities?.other || ""}` }),
+                new Paragraph({ text: "" }),
+              ]
+            : []),
 
           // Q7
-          new Paragraph({ children: [new TextRun({ text: "7. Love most about each other", bold: true })] }),
-          new Paragraph({ text: `${p1}: ${ans.q7_loveMost?.partnerA || "N/A"} | ${p2}: ${ans.q7_loveMost?.partnerB || "N/A"}` }),
-          new Paragraph({ text: "" }),
+          ...(legacyQuestionnaire
+            ? [
+                new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 7)}. Love most about each other`, bold: true })] }),
+                new Paragraph({ text: `${p1}: ${ans.q7_loveMost?.partnerA || "N/A"} | ${p2}: ${ans.q7_loveMost?.partnerB || "N/A"}` }),
+                new Paragraph({ text: "" }),
+              ]
+            : []),
 
           // Q8
-          new Paragraph({ children: [new TextRun({ text: "8. Funny story / inside joke", bold: true })] }),
-          new Paragraph({ text: ans.q8_funnyStory || "Not answered" }),
-          new Paragraph({ text: "" }),
+          ...(legacyQuestionnaire
+            ? [
+                new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 8)}. Funny story / inside joke`, bold: true })] }),
+                new Paragraph({ text: ans.q8_funnyStory || "Not answered" }),
+                new Paragraph({ text: "" }),
+              ]
+            : []),
 
           // Q9
-          new Paragraph({ children: [new TextRun({ text: "9. Proposal", bold: true })] }),
+          new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 9)}. Proposal`, bold: true })] }),
           new Paragraph({ text: ans.q9_proposal?.story || "Not answered" }),
           new Paragraph({ text: "" }),
 
           // Q10
-          new Paragraph({ children: [new TextRun({ text: `10. Family & People (${groupedDocxPeople.brideRoleLabel} & ${groupedDocxPeople.groomRoleLabel} Sides)`, bold: true })] }),
+          new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 10)}. Family & People (${groupedDocxPeople.brideRoleLabel} & ${groupedDocxPeople.groomRoleLabel} Sides)`, bold: true })] }),
           new Paragraph({
             children: [new TextRun({ text: `${groupedDocxPeople.brideRoleLabel}'s Side:`, bold: true })],
           }),
@@ -1894,34 +1957,49 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
           new Paragraph({ text: "" }),
 
           // Q11
-          new Paragraph({ children: [new TextRun({ text: "11. Film & Photo feel", bold: true })] }),
+          new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 11)}. Film & Photo feel`, bold: true })] }),
           new Paragraph({ text: formatSplitTextForExport(ans, "q11_filmFeel", filmFeelDocxStr, " | ") }),
           new Paragraph({ text: "" }),
 
           // Q12
-          new Paragraph({ children: [new TextRun({ text: "12. References & Links", bold: true })] }),
-          new Paragraph({ text: `Links: ${(ans.q12_references?.links || []).join(", ") || "None"} | Notes: ${ans.q12_references?.notes || "None"}` }),
-          ...refPhotoBytes
-            .filter((b): b is Uint8Array => b !== null)
-            .map(
-              (b) =>
+          ...((ans.q12_references?.links?.length ||
+            ans.q12_references?.images?.length ||
+            (legacyQuestionnaire && ans.q12_references?.notes?.trim()))
+            ? [
+                new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 12)}. References & Links`, bold: true })] }),
                 new Paragraph({
-                  children: [
-                    new ImageRun({
-                      data: b,
-                      transformation: { width: 180, height: 130 },
-                      type: "jpg",
-                    }),
-                  ],
-                })
-            ),
-          new Paragraph({ text: "" }),
+                  text: [
+                    (ans.q12_references?.links || []).length
+                      ? `Links: ${ans.q12_references!.links!.join(", ")}`
+                      : "",
+                    legacyQuestionnaire
+                      ? `Notes: ${ans.q12_references?.notes || "None"}`
+                      : "",
+                  ].filter(Boolean).join(" | "),
+                }),
+                ...refPhotoBytes
+                  .filter((b): b is Uint8Array => b !== null)
+                  .map(
+                    (b) =>
+                      new Paragraph({
+                        children: [
+                          new ImageRun({
+                            data: b,
+                            transformation: { width: 180, height: 130 },
+                            type: "jpg",
+                          }),
+                        ],
+                      })
+                  ),
+                new Paragraph({ text: "" }),
+              ]
+            : []),
 
           // Q13
           new Paragraph({
             children: [
               new TextRun({
-                text: "13. Have you finalised your wedding wardrobe? Share your outfit plans, colour preferences, and styling ideas. Knowing these details helps us plan your photography and films more thoughtfully.",
+                text: `${questionNumber(ans, 13)}. Have you finalised your wedding wardrobe? Share your outfit plans, colour preferences, and styling ideas. Knowing these details helps us plan your photography and films more thoughtfully.`,
                 bold: true,
               }),
             ],
@@ -1997,7 +2075,7 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
           new Paragraph({ text: "" }),
 
           // Q14
-          new Paragraph({ children: [new TextRun({ text: "14. Wedding Decor Mood Board & References", bold: true })] }),
+          new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 14)}. Wedding Decor Mood Board & References`, bold: true })] }),
           ...(decorEventDocxEntries.length === 0
             ? [new Paragraph({ text: "Not answered" })]
             : decorEventDocxEntries.flatMap(({ event: ev, photoBytes }) => [
@@ -2027,57 +2105,57 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
           new Paragraph({ text: "" }),
 
           // Q15 (previously Q13)
-          new Paragraph({ children: [new TextRun({ text: "15. Day Tone", bold: true })] }),
+          new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 15)}. Day Tone`, bold: true })] }),
           new Paragraph({ text: formatSplitTextForExport(ans, "q13_tone", toneDocxStr, " | ") }),
           new Paragraph({ text: "" }),
 
           // Q16 (previously Q14)
-          new Paragraph({ children: [new TextRun({ text: "16. Key Moments", bold: true })] }),
+          new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 16)}. Key Moments`, bold: true })] }),
           new Paragraph({ text: formatSplitTextForExport(ans, "q14_moments", `${(ans.q14_moments?.selected || []).join(", ")} ${ans.q14_moments?.other || ""}`, " | ") }),
           new Paragraph({ text: "" }),
 
           // Q17 (previously Q15)
-          new Paragraph({ children: [new TextRun({ text: "17. Capture vs Avoid", bold: true })] }),
+          new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 17)}. Capture vs Avoid`, bold: true })] }),
           new Paragraph({ text: formatSplitTextForExport(ans, "q15_captureAvoid", `Capture: ${ans.q15_captureAvoid?.definitelyCapture || "N/A"} | Avoid: ${ans.q15_captureAvoid?.pleaseAvoid || "N/A"}`, " | ") }),
           new Paragraph({ text: "" }),
 
           // Q18 (previously Q16)
-          new Paragraph({ children: [new TextRun({ text: "18. Non-negotiables", bold: true })] }),
+          new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 18)}. Non-negotiables`, bold: true })] }),
           new Paragraph({ text: formatSplitTextForExport(ans, "q16_nonNegotiables", ans.q16_nonNegotiables || "Not answered", " | ") }),
           new Paragraph({ text: "" }),
 
           // Q19 (previously Q17)
-          new Paragraph({ children: [new TextRun({ text: "19. Emotional", bold: true })] }),
+          new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 19)}. Emotional`, bold: true })] }),
           new Paragraph({ text: formatSplitTextForExport(ans, "q17_emotional", ans.q17_emotional || "Not answered", " | ") }),
           new Paragraph({ text: "" }),
 
           // Q20 (previously Q18)
-          new Paragraph({ children: [new TextRun({ text: "20. Camera Versatility", bold: true })] }),
+          new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 20)}. Camera Versatility`, bold: true })] }),
           new Paragraph({ text: formatSplitTextForExport(ans, "q18_cameraVersatility", ans.q18_cameraVersatility || "Not answered", " | ") }),
           new Paragraph({ text: "" }),
 
           // Q21 (previously Q19)
-          new Paragraph({ children: [new TextRun({ text: "21. What mattered most when choosing OAKS Wedding", bold: true })] }),
+          new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 21)}. What mattered most when choosing OAKS Wedding`, bold: true })] }),
           new Paragraph({ text: formatSplitTextForExport(ans, "choosingOaks", ans.choosingOaks || "Not answered", " | ") }),
           new Paragraph({ text: "" }),
 
           // Q22
-          new Paragraph({ children: [new TextRun({ text: "22. Guidance comfort", bold: true })] }),
+          new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 22)}. Guidance comfort`, bold: true })] }),
           new Paragraph({ text: formatSplitTextForExport(ans, "q20_guidanceComfort", ans.q20_guidanceComfort || "Not answered", " | ") }),
           new Paragraph({ text: "" }),
 
           // Q23
-          new Paragraph({ children: [new TextRun({ text: "23. Comfort tips", bold: true })] }),
+          new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 23)}. Comfort tips`, bold: true })] }),
           new Paragraph({ text: formatSplitTextForExport(ans, "q21_comfortTips", `${(ans.q21_comfortTips?.selected || []).join(", ")} ${ans.q21_comfortTips?.notes || ""}`, " | ") }),
           new Paragraph({ text: "" }),
 
           // Q24
-          new Paragraph({ children: [new TextRun({ text: "24. Future film feeling", bold: true })] }),
+          new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 24)}. Future film feeling`, bold: true })] }),
           new Paragraph({ text: formatSplitTextForExport(ans, "q22_futureFeeling", ans.q22_futureFeeling || "Not answered", " | ") }),
           new Paragraph({ text: "" }),
 
           // Q25: Primary Point of Contact
-          new Paragraph({ children: [new TextRun({ text: "25. Primary point of contact", bold: true })] }),
+          new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 25)}. Primary point of contact`, bold: true })] }),
           new Paragraph({
             text: ans.primaryContact?.role
               ? [
@@ -2100,12 +2178,12 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
           new Paragraph({ text: "" }),
 
           // Q26
-          new Paragraph({ children: [new TextRun({ text: "26. Your story & journey", bold: true })] }),
+          new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 26)}. Your story & journey`, bold: true })] }),
           new Paragraph({ text: ans.loveStoryNarrative || "Not answered" }),
           new Paragraph({ text: "" }),
 
           // Q27
-          new Paragraph({ children: [new TextRun({ text: "27. Is there anything else you'd like to let us know?", bold: true })] }),
+          new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 27)}. Is there anything else you'd like to let us know?`, bold: true })] }),
           new Paragraph({ text: formatSplitTextForExport(ans, "q23_oneLastThing", ans.q23_oneLastThing?.notes || "Not answered", " | ") }),
           ...lastPhotoBytes
             .filter((b): b is Uint8Array => b !== null)

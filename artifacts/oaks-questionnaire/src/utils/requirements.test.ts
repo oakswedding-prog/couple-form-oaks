@@ -114,9 +114,10 @@ describe("New mandatory minimums (new drafts only)", () => {
     );
   });
 
-  test("Separate mode: Q1 only needs the own nickname plus the shared photo", () => {
+  test("current Separate mode: Q1 only needs the shared couple photo", () => {
     const a = {
       ...baseAnswers(true),
+      questionnaireVersion: 2,
       couplePhotoUrl: "photos/couple.jpg",
       q1_calls: { aCallsB: "Lee", bCallsA: "" },
     };
@@ -126,7 +127,7 @@ describe("New mandatory minimums (new drafts only)", () => {
     );
     assert.equal(
       validateQuestionStepForContext(1, a, "separate", "partnerB").isComplete,
-      false
+      true
     );
   });
 

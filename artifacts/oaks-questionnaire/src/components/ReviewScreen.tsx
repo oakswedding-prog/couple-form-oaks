@@ -29,6 +29,10 @@ import type {
 } from "../types/questionnaire.ts";
 import { STUDIO_NAME, ACCENT_COLOR, STORAGE_KEY } from "../constants.ts";
 import {
+  getVisibleQuestionNumber,
+  isLegacyQuestionnaire,
+} from "../config/questionnaireContent.ts";
+import {
   createSubmission,
   PhotoSendBlockedError,
   SubmissionConfirmationError,
@@ -126,6 +130,7 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
   const [submitProgress, setSubmitProgress] = useState<SubmitProgress | null>(null);
   const [showShareBackup, setShowShareBackup] = useState(false);
   const [copiedBackup, setCopiedBackup] = useState(false);
+  const legacyQuestionnaire = isLegacyQuestionnaire(answers);
   const submitInFlightRef = useRef(false);
   const savePartInFlightRef = useRef(false);
 
@@ -611,16 +616,39 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
       {/* Chapter 1: Your Story */}
       <section className="mt-8 space-y-4">
         <ChapterHeader title="Chapter 1: Your Story" />
-        <ReviewItem
-          num={1}
-          photoProblemCount={photoSendGateActive ? photoSummary.stepIssueCounts[1] || 0 : 0}
-          question="What do you call each other?"
-          answer={
-            <div className="space-y-2">
-              <p>
-                {`${p1} calls ${p2}: "${answers.q1_calls.aCallsB || "—"}" • ${p2} calls ${p1}: "${answers.q1_calls.bCallsA || "—"}"`}
-              </p>
-              {answers.couplePhotoUrl && (
+        {legacyQuestionnaire ? (
+          <ReviewItem
+            num={getVisibleQuestionNumber(1, answers)}
+            photoProblemCount={photoSendGateActive ? photoSummary.stepIssueCounts[1] || 0 : 0}
+            question="What do you call each other?"
+            answer={
+              <div className="space-y-2">
+                <p>
+                  {`${p1} calls ${p2}: "${answers.q1_calls.aCallsB || "—"}" • ${p2} calls ${p1}: "${answers.q1_calls.bCallsA || "—"}"`}
+                </p>
+                {answers.couplePhotoUrl && (
+                  <div className="flex items-center gap-2.5">
+                    <ReviewAvatar
+                      src={answers.couplePhotoUrl}
+                      alt={`${p1} & ${p2}`}
+                      sizeClass="w-12 h-12 rounded-lg"
+                    />
+                    <span className="text-sm text-[#B08D57] font-medium">
+                      ✓ Couple photo attached
+                    </span>
+                  </div>
+                )}
+              </div>
+            }
+            onEdit={() => onEditQuestion(1)}
+          />
+        ) : (
+          <ReviewItem
+            num={getVisibleQuestionNumber(1, answers)}
+            photoProblemCount={photoSendGateActive ? photoSummary.stepIssueCounts[1] || 0 : 0}
+            question="Couple photo"
+            answer={
+              answers.couplePhotoUrl ? (
                 <div className="flex items-center gap-2.5">
                   <ReviewAvatar
                     src={answers.couplePhotoUrl}
@@ -631,64 +659,76 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
                     ✓ Couple photo attached
                   </span>
                 </div>
-              )}
-            </div>
-          }
-          onEdit={() => onEditQuestion(1)}
-        />
+              ) : (
+                <span className="text-[#7A756D]">No photo added</span>
+              )
+            }
+            onEdit={() => onEditQuestion(1)}
+          />
+        )}
         <ReviewItem
-          num={2}
+          num={getVisibleQuestionNumber(2, answers)}
           question="What do you both do for living and what are you truly passionate about doing?"
           answer={`${p1}: ${answers.q2_workPassion.partnerA || "—"}\n${p2}: ${answers.q2_workPassion.partnerB || "—"}`}
           onEdit={() => onEditQuestion(2)}
         />
+        {legacyQuestionnaire && (
+          <ReviewItem
+            num={getVisibleQuestionNumber(3, answers)}
+            question="How did you first meet?"
+            answer={answers.q3_firstMeet || "Skipped"}
+            onEdit={() => onEditQuestion(3)}
+          />
+        )}
+        {legacyQuestionnaire && (
+          <ReviewItem
+            num={getVisibleQuestionNumber(4, answers)}
+            question="What was your first impression of each other?"
+            answer={`${p1}: ${answers.q4_firstImpression.partnerA || "—"}\n${p2}: ${answers.q4_firstImpression.partnerB || "—"}`}
+            onEdit={() => onEditQuestion(4)}
+          />
+        )}
         <ReviewItem
-          num={3}
-          question="How did you first meet?"
-          answer={answers.q3_firstMeet || "Skipped"}
-          onEdit={() => onEditQuestion(3)}
-        />
-        <ReviewItem
-          num={4}
-          question="What was your first impression of each other?"
-          answer={`${p1}: ${answers.q4_firstImpression.partnerA || "—"}\n${p2}: ${answers.q4_firstImpression.partnerB || "—"}`}
-          onEdit={() => onEditQuestion(4)}
-        />
-        <ReviewItem
-          num={5}
+          num={getVisibleQuestionNumber(5, answers)}
           question="How would you describe yourselves as a couple in three words?"
           answer={answers.q5_threeWords.filter(Boolean).join(" • ") || "Skipped"}
           onEdit={() => onEditQuestion(5)}
         />
+        {legacyQuestionnaire && (
+          <ReviewItem
+            num={getVisibleQuestionNumber(6, answers)}
+            question="What do you enjoy doing together?"
+            answer={
+              [
+                ...(answers.q6_activities.selected || []),
+                answers.q6_activities.other
+                  ? `Other: ${answers.q6_activities.other}`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(", ") || "Skipped"
+            }
+            onEdit={() => onEditQuestion(6)}
+          />
+        )}
+        {legacyQuestionnaire && (
+          <ReviewItem
+            num={getVisibleQuestionNumber(7, answers)}
+            question="What do you love most about each other?"
+            answer={`${p1}: ${answers.q7_loveMost.partnerA || "—"}\n${p2}: ${answers.q7_loveMost.partnerB || "—"}`}
+            onEdit={() => onEditQuestion(7)}
+          />
+        )}
+        {legacyQuestionnaire && (
+          <ReviewItem
+            num={getVisibleQuestionNumber(8, answers)}
+            question="Is there a funny story, inside joke, or special moment that defines your relationship?"
+            answer={answers.q8_funnyStory || "Skipped"}
+            onEdit={() => onEditQuestion(8)}
+          />
+        )}
         <ReviewItem
-          num={6}
-          question="What do you enjoy doing together?"
-          answer={
-            [
-              ...(answers.q6_activities.selected || []),
-              answers.q6_activities.other
-                ? `Other: ${answers.q6_activities.other}`
-                : null,
-            ]
-              .filter(Boolean)
-              .join(", ") || "Skipped"
-          }
-          onEdit={() => onEditQuestion(6)}
-        />
-        <ReviewItem
-          num={7}
-          question="What do you love most about each other?"
-          answer={`${p1}: ${answers.q7_loveMost.partnerA || "—"}\n${p2}: ${answers.q7_loveMost.partnerB || "—"}`}
-          onEdit={() => onEditQuestion(7)}
-        />
-        <ReviewItem
-          num={8}
-          question="Is there a funny story, inside joke, or special moment that defines your relationship?"
-          answer={answers.q8_funnyStory || "Skipped"}
-          onEdit={() => onEditQuestion(8)}
-        />
-        <ReviewItem
-          num={9}
+          num={getVisibleQuestionNumber(9, answers)}
           question="How did the proposal happen? (If applicable.)"
           answer={
             answers.q9_proposal.choice === "na"
@@ -703,7 +743,7 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
       <section className="mt-10 space-y-4">
         <ChapterHeader title="Chapter 2: Your People" />
         <ReviewItem
-          num={10}
+          num={getVisibleQuestionNumber(10, answers)}
           photoProblemCount={photoSendGateActive ? photoSummary.stepIssueCounts[10] || 0 : 0}
           question="Who are the most important people you want us to capture?"
           answer={(() => {
@@ -832,7 +872,7 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
       <section className="mt-10 space-y-4">
         <ChapterHeader title="Chapter 3: The Look and Feel" />
         <ReviewItem
-          num={11}
+          num={getVisibleQuestionNumber(11, answers)}
           question="How do you want your wedding photographs and films to feel?"
           answer={renderOverlayAnswer(
             11,
@@ -858,7 +898,7 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
         />
 
         <ReviewItem
-          num={12}
+          num={getVisibleQuestionNumber(12, answers)}
           photoProblemCount={photoSendGateActive ? photoSummary.stepIssueCounts[12] || 0 : 0}
           question="Are there any photographers, films, or Pinterest references you love?"
           answer={
@@ -884,20 +924,20 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
                   </div>
                 </div>
               )}
-              {answers.q12_references.notes && (
+              {legacyQuestionnaire && answers.q12_references.notes && (
                 <div className="text-sm text-[#5F5F5F]">
                   {answers.q12_references.notes}
                 </div>
               )}
               {!answers.q12_references.links?.length &&
                 !answers.q12_references.images?.length &&
-                !answers.q12_references.notes && <span>Skipped</span>}
+                (!legacyQuestionnaire || !answers.q12_references.notes) && <span>Skipped</span>}
             </div>
           }
           onEdit={() => onEditQuestion(12)}
         />
         <ReviewItem
-          num={13}
+          num={getVisibleQuestionNumber(13, answers)}
           photoProblemCount={photoSendGateActive ? photoSummary.stepIssueCounts[13] || 0 : 0}
           question="Have you finalised your wedding wardrobe? Share your outfit plans, colour preferences, and styling ideas. Knowing these details helps us plan your photography and films more thoughtfully."
           answer={(() => {
@@ -979,7 +1019,7 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
           onEdit={() => onEditQuestion(13)}
         />
         <ReviewItem
-          num={14}
+          num={getVisibleQuestionNumber(14, answers)}
           photoProblemCount={photoSendGateActive ? photoSummary.stepIssueCounts[14] || 0 : 0}
           question="Do you have a wedding decor mood board or any visual references for your celebration?"
           answer={(() => {
@@ -1032,7 +1072,7 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
           onEdit={() => onEditQuestion(14)}
         />
         <ReviewItem
-          num={15}
+          num={getVisibleQuestionNumber(15, answers)}
           question="What tone are you expecting to set for your wedding day"
           answer={renderOverlayAnswer(
             15,
@@ -1062,7 +1102,7 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
       <section className="mt-10 space-y-4">
         <ChapterHeader title="Chapter 4: Your Day" />
         <ReviewItem
-          num={16}
+          num={getVisibleQuestionNumber(16, answers)}
           question="What are the moments you are most looking forward to during your wedding?"
           answer={renderOverlayAnswer(
             16,
@@ -1078,7 +1118,7 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
           onEdit={() => onEditQuestion(16)}
         />
         <ReviewItem
-          num={17}
+          num={getVisibleQuestionNumber(17, answers)}
           question="Is there anything you definitely want us to capture or avoid?"
           answer={renderOverlayAnswer(
             17,
@@ -1087,13 +1127,13 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
           onEdit={() => onEditQuestion(17)}
         />
         <ReviewItem
-          num={18}
+          num={getVisibleQuestionNumber(18, answers)}
           question="Please mention your non negotiables in your films and photographs?"
           answer={renderOverlayAnswer(18, answers.q16_nonNegotiables || "Skipped")}
           onEdit={() => onEditQuestion(18)}
         />
         <ReviewItem
-          num={19}
+          num={getVisibleQuestionNumber(19, answers)}
           question="Who do you think is going to be more emotional during wedding?"
           answer={renderOverlayAnswer(19, answers.q17_emotional || "Skipped")}
           onEdit={() => onEditQuestion(19)}
@@ -1104,25 +1144,25 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
       <section className="mt-10 space-y-4">
         <ChapterHeader title="Chapter 5: Working Together" />
         <ReviewItem
-          num={20}
+          num={getVisibleQuestionNumber(20, answers)}
           question="How versatile are you with the camera?"
           answer={renderOverlayAnswer(20, answers.q18_cameraVersatility || "Skipped")}
           onEdit={() => onEditQuestion(20)}
         />
         <ReviewItem
-          num={21}
+          num={getVisibleQuestionNumber(21, answers)}
           question="What mattered most to you when choosing OAKS Wedding to capture your wedding?"
           answer={renderOverlayAnswer(21, answers.choosingOaks || "Skipped")}
           onEdit={() => onEditQuestion(21)}
         />
         <ReviewItem
-          num={22}
+          num={getVisibleQuestionNumber(22, answers)}
           question="How comfortable are you with being guided or directed during portraits and filming?"
           answer={renderOverlayAnswer(22, answers.q20_guidanceComfort || "Skipped")}
           onEdit={() => onEditQuestion(22)}
         />
         <ReviewItem
-          num={23}
+          num={getVisibleQuestionNumber(23, answers)}
           question="Is there anything that would help you feel more comfortable in front of the camera?"
           answer={renderOverlayAnswer(
             23,
@@ -1138,13 +1178,13 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
           onEdit={() => onEditQuestion(23)}
         />
         <ReviewItem
-          num={24}
+          num={getVisibleQuestionNumber(24, answers)}
           question="What do you hope to feel when you watch your wedding film years from now?"
           answer={renderOverlayAnswer(24, answers.q22_futureFeeling || "Skipped")}
           onEdit={() => onEditQuestion(24)}
         />
         <ReviewItem
-          num={25}
+          num={getVisibleQuestionNumber(25, answers)}
           question="Who should be our primary point of contact for wedding-related communication and coordination?"
           answer={
             answers.primaryContact?.role ? (
@@ -1182,13 +1222,13 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
       <section className="mt-10 space-y-4">
         <ChapterHeader title="One Last Thing" />
         <ReviewItem
-          num={26}
+          num={getVisibleQuestionNumber(26, answers)}
           question="Last but not least, we'd love to hear your story. How did your journey begin, and what would you love us to know about the two of you?"
           answer={answers.loveStoryNarrative || "Skipped"}
           onEdit={() => onEditQuestion(26)}
         />
         <ReviewItem
-          num={27}
+          num={getVisibleQuestionNumber(27, answers)}
           photoProblemCount={photoSendGateActive ? photoSummary.stepIssueCounts[27] || 0 : 0}
           question="Is there anything else you'd like to let us know?"
           answer={(() => {

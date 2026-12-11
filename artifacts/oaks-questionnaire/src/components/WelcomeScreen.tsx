@@ -33,6 +33,7 @@ interface WelcomeScreenProps {
   onBegin: () => void;
   hasSavedProgress: boolean;
   savedStep: number;
+  savedTotalSteps?: number;
   onResume: () => void;
   splitModeEnabled?: boolean;
   fillMode?: FillMode;
@@ -60,6 +61,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   onBegin,
   hasSavedProgress,
   savedStep,
+  savedTotalSteps = 27,
   onResume,
   splitModeEnabled = false,
   fillMode = "together",
@@ -515,7 +517,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
               >
                 {savedStep >= 28
                   ? "Resume where you left off (Review Answers)"
-                  : `Resume where you left off (Question ${savedStep} of 27)`}
+                  : `Resume where you left off (Question ${savedStep} of ${savedTotalSteps})`}
               </button>
             )}
           </div>

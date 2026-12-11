@@ -21,6 +21,11 @@ import {
   isPerPersonQuestion,
 } from "../config/splitMode.ts";
 import {
+  CURRENT_QUESTIONNAIRE_VERSION,
+  getVisibleQuestionCount,
+  isLegacyQuestionnaire,
+} from "../config/questionnaireContent.ts";
+import {
   Q11_MAX_SELECTIONS,
   Q11_REQUIRED_SELECTIONS,
   Q15_MAX_SELECTIONS,
@@ -348,7 +353,7 @@ export function validateQuestionStepForContext(
   mode: FillMode,
   activePartner: PartnerSlot
 ): StepValidationResult {
-  const mandatory = isQuestionMandatory(step);
+  const mandatory = isQuestionMandatory(step, answers);
   if (!mandatory) {
     return { isMandatory: false, isComplete: true, missingMessage: null };
   }
@@ -384,7 +389,9 @@ export function validateQuestionStepForContext(
   }
 
   // Separate mode: validate ONLY shared questions + activePartner's own side of perPerson questions!
-  if (!isPerPersonQuestion(step)) {
+  const legacyPerPersonQuestion =
+    isLegacyQuestionnaire(answers) && step === 1;
+  if (!isPerPersonQuestion(step) && !legacyPerPersonQuestion) {
     return validateQuestionStep(step, answers);
   }
 
@@ -583,11 +590,6 @@ export function buildMissingSummaryForPartner(
   const latest = usesLatestRequirements(answers);
   for (const step of missingSteps) {
     if (detailed && step === 1) {
-      const nick =
-        slot === "partnerA"
-          ? answers.q1_calls?.aCallsB?.trim()
-          : answers.q1_calls?.bCallsA?.trim();
-      if (!nick) parts.push("nickname");
       if (!checkCouplePhoto(answers).complete) parts.push("shared couple photo");
     } else if (step === 10) {
       const g = getGroupedQ10People(answers.q10_people);
@@ -675,7 +677,7 @@ export function getPartnerAnsweredCount(
   slot: PartnerSlot
 ): number {
   let count = 0;
-  for (let step = 1; step <= 27; step++) {
+  for (const { number: step } of QUESTION_CONFIG) {
     if (isQuestionAnsweredForPartner(step, answers, slot)) {
       count++;
     }
@@ -691,7 +693,7 @@ export function getFirstUnansweredStepForPartner(
   answers: QuestionnaireAnswers,
   slot: PartnerSlot
 ): number {
-  for (let step = 1; step <= 27; step++) {
+  for (const { number: step } of QUESTION_CONFIG) {
     if (!isQuestionAnsweredForPartner(step, answers, slot)) {
       return step;
     }
@@ -1104,15 +1106,20 @@ export function describeDraftPartnerStatus(draft: DraftRecord): string | null {
   if (draft.fillMode !== "separate") return null;
   const p1 = draft.partner1?.trim() || draft.answers?.partner1?.trim() || "Partner 1";
   const p2 = draft.partner2?.trim() || draft.answers?.partner2?.trim() || "Partner 2";
-  const prog = draft.partnerProgress || buildPartnerProgressSnapshot(draft.answers);
+  const answers = {
+    ...draft.answers,
+    questionnaireVersion: CURRENT_QUESTIONNAIRE_VERSION,
+  };
+  const prog = buildPartnerProgressSnapshot(answers, draft.partnerProgress);
+  const total = getVisibleQuestionCount(answers);
 
   if (prog.partnerA.done && !prog.partnerB.done) {
-    return `Waiting for ${p2} (${prog.partnerB.answeredCount} of 27 done)`;
+    return `Waiting for ${p2} (${prog.partnerB.answeredCount} of ${total} done)`;
   }
   if (prog.partnerB.done && !prog.partnerA.done) {
-    return `Waiting for ${p1} (${prog.partnerA.answeredCount} of 27 done)`;
+    return `Waiting for ${p1} (${prog.partnerA.answeredCount} of ${total} done)`;
   }
-  return `${p1}: ${prog.partnerA.answeredCount}/27 · ${p2}: ${prog.partnerB.answeredCount}/27`;
+  return `${p1}: ${prog.partnerA.answeredCount}/${total} · ${p2}: ${prog.partnerB.answeredCount}/${total}`;
 }
 
 /**

@@ -68,6 +68,7 @@ import {
   DRAFT_MISSING_FILTER_OPTIONS,
   countDraftsByMissingFilter,
   describeMissingPartnersForFilter,
+  getDraftMissingFlags,
   matchesDraftMissingFilter,
   type DraftMissingFilter,
 } from "../utils/draftFilters.ts";
@@ -77,6 +78,12 @@ import { isPrivatePreviewOrigin } from "../lib/coupleSession.ts";
 import { exportToPdf, exportToDocx } from "../utils/exportBrief.ts";
 import { STUDIO_NAME, STUDIO_LOGO_URL } from "../constants.ts";
 import { LINK_EXPIRY_DAYS } from "../config/splitMode.ts";
+import {
+  CURRENT_QUESTIONNAIRE_VERSION,
+  getVisibleQuestionCount,
+  getVisibleQuestionNumber,
+  normalizeToVisibleQuestionStep,
+} from "../config/questionnaireContent.ts";
 
 interface AdminDashboardProps {
   onSelectCouple: (id: string) => void;
@@ -678,7 +685,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   }, [submissions, errorLogs]);
 
   const completedDraftsCount = useMemo(
-    () => drafts.filter((d) => d.mandatoryRemaining === 0).length,
+    () => drafts.filter((d) => getDraftMissingFlags(d).ready).length,
     [drafts]
   );
 
@@ -1443,22 +1450,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             {filteredDrafts.length > 0 && (
               <div className="space-y-3">
                 {filteredDrafts.map((draft) => {
-                  const isAllAnswered = draft.mandatoryRemaining === 0;
+                  const currentDraftAnswers = {
+                    ...draft.answers,
+                    questionnaireVersion: CURRENT_QUESTIONNAIRE_VERSION,
+                  };
+                  const currentDraft = {
+                    ...draft,
+                    answers: currentDraftAnswers,
+                  };
+                  const isAllAnswered = getDraftMissingFlags(currentDraft).ready;
                   const coupleTitle =
                     draft.partner1 || draft.partner2
                       ? `${draft.partner1 || "Partner 1"} & ${draft.partner2 || "Partner 2"}`
                       : "Unnamed couple";
-                  const partnerStatusText = describeDraftPartnerStatus(draft);
+                  const partnerStatusText = describeDraftPartnerStatus(currentDraft);
                   const missingPartSummaries =
                     draft.fillMode === "separate"
                       ? (["partnerA", "partnerB"] as PartnerSlot[])
                           .map((slot) =>
-                            buildMissingSummaryForPartner(draft.answers, slot)
+                            buildMissingSummaryForPartner(currentDraft.answers, slot)
                           )
                           .filter((summary): summary is string => Boolean(summary))
                       : [];
                   const filterPartnerNote = describeMissingPartnersForFilter(
-                    draft,
+                    currentDraft,
                     draftMissingFilter
                   );
                   const inactiveReason = getDraftLinkInactiveReason(draft);
@@ -1514,7 +1529,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             </span>
                           ) : (
                             <span>
-                              Progress: Step {Math.max(1, draft.currentStep || 1)} of 27
+                              Progress: Step {
+                                draft.currentStep >= 28
+                                  ? getVisibleQuestionCount(currentDraft.answers)
+                                  : getVisibleQuestionNumber(
+                                      normalizeToVisibleQuestionStep(
+                                        draft.currentStep || 1,
+                                        currentDraft.answers,
+                                      ),
+                                      currentDraft.answers,
+                                    )
+                              } of {getVisibleQuestionCount(currentDraft.answers)}
                             </span>
                           )}
                           <span>· Last saved {formatDateTimeShort(draft.updatedAt)}</span>

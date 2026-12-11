@@ -59,6 +59,13 @@ import {
 } from "../lib/adminAllowlist.ts";
 import { getGroupedQ10People } from "./familyPeople.ts";
 import { getGroupedWardrobe } from "./wardrobe.ts";
+import { CURRENT_REQUIREMENTS_VERSION } from "../config/questionnaireRequirements.ts";
+import {
+  getNextVisibleQuestionStep,
+  getPreviousVisibleQuestionStep,
+  getVisibleQuestionNumber,
+  normalizeToVisibleQuestionStep,
+} from "../config/questionnaireContent.ts";
 import {
   MAX_DECOR_EVENTS,
   addDecorEventToList,
@@ -611,6 +618,61 @@ test("synthesizeEditorialBrief includes all 27 questions across 6 chapters, summ
   assert.equal(totalParsedQuestions, 27);
 });
 
+test("questionnaire v2 skips retired steps and numbers retained questions in visible order", () => {
+  const current = {
+    ...createBlankAnswers(),
+    questionnaireVersion: 2,
+    couplePhotoUrl: "photos/couple.jpg",
+    q1_calls: { aCallsB: "OLD_NICKNAME", bCallsA: "OLD_NICKNAME_B" },
+    q3_firstMeet: "OLD_FIRST_MEET",
+    q4_firstImpression: { partnerA: "OLD_IMPRESSION_A", partnerB: "OLD_IMPRESSION_B" },
+    q6_activities: { selected: ["OLD_ACTIVITY"], other: "" },
+    q7_loveMost: { partnerA: "OLD_LOVE_A", partnerB: "OLD_LOVE_B" },
+    q8_funnyStory: "OLD_FUNNY_STORY",
+    q12_references: {
+      links: ["https://example.com/reference"],
+      images: ["photos/reference.jpg"],
+      notes: "OLD_REFERENCE_NOTE",
+    },
+  };
+
+  assert.equal(getVisibleQuestionNumber(9, current), 4);
+  assert.equal(normalizeToVisibleQuestionStep(3, current), 5);
+  assert.equal(getNextVisibleQuestionStep(2, current), 5);
+  assert.equal(getPreviousVisibleQuestionStep(5, current), 2);
+  assert.equal(getVisibleQuestionNumber(3, {}), 3);
+
+  const brief = synthesizeEditorialBrief(current);
+  assert.ok(brief.includes("EDITORIAL CREATIVE BRIEF — ALL 22 QUESTIONS"));
+  assert.ok(brief.includes("Q01. Couple photo"));
+  assert.ok(brief.includes("Q03. How would you describe yourselves as a couple"));
+  assert.ok(brief.includes("Q07. Are there any photographers"));
+  assert.ok(brief.includes("example.com"));
+  for (const retired of [
+    "OLD_NICKNAME",
+    "OLD_FIRST_MEET",
+    "OLD_IMPRESSION_A",
+    "OLD_ACTIVITY",
+    "OLD_LOVE_A",
+    "OLD_FUNNY_STORY",
+    "OLD_REFERENCE_NOTE",
+    "What do you call each other?",
+    "How did you first meet?",
+  ]) {
+    assert.equal(brief.includes(retired), false, `v2 brief leaked ${retired}`);
+  }
+  assert.equal(isOutdatedEditorialBrief(brief), false);
+
+  const summary = generateBriefSummary(current);
+  assert.ok(summary.includes("1. Couple photo"));
+  assert.ok(summary.includes("2. What do you both do"));
+  assert.ok(summary.includes("3. How would you describe yourselves"));
+  assert.ok(summary.includes("7. Are there any photographers"));
+  assert.ok(summary.includes("https://example.com/reference"));
+  assert.equal(summary.includes("OLD_REFERENCE_NOTE"), false);
+  assert.equal(summary.includes("OLD_FIRST_MEET"), false);
+});
+
 test("multi-event checklist helpers preserve legacy Wedding marks and isolate Sangeet, Wedding, and Reception resets", () => {
   const legacyChecklist = {
     items: {
@@ -1104,13 +1166,15 @@ function createBlankAnswers(): QuestionnaireAnswers {
   };
 }
 
-test("mandatory question list matches exact 18 required steps and allows skipping only optional steps", () => {
-  const expectedMandatory = [1, 2, 3, 6, 7, 10, 11, 12, 13, 14, 15, 16, 18, 20, 21, 22, 25, 26];
-  const expectedOptional = [4, 5, 8, 9, 17, 19, 23, 24, 27];
+test("current questionnaire requires only retained steps and skips removed questions", () => {
+  const expectedMandatory = [1, 2, 10, 11, 12, 13, 14, 15, 16, 18, 20, 21, 22, 25, 26];
+  const expectedOptional = [3, 4, 5, 6, 7, 8, 9, 17, 19, 23, 24, 27];
 
   assert.deepEqual([...MANDATORY_QUESTION_STEPS], expectedMandatory);
 
   const blank = createBlankAnswers();
+  blank.requirementsVersion = CURRENT_REQUIREMENTS_VERSION;
+  blank.questionnaireVersion = 2;
   for (const step of expectedMandatory) {
     assert.equal(isQuestionMandatory(step), true, `Q${step} should be mandatory`);
     assert.equal(

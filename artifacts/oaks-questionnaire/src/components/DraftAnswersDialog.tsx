@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { ImageOff, LoaderCircle, X } from "lucide-react";
 import type { DraftRecord } from "../types/questionnaire.ts";
 import { resolveMediaUrl } from "../lib/submissions.ts";
+import { isLegacyQuestionnaire } from "../config/questionnaireContent.ts";
 
 interface DraftAnswersDialogProps {
   draft: DraftRecord | null;
@@ -58,7 +59,7 @@ const TOP_LEVEL_LABELS: Record<string, string> = {
 
 const MEDIA_KEY = /(?:image|photo|picture|thumbnail|avatar)/i;
 const HIDDEN_MEDIA_KEY = /^(?:url|photoUrl|imageUrl|storagePath|image|images|photos)$/i;
-const INTERNAL_KEY = /^(?:id|status|updatedAt|createdAt|errorCode|ownerUid|participantUids)$/i;
+const INTERNAL_KEY = /^(?:id|status|updatedAt|createdAt|errorCode|ownerUid|participantUids|questionnaireVersion)$/i;
 
 function labelForKey(key: string): string {
   return (
@@ -184,9 +185,34 @@ export const DraftAnswersDialog: React.FC<DraftAnswersDialogProps> = ({
     return Array.from(unique.values());
   }, [draft]);
 
+  const answersForDisplay = useMemo(() => {
+    if (
+      !draft ||
+      (draft.status === "submitted" && isLegacyQuestionnaire(draft.answers))
+    ) {
+      return draft?.answers;
+    }
+    const {
+      q1_calls: _q1Calls,
+      q3_firstMeet: _firstMeet,
+      q4_firstImpression: _firstImpression,
+      q6_activities: _activities,
+      q7_loveMost: _loveMost,
+      q8_funnyStory: _funnyStory,
+      ...currentAnswers
+    } = draft.answers;
+    return {
+      ...currentAnswers,
+      q12_references: {
+        ...currentAnswers.q12_references,
+        notes: "",
+      },
+    };
+  }, [draft]);
+
   const answerRows = useMemo(
-    () => (draft ? collectAnswerRows(draft.answers) : []),
-    [draft]
+    () => (answersForDisplay ? collectAnswerRows(answersForDisplay) : []),
+    [answersForDisplay]
   );
 
   useEffect(() => {

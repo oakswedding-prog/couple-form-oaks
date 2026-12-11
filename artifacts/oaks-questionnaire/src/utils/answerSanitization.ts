@@ -5,6 +5,7 @@
 
 import type { QuestionnaireAnswers } from "../types/questionnaire.ts";
 import { CURRENT_REQUIREMENTS_VERSION } from "../config/questionnaireRequirements.ts";
+import { CURRENT_QUESTIONNAIRE_VERSION } from "../config/questionnaireContent.ts";
 import { createDefaultDecorEvents, sanitizeDecorEvents } from "./decorEvents.ts";
 import { sanitizeWardrobe } from "./wardrobe.ts";
 
@@ -12,6 +13,7 @@ export function createInitialAnswers(): QuestionnaireAnswers {
   return {
     // New drafts get the current minimums & photo send gate; older drafts keep their saved flags.
     requirementsVersion: CURRENT_REQUIREMENTS_VERSION,
+    questionnaireVersion: CURRENT_QUESTIONNAIRE_VERSION,
     photoSendGate: true,
     partner1: "",
     partner2: "",
@@ -370,6 +372,10 @@ export function sanitizeAnswers(raw: any): QuestionnaireAnswers {
     ...(typeof raw.requirementsVersion === "number"
       ? { requirementsVersion: raw.requirementsVersion }
       : {}),
+    questionnaireVersion:
+      typeof raw.questionnaireVersion === "number"
+        ? raw.questionnaireVersion
+        : 1,
     ...(raw.photoSendGate === true ? { photoSendGate: true } : {}),
     ...(raw.fillMode === "separate" || raw.fillMode === "together"
       ? { fillMode: raw.fillMode }
