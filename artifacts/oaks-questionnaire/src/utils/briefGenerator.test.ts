@@ -663,7 +663,7 @@ test("questionnaire v2 skips retired steps and numbers retained questions in vis
   }
   assert.equal(isOutdatedEditorialBrief(brief), false);
 
-  const summary = generateBriefSummary(current);
+  const summary = generateBriefSummary("OAKS WEDDING", current);
   assert.ok(summary.includes("1. Couple photo"));
   assert.ok(summary.includes("2. What do you both do"));
   assert.ok(summary.includes("3. How would you describe yourselves"));

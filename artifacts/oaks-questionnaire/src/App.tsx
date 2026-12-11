@@ -1785,7 +1785,7 @@ export default function App() {
           {/* QUESTION 1 */}
           {currentStep === 1 && (
             <div className="space-y-6">
-              {isLegacyQuestionnaire(answers) && (
+              {isLegacyQuestionnaire(answers) ? (
                 <>
               <QuestionHeader
                 title="What do you call each other?"
@@ -1859,6 +1859,12 @@ export default function App() {
                 )}
               </div>
                 </>
+              ) : (
+                <QuestionHeader
+                  title="Share a photo of the two of you"
+                  helper="A favourite photo together so our team can put faces to your story right away."
+                  required={usesNewRequirements(answers)}
+                />
               )}
 
               {/* Optional Couple Photo Upload */}
@@ -2435,7 +2441,13 @@ export default function App() {
               <QuestionHeader
                 title="Are there any photographers, films, or Pinterest references you love?"
                 helper={
-                  usesLatestRequirements(answers)
+                  !isLegacyQuestionnaire(answers)
+                    ? usesLatestRequirements(answers)
+                      ? "Add at least one link and 3 photos to continue."
+                      : usesNewRequirements(answers)
+                      ? "Add at least 1 link (Pinterest, Instagram or video) and at least 3 reference photos."
+                      : "Paste links or upload screenshots — share at least one reference below to continue."
+                    : usesLatestRequirements(answers)
                     ? "Add at least one link and 3 photos to continue. Notes are optional."
                     : usesNewRequirements(answers)
                     ? "Add at least 1 link (Pinterest, Instagram or video) and at least 3 reference photos. Notes are optional."
