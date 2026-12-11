@@ -506,8 +506,14 @@ export function synthesizeCheatSheet(
 
   sections.push("04 — IMPORTANT PEOPLE");
   sections.push("");
+  const roleHeadings = new Set([
+    `${groupedPeople.brideRoleLabel}'s Side:`,
+    `${groupedPeople.groomRoleLabel}'s Side:`,
+    "Bride's Side:",
+    "Groom's Side:",
+  ]);
   peopleLines.forEach((p) => {
-    if (p === "Bride's Side:" || p === "Groom's Side:" || p.startsWith("* ")) {
+    if (roleHeadings.has(p) || p.startsWith("* ")) {
       sections.push(p);
     } else {
       sections.push(`* ${p}`);
@@ -669,16 +675,20 @@ export function parseCheatSheetDocument(
         break;
       }
       case "people": {
+        const heading = line.replace(/^[*•\-]\s*/, "").trim();
+        const normalizedHeading = heading.toLowerCase().replace(/:$/, "");
         if (
-          line.toLowerCase().replace(/:$/, "") === firstSideHeading.toLowerCase() ||
-          /^bride's side:?$/i.test(line)
+          normalizedHeading === firstSideHeading.toLowerCase() ||
+          normalizedHeading === "bride's side"
         ) {
           currentPeopleSide = "bride";
+          break;
         } else if (
-          line.toLowerCase().replace(/:$/, "") === secondSideHeading.toLowerCase() ||
-          /^groom's side:?$/i.test(line)
+          normalizedHeading === secondSideHeading.toLowerCase() ||
+          normalizedHeading === "groom's side"
         ) {
           currentPeopleSide = "groom";
+          break;
         } else if (line.startsWith("*") || line.startsWith("-") || line.startsWith("•")) {
           const raw = line.replace(/^[*•\-]\s*/, "");
           const parts = raw.split(/[—–-]/);

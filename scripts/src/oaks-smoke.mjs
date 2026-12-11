@@ -28,10 +28,14 @@ try {
   await page.screenshot({ path: `${output}/welcome-mobile.jpg`, fullPage: true });
   await page.getByPlaceholder("e.g. Maya", { exact: true }).fill("MigrationTest");
   await page.getByPlaceholder("e.g. Leo", { exact: true }).fill("PreviewOnly");
+  await page.getByRole("radiogroup", { name: "Who is filling this out?" })
+    .getByRole("radio", { name: "Bride", exact: true }).click();
+  await page.getByRole("radiogroup", { name: "Your partner's role" })
+    .getByRole("radio", { name: "Groom", exact: true }).click();
   await page.locator('input[type="date"]').fill("2027-06-12");
   await page.getByPlaceholder("e.g. maya@example.com", { exact: true }).fill("migration-check@example.com");
   await page.getByRole("button", { name: /Separately, each on our own/ }).click();
-  await page.getByRole("button", { name: "I'm MigrationTest" }).click();
+  await page.getByRole("button", { name: /I'm MigrationTest/ }).click();
   await page.getByRole("button", { name: "Begin Questionnaire" }).click();
   await page.getByRole("button", { name: /continue/i }).click();
   const partnerMode = page.getByRole("button", { name: "MigrationTest", exact: true });

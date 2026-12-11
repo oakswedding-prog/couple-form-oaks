@@ -5,3 +5,4 @@
 - [Submission numbering safety](submission-numbering-safety.md) — labels remain mutable; Vercel needs compiled service output and runtime checks beyond a “Ready” build
 - [Draft resume-link policy](draft-resume-link-policy.md) — unfinished links last 90 days after activity; expired links can be renewed without losing the draft
 - [Photo status slot mapping](photo-status-slot-mapping.md) — persisted failures need exact photo-slot targets; categories alone cannot safely identify a VIP member or event
+- [Partner role policy](partner-role-policy.md) — explicit saved roles drive new output; legacy drafts keep their prior role fallback until a couple edits them
