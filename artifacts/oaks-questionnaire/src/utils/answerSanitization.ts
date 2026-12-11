@@ -21,6 +21,8 @@ export function createInitialAnswers(): QuestionnaireAnswers {
     phone: "",
     email: "",
     couplePhotoUrl: undefined,
+    coupleAddress: "",
+    partnerInstagrams: { partnerA: "", partnerB: "" },
     q1_calls: { aCallsB: "", bCallsA: "" },
     q2_workPassion: { partnerA: "", partnerB: "" },
     q3_firstMeet: "",
@@ -38,17 +40,21 @@ export function createInitialAnswers(): QuestionnaireAnswers {
       groomSide: { photos: [], notes: "" },
     },
     q11_filmFeel: { selected: [], other: "" },
-    q12_references: { links: [], images: [], notes: "" },
+    q12_references: { links: [], videoLinks: [], images: [], notes: "" },
     wardrobe: {
-      bride: { notes: "", links: [], photos: [] },
-      groom: { notes: "", links: [], photos: [] },
+      bride: { notes: "", links: [], videoLinks: [], photos: [] },
+      groom: { notes: "", links: [], videoLinks: [], photos: [] },
     },
+    wardrobeEvents: [],
     weddingOutfits: { links: [], images: [], notes: "" },
     decorEvents: createDefaultDecorEvents(),
     decorMoodBoard: { links: [], images: [], notes: "" },
     q13_tone: { selected: [], other: "" },
     q14_moments: { selected: [], other: "" },
     q15_captureAvoid: { definitelyCapture: "", pleaseAvoid: "" },
+    q15_avoidShooting: "",
+    filmSongPreferences: "",
+    vendorForm: {},
     q16_nonNegotiables: "",
     q17_emotional: "",
     q18_cameraVersatility: "",
@@ -116,6 +122,15 @@ export function sanitizeAnswers(raw: any): QuestionnaireAnswers {
     email: typeof raw.email === "string" ? raw.email : "",
     couplePhotoUrl:
       typeof raw.couplePhotoUrl === "string" ? raw.couplePhotoUrl : undefined,
+    coupleAddress: typeof raw.coupleAddress === "string" ? raw.coupleAddress : "",
+    partnerInstagrams: {
+      partnerA: typeof raw.partnerInstagrams?.partnerA === "string"
+        ? raw.partnerInstagrams.partnerA
+        : "",
+      partnerB: typeof raw.partnerInstagrams?.partnerB === "string"
+        ? raw.partnerInstagrams.partnerB
+        : "",
+    },
     q1_calls: {
       aCallsB:
         typeof raw.q1_calls === "object" && raw.q1_calls
@@ -231,6 +246,9 @@ export function sanitizeAnswers(raw: any): QuestionnaireAnswers {
       links: Array.isArray(raw.q12_references?.links)
         ? raw.q12_references.links
         : [],
+      videoLinks: Array.isArray(raw.q12_references?.videoLinks)
+        ? raw.q12_references.videoLinks.filter((link: unknown) => typeof link === "string")
+        : [],
       images: Array.isArray(raw.q12_references?.images)
         ? raw.q12_references.images
         : [],
@@ -240,6 +258,29 @@ export function sanitizeAnswers(raw: any): QuestionnaireAnswers {
           : "",
     },
     wardrobe: sanitizeWardrobe(raw.wardrobe),
+    wardrobeEvents: Array.isArray(raw.wardrobeEvents)
+      ? raw.wardrobeEvents
+          .filter((event: any) => event && typeof event === "object" &&
+            typeof event.id === "string" && typeof event.name === "string")
+          .map((event: any) => {
+            const cleanSide = (side: any) => ({
+              designerName: typeof side?.designerName === "string" ? side.designerName : "",
+              designerInstagramUrl: typeof side?.designerInstagramUrl === "string" ? side.designerInstagramUrl : "",
+              storeName: typeof side?.storeName === "string" ? side.storeName : "",
+              storeInstagramUrl: typeof side?.storeInstagramUrl === "string" ? side.storeInstagramUrl : "",
+            });
+            return {
+              id: event.id,
+              name: event.name,
+              ...(event.partnerA && typeof event.partnerA === "object"
+                ? { partnerA: cleanSide(event.partnerA) }
+                : {}),
+              ...(event.partnerB && typeof event.partnerB === "object"
+                ? { partnerB: cleanSide(event.partnerB) }
+                : {}),
+            };
+          })
+      : [],
     weddingOutfits: {
       links: Array.isArray(raw.weddingOutfits?.links)
         ? raw.weddingOutfits.links
@@ -295,6 +336,33 @@ export function sanitizeAnswers(raw: any): QuestionnaireAnswers {
           ? (raw.q15_captureAvoid.pleaseAvoid ?? "")
           : "",
     },
+    ...(typeof raw.q15_avoidShooting === "string"
+      ? { q15_avoidShooting: raw.q15_avoidShooting }
+      : {}),
+    filmSongPreferences:
+      typeof raw.filmSongPreferences === "string" ? raw.filmSongPreferences : "",
+    vendorForm: raw.vendorForm && typeof raw.vendorForm === "object"
+      ? Object.fromEntries(
+          Object.entries(raw.vendorForm).map(([key, value]) => {
+            const entry =
+              value && typeof value === "object"
+                ? (value as Record<string, unknown>)
+                : {};
+            return [
+              key,
+              {
+                businessName:
+                  typeof entry.businessName === "string" ? entry.businessName : "",
+                instagramUrl:
+                  typeof entry.instagramUrl === "string" ? entry.instagramUrl : "",
+                contactNumber:
+                  typeof entry.contactNumber === "string" ? entry.contactNumber : "",
+                notApplicable: entry.notApplicable === true,
+              },
+            ];
+          })
+        )
+      : {},
     q16_nonNegotiables:
       typeof raw.q16_nonNegotiables === "string" ? raw.q16_nonNegotiables : "",
     q17_emotional:

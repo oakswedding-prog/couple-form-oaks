@@ -4,7 +4,10 @@
  */
 
 import type { QuestionnaireAnswers } from "../types/questionnaire.ts";
-import { isLegacyQuestionnaire } from "../config/questionnaireContent.ts";
+import {
+  isLegacyQuestionnaire,
+  isPhaseTwoQuestionnaire,
+} from "../config/questionnaireContent.ts";
 import { getGroupedWardrobe } from "./wardrobe.ts";
 import { getGroupedDecorEvents } from "./decorEvents.ts";
 import { usesNewRequirements } from "../config/questionnaireRequirements.ts";
@@ -16,6 +19,7 @@ import {
   checkWardrobeSide,
   combineChecks,
 } from "./requirements.ts";
+import { isValidWebUrl } from "./webLinks.ts";
 
 export const MANDATORY_QUESTION_STEPS: readonly number[] = [
   1, 2, 10, 11, 12, 13, 14, 15, 16, 18, 20, 21, 22, 25, 26,
@@ -32,16 +36,26 @@ export const Q11_MAX_SELECTIONS = 3;
 
 export const Q15_MIN_SELECTIONS = 1;
 export const Q15_MAX_SELECTIONS = 3;
+export const MOMENTS_MAX_SELECTIONS = 4;
+
+const PHASE_TWO_MANDATORY_QUESTION_STEPS = [
+  ...MANDATORY_QUESTION_STEPS,
+  30,
+];
+
+function getMandatorySteps(answers: QuestionnaireAnswers): readonly number[] {
+  if (isLegacyQuestionnaire(answers)) return LEGACY_MANDATORY_QUESTION_STEPS;
+  return isPhaseTwoQuestionnaire(answers)
+    ? PHASE_TWO_MANDATORY_QUESTION_STEPS
+    : MANDATORY_QUESTION_STEPS;
+}
 
 export function isQuestionMandatory(
   step: number,
   answers?: QuestionnaireAnswers,
 ): boolean {
   return (
-    (answers && isLegacyQuestionnaire(answers)
-      ? LEGACY_MANDATORY_QUESTION_STEPS
-      : MANDATORY_QUESTION_STEPS
-    ).includes(step)
+    (answers ? getMandatorySteps(answers) : MANDATORY_QUESTION_STEPS).includes(step)
   );
 }
 
@@ -293,15 +307,19 @@ export function validateQuestionStep(
       };
     }
     case 16: {
-      const ok =
-        (answers.q14_moments?.selected?.length || 0) > 0 ||
-        Boolean(answers.q14_moments?.other?.trim());
+      const selectedCount = answers.q14_moments?.selected?.length || 0;
+      const hasAny = selectedCount > 0 || Boolean(answers.q14_moments?.other?.trim());
+      const overLimit = isPhaseTwoQuestionnaire(answers) &&
+        selectedCount > MOMENTS_MAX_SELECTIONS;
+      const ok = hasAny && !overLimit;
       return {
         isMandatory: true,
         isComplete: ok,
         missingMessage: ok
           ? null
-          : "Select or enter a wedding moment to continue",
+          : overLimit
+            ? `Choose no more than ${MOMENTS_MAX_SELECTIONS} moments to continue`
+            : "Select or enter a wedding moment to continue",
       };
     }
     case 18: {
@@ -368,6 +386,23 @@ export function validateQuestionStep(
         missingMessage: ok ? null : "Share your story to continue",
       };
     }
+    case 30: {
+      const decorator = answers.vendorForm?.weddingDecorator;
+      const complete = Boolean(
+        decorator?.notApplicable ||
+          (decorator?.businessName?.trim() &&
+            decorator?.contactNumber?.trim() &&
+            decorator?.instagramUrl?.trim() &&
+            isValidWebUrl(decorator.instagramUrl))
+      );
+      return {
+        isMandatory: true,
+        isComplete: complete,
+        missingMessage: complete
+          ? null
+          : "Add the wedding decorator's details or mark Not hired yet / Not applicable",
+      };
+    }
     default:
       return { isMandatory: false, isComplete: true, missingMessage: null };
   }
@@ -376,9 +411,7 @@ export function validateQuestionStep(
 export function getMissingMandatoryQuestions(
   answers: QuestionnaireAnswers
 ): number[] {
-  const requiredSteps = isLegacyQuestionnaire(answers)
-    ? LEGACY_MANDATORY_QUESTION_STEPS
-    : MANDATORY_QUESTION_STEPS;
+  const requiredSteps = getMandatorySteps(answers);
   return requiredSteps.filter(
     (step) => !validateQuestionStep(step, answers).isComplete
   );

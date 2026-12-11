@@ -160,9 +160,13 @@ export function checkReferences(
   statusLookup?: RequirementPhotoStatusLookup
 ): RequirementCheck {
   const updated = usesLatestRequirements(answers);
+  const referenceLinks = [
+    ...(answers.q12_references?.links || []),
+    ...(answers.q12_references?.videoLinks || []),
+  ];
   const links = updated
-    ? countValidWebLinks(answers.q12_references?.links)
-    : countFilled(answers.q12_references?.links);
+    ? countValidWebLinks(referenceLinks)
+    : countFilled(referenceLinks);
   const photos = updated
     ? countRequirementPhotos(answers.q12_references?.images, statusLookup)
     : countFilled(answers.q12_references?.images);
@@ -197,7 +201,8 @@ export function checkWardrobeSide(
   const grouped = getGroupedWardrobe(answers);
   const side = slot === "partnerA" ? grouped.bride : grouped.groom;
   const updated = usesLatestRequirements(answers);
-  const links = updated ? countValidWebLinks(side.links) : countFilled(side.links);
+  const wardrobeLinks = [...side.links, ...(side.videoLinks || [])];
+  const links = updated ? countValidWebLinks(wardrobeLinks) : countFilled(wardrobeLinks);
   const photos = updated
     ? countRequirementPhotos(side.photos, statusLookup)
     : countFilled(side.photos);
@@ -227,10 +232,13 @@ export function checkWardrobeSide(
 
 /** One shared Question 14 event board needs one web link and three usable photos. */
 export function checkDecorEvent(
-  event: Pick<DecorEventBoard, "name" | "links" | "images">,
+  event: Pick<DecorEventBoard, "name" | "links" | "videoLinks" | "images">,
   statusLookup?: RequirementPhotoStatusLookup
 ): RequirementCheck {
-  const links = countValidWebLinks(event.links);
+  const links = countValidWebLinks([
+    ...event.links,
+    ...(event.videoLinks || []),
+  ]);
   const images = countRequirementPhotos(event.images, statusLookup);
   const parts: string[] = [];
   if (links < MIN_DECOR_LINKS_PER_EVENT) {

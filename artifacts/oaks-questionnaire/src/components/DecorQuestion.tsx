@@ -31,6 +31,7 @@ import {
   checkDecorEvent,
 } from "../utils/requirements.ts";
 import { INVALID_WEB_LINK_MESSAGE, normalizeWebUrl } from "../utils/webLinks.ts";
+import { VideoLinksEditor } from "./VideoLinksEditor.tsx";
 
 interface DecorQuestionProps {
   decorEvents: QuestionnaireAnswers["decorEvents"];
@@ -661,6 +662,15 @@ export const DecorQuestion: React.FC<DecorQuestionProps> = ({
               </div>
             )}
           </div>
+
+          <VideoLinksEditor
+            idPrefix={`q14-${resolvedActiveEvent.id}`}
+            links={resolvedActiveEvent.videoLinks || []}
+            label={`Video links for ${resolvedActiveEvent.name}`}
+            onChange={(videoLinks) =>
+              updateActiveEvent((curr) => ({ ...curr, videoLinks }))
+            }
+          />
 
           {/* Card 2: Decor Mood Board Images */}
           <div className="p-4 sm:p-5 bg-[#FAFAFA] border border-[#E8E8E8] rounded-2xl space-y-2">

@@ -32,6 +32,7 @@ import {
 import { INVALID_WEB_LINK_MESSAGE, normalizeWebUrl } from "../utils/webLinks.ts";
 import { VoiceTextarea } from "./VoiceTextarea.tsx";
 import { ImageUploader } from "./ImageUploader.tsx";
+import { VideoLinksEditor } from "./VideoLinksEditor.tsx";
 
 interface WardrobeQuestionProps {
   wardrobe: QuestionnaireAnswers["wardrobe"];
@@ -167,6 +168,7 @@ export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
     const merged: WardrobeSideData = {
       notes: [targetCurr.notes, legacy.notes].filter((s) => s.trim()).join("\n\n"),
       links: [...targetCurr.links, ...legacy.links],
+      videoLinks: [...(targetCurr.videoLinks || []), ...(legacy.videoLinks || [])],
       photos: [...targetCurr.photos, ...legacy.photos],
     };
     const mergedWithEvents = withWardrobePhotoEvents(merged, [
@@ -463,6 +465,14 @@ export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
             </div>
           )}
         </div>
+
+        <VideoLinksEditor
+          idPrefix={`q13-${activeTab}`}
+          links={activeSideData.videoLinks || []}
+          onChange={(videoLinks) =>
+            updateActiveSide((curr) => ({ ...curr, videoLinks }))
+          }
+        />
 
         {/* Card 3: Upload Outfit Photos (optional) */}
         <div className="p-4 sm:p-5 bg-[#FAFAFA] border border-[#E8E8E8] rounded-2xl space-y-2">

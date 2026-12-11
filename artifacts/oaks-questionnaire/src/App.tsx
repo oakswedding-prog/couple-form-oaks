@@ -28,6 +28,9 @@ import { ChapterCard } from "./components/ChapterCard.tsx";
 import { VoiceTextarea } from "./components/VoiceTextarea.tsx";
 import { OptionCard } from "./components/OptionCard.tsx";
 import { ImageUploader } from "./components/ImageUploader.tsx";
+import { VideoLinksEditor } from "./components/VideoLinksEditor.tsx";
+import { VendorFormQuestion } from "./components/VendorFormQuestion.tsx";
+import { WardrobeEventQuestion } from "./components/WardrobeEventQuestion.tsx";
 import { ReviewScreen } from "./components/ReviewScreen.tsx";
 import { ThankYouScreen } from "./components/ThankYouScreen.tsx";
 import { useAdminAuth } from "./lib/auth.ts";
@@ -36,6 +39,7 @@ import {
   Q11_MAX_SELECTIONS,
   Q11_REQUIRED_SELECTIONS,
   Q15_MAX_SELECTIONS,
+  MOMENTS_MAX_SELECTIONS,
   isQuestionMandatory,
   toggleMultiSelectWithMax,
 } from "./utils/questionnaireValidation.ts";
@@ -55,12 +59,12 @@ import {
 } from "./lib/drafts.ts";
 import { isSplitModeEnabled, isPerPersonQuestion } from "./config/splitMode.ts";
 import {
-  CURRENT_QUESTIONNAIRE_VERSION,
   getNextVisibleQuestionStep,
   getPreviousVisibleQuestionStep,
   getVisibleQuestionCount,
   getVisibleQuestionNumber,
   isLegacyQuestionnaire,
+  isPhaseTwoQuestionnaire,
   normalizeToVisibleQuestionStep,
 } from "./config/questionnaireContent.ts";
 import {
@@ -224,15 +228,23 @@ const CHAPTERS = [
     chapter: 6,
     title: "One Last Thing",
     subtitle: "Any quiet details, surprises, or notes we should keep close.",
-    startQ: 26,
+    startQ: 27,
     endQ: 27,
-    range: "Questions 21–22",
+    range: "One last thing",
+  },
+  {
+    chapter: 7,
+    title: "Vendor Form",
+    subtitle: "The wedding professionals helping bring your day together.",
+    startQ: 30,
+    endQ: 30,
+    range: "Vendor form",
   },
 ];
 
 export default function App() {
   const [answers, setAnswers] = useState<QuestionnaireAnswers>(INITIAL_ANSWERS);
-  const [currentStep, setCurrentStep] = useState<number>(0); // 0 = welcome, 1-27 = questions, 28 = review, 29 = thank you
+  const [currentStep, setCurrentStep] = useState<number>(0); // 0 = welcome, question IDs are stable; 28 = review, 29 = thank you
   const [activeChapterCard, setActiveChapterCard] = useState<number | null>(null);
   const [editingFromReview, setEditingFromReview] = useState<boolean>(false);
   const [hasLoadedStorage, setHasLoadedStorage] = useState<boolean>(false);
@@ -488,14 +500,7 @@ export default function App() {
           const restored = loadResult.draft;
           if (!cancelled && restored) {
             setInactiveLinkReason(null);
-            const sanitizedAnswers = sanitizeAnswers(restored.answers);
-            const cleanAnswers =
-              restored.status === "submitted"
-                ? sanitizedAnswers
-                : {
-                    ...sanitizedAnswers,
-                    questionnaireVersion: CURRENT_QUESTIONNAIRE_VERSION,
-                  };
+            const cleanAnswers = sanitizeAnswers(restored.answers);
             draftOwnerUidRef.current = restored.ownerUid;
             participantUidsRef.current = restored.participantUids;
             if (restored.partnerProgress) {
@@ -535,7 +540,7 @@ export default function App() {
                 ? 29
                 : typeof restored.currentStep === "number" && restored.currentStep >= 1
                 ? normalizeToVisibleQuestionStep(
-                    Math.min(28, restored.currentStep),
+                    restored.currentStep,
                     cleanAnswers,
                   )
                 : 1;
@@ -619,10 +624,7 @@ export default function App() {
         if (stored) {
           const parsed = JSON.parse(stored);
           if (parsed.answers) {
-            const cleanLocal = {
-              ...sanitizeAnswers(parsed.answers),
-              questionnaireVersion: CURRENT_QUESTIONNAIRE_VERSION,
-            };
+            const cleanLocal = sanitizeAnswers(parsed.answers);
             restoredAnswersForIdb = cleanLocal;
             setAnswers(cleanLocal);
             // Restore the chosen filling mode (and which partner this phone is) too. Without this the
@@ -963,7 +965,7 @@ export default function App() {
   const navigateToStep = (targetStep: number, isForward = true) => {
     if (editingFromReview) {
       // If editing from review, stay on targetStep or return to review
-      if (targetStep > 27 || targetStep === 28) {
+      if (targetStep === 28 || targetStep === 29) {
         setCurrentStep(28);
         setEditingFromReview(false);
         return;
@@ -971,7 +973,10 @@ export default function App() {
     }
 
     if (isForward && !editingFromReview) {
-      const matchedChapter = CHAPTERS.find((c) => c.startQ === targetStep);
+      const matchedChapter =
+        !isPhaseTwoQuestionnaire(answers) && targetStep === 26
+          ? CHAPTERS.find((chapter) => chapter.chapter === 6)
+          : CHAPTERS.find((c) => c.startQ === targetStep);
       if (matchedChapter) {
         setActiveChapterCard(matchedChapter.chapter);
         return;
@@ -1093,7 +1098,7 @@ export default function App() {
   };
 
   const handleResume = () => {
-    if (savedStepNotice >= 28) {
+    if (savedStepNotice === 28 || savedStepNotice === 29) {
       setCurrentStep(28);
     } else if (savedStepNotice >= 1) {
         setCurrentStep(
@@ -1158,7 +1163,7 @@ export default function App() {
   // - In Together mode: when "Same answer for both of us" is checked, reads/writes top-level;
   //   when unchecked, reads/writes togetherActiveTab's overlay slot.
   const getStepOverlayTargetSlot = (step: number): PartnerSlot | null => {
-    if (!splitModeEnabled || !getOverlayFieldKeyForStep(step)) return null;
+    if (!splitModeEnabled || !getOverlayFieldKeyForStep(step, answers)) return null;
     if (fillMode === "separate") return activePartner;
     if (!isSameForBothForStep(answers, step)) return togetherActiveTab;
     return null;
@@ -1225,10 +1230,10 @@ export default function App() {
   }, [splitModeEnabled, fillMode, hasLoadedStorage, currentStep, answers]);
 
   const renderPerPersonControls = (step: number) => {
-    if (!splitModeEnabled || !isPerPersonQuestion(step) || !getOverlayFieldKeyForStep(step)) {
+    if (!splitModeEnabled || !isPerPersonQuestion(step) || !getOverlayFieldKeyForStep(step, answers)) {
       return null;
     }
-    const fieldKey = getOverlayFieldKeyForStep(step)!;
+    const fieldKey = getOverlayFieldKeyForStep(step, answers)!;
 
     if (fillMode === "separate") {
       const otherSlot = getOtherPartnerSlot(activePartner);
@@ -1445,14 +1450,27 @@ export default function App() {
   }
 
   // Active chapter title for header
-  const currentChapter = CHAPTERS.find(
-    (c) => currentStep >= c.startQ && currentStep <= c.endQ
-  );
+  const currentChapter = isPhaseTwoQuestionnaire(answers) && currentStep === 26
+    ? CHAPTERS.find((chapter) => chapter.chapter === 1)
+    : isPhaseTwoQuestionnaire(answers) && currentStep === 31
+      ? CHAPTERS.find((chapter) => chapter.chapter === 3)
+      : CHAPTERS.find(
+          (c) => currentStep >= c.startQ && currentStep <= c.endQ
+        );
 
   // If chapter card active, render it
   if (activeChapterCard !== null) {
     const chapter = CHAPTERS.find((c) => c.chapter === activeChapterCard);
     if (chapter) {
+      const phaseTwoChapterRanges: Record<number, string> = {
+        1: "Questions 1–5",
+        2: "Question 6",
+        3: "Questions 7–12",
+        4: "Questions 13–16",
+        5: "Questions 17–22",
+        6: "Question 23",
+        7: "Question 24",
+      };
       return (
         <ChapterCard
           chapterNumber={
@@ -1460,7 +1478,11 @@ export default function App() {
           }
           title={chapter.title}
           subtitle={chapter.subtitle}
-          questionRange={chapter.range}
+          questionRange={
+            isPhaseTwoQuestionnaire(answers)
+              ? phaseTwoChapterRanges[chapter.chapter] || chapter.range
+              : chapter.range
+          }
           onProceed={handleChapterProceed}
           splitModeEnabled={splitModeEnabled}
           fillMode={fillMode}
@@ -1531,7 +1553,7 @@ export default function App() {
         onBegin={handleBegin}
         hasSavedProgress={savedStepNotice > 0}
         savedStep={
-          savedStepNotice >= 28
+          savedStepNotice === 28 || savedStepNotice === 29
             ? 28
             : getVisibleQuestionNumber(savedStepNotice, answers)
         }
@@ -1591,7 +1613,9 @@ export default function App() {
           });
           setSavedPhotoStatusRevision((revision) => revision + 1);
         }}
-        onBack={() => setCurrentStep(27)}
+        onBack={() =>
+          setCurrentStep(getPreviousVisibleQuestionStep(28, answers))
+        }
         onSubmitted={(result) => {
           if (!result.completionReady) return;
           const remaining =
@@ -1902,6 +1926,53 @@ export default function App() {
                   }
                 />
               </div>
+              {isPhaseTwoQuestionnaire(answers) && (
+                <div className="space-y-4 p-4 sm:p-5 bg-[#FAFAFA] border border-[#E8E8E8] rounded-2xl">
+                  <div className="space-y-1">
+                    <label htmlFor="q1-couple-address" className="block text-sm font-semibold text-[#1A1A1A]">
+                      Couple&apos;s address
+                    </label>
+                    <textarea
+                      id="q1-couple-address"
+                      value={answers.coupleAddress || ""}
+                      onChange={(event) =>
+                        setAnswers((prev) => ({ ...prev, coupleAddress: event.target.value }))
+                      }
+                      rows={2}
+                      placeholder="Address for wedding-day coordination"
+                      className="w-full px-4 py-3 text-base bg-white border border-[#E8E8E8] rounded-xl focus:outline-hidden focus:border-[#1A1A1A]"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {([
+                      ["partnerA", p1.trim() || "Partner 1"],
+                      ["partnerB", p2.trim() || "Partner 2"],
+                    ] as const).map(([slot, name]) => (
+                      <div key={slot} className="space-y-1">
+                        <label htmlFor={`q1-instagram-${slot}`} className="block text-sm font-semibold text-[#1A1A1A]">
+                          {name}&apos;s Instagram ID
+                        </label>
+                        <input
+                          id={`q1-instagram-${slot}`}
+                          type="text"
+                          value={answers.partnerInstagrams?.[slot] || ""}
+                          onChange={(event) =>
+                            setAnswers((prev) => ({
+                              ...prev,
+                              partnerInstagrams: {
+                                ...prev.partnerInstagrams,
+                                [slot]: event.target.value,
+                              },
+                            }))
+                          }
+                          placeholder="@username"
+                          className="w-full px-4 py-3 text-base bg-white border border-[#E8E8E8] rounded-xl focus:outline-hidden focus:border-[#1A1A1A]"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -2435,6 +2506,25 @@ export default function App() {
           })()}
 
 
+          {currentStep === 31 && (
+            <div className="space-y-6">
+              <QuestionHeader
+                title="Song preferences for your wedding film"
+                helper="Share songs, artists, or a mood you would like us to consider."
+              />
+              <VoiceTextarea
+                id="wedding-film-song-preferences"
+                label="Songs, artists, or mood (optional)"
+                value={answers.filmSongPreferences || ""}
+                onChange={(value) =>
+                  setAnswers((prev) => ({ ...prev, filmSongPreferences: value }))
+                }
+                placeholder="Add a song or artist, or describe the mood you have in mind."
+                rows={4}
+              />
+            </div>
+          )}
+
           {/* QUESTION 12 */}
           {currentStep === 12 && (
             <div className="space-y-6">
@@ -2547,6 +2637,17 @@ export default function App() {
                 )}
               </div>
 
+              <VideoLinksEditor
+                idPrefix="q12-references"
+                links={answers.q12_references.videoLinks || []}
+                onChange={(videoLinks) =>
+                  setAnswers((prev) => ({
+                    ...prev,
+                    q12_references: { ...prev.q12_references, videoLinks },
+                  }))
+                }
+              />
+
               {/* Way B: Add Images */}
               <div className="p-4 sm:p-5 bg-[#FAFAFA] border border-[#E8E8E8] rounded-2xl space-y-2">
                 <label className="block text-sm font-semibold text-[#1A1A1A]">
@@ -2648,6 +2749,23 @@ export default function App() {
                     }))
                   }
                 />
+                {isPhaseTwoQuestionnaire(answers) && (
+                  <WardrobeEventQuestion
+                    events={answers.wardrobeEvents}
+                    wardrobe={answers.wardrobe}
+                    partner1={p1}
+                    partner2={p2}
+                    splitModeEnabled={splitModeEnabled}
+                    fillMode={fillMode}
+                    activePartner={activePartner}
+                    onEventsChange={(wardrobeEvents) =>
+                      setAnswers((prev) => ({ ...prev, wardrobeEvents }))
+                    }
+                    onWardrobeChange={(wardrobe) =>
+                      setAnswers((prev) => ({ ...prev, wardrobe }))
+                    }
+                  />
+                )}
               </React.Suspense>
             </div>
           )}
@@ -2843,6 +2961,14 @@ export default function App() {
                   required
                 />
                 {renderPerPersonControls(16)}
+                {isPhaseTwoQuestionnaire(answers) && (
+                  <p className="text-xs font-medium text-[#8C7043]">
+                    Choose up to {MOMENTS_MAX_SELECTIONS}
+                    {q16Val.selected?.length
+                      ? ` · ${q16Val.selected.length} selected`
+                      : ""}
+                  </p>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {[
                     "Getting ready",
@@ -2857,18 +2983,29 @@ export default function App() {
                     "Send-off",
                   ].map((moment) => {
                     const isSelected = (q16Val.selected || []).includes(moment);
+                    const atLimit =
+                      isPhaseTwoQuestionnaire(answers) &&
+                      !isSelected &&
+                      (q16Val.selected || []).length >= MOMENTS_MAX_SELECTIONS;
                     return (
                       <OptionCard
                         key={moment}
                         label={moment}
                         isSelected={isSelected}
                         isMultiSelect={true}
+                        disabled={atLimit}
                         onSelect={() => {
                           writeOverlayField(16, "q14_moments", (prevM) => {
                             const current = prevM?.selected || [];
-                            const updated = current.includes(moment)
-                              ? current.filter((x) => x !== moment)
-                              : [...current, moment];
+                            const updated = isPhaseTwoQuestionnaire(answers)
+                              ? toggleMultiSelectWithMax(
+                                  current,
+                                  moment,
+                                  MOMENTS_MAX_SELECTIONS
+                                )
+                              : current.includes(moment)
+                                ? current.filter((x) => x !== moment)
+                                : [...current, moment];
                             return { selected: updated, other: prevM?.other ?? "" };
                           });
                         }}
@@ -2897,6 +3034,29 @@ export default function App() {
 
           {/* QUESTION 17 (previously Q15) */}
           {currentStep === 17 && (() => {
+            if (isPhaseTwoQuestionnaire(answers)) {
+              const avoidShooting =
+                readOverlayField(17, "q15_avoidShooting") || "";
+              return (
+                <div className="space-y-6">
+                  <QuestionHeader
+                    title="Is there anything you definitely want us to avoid shooting?"
+                    helper="Share anything you would prefer not to be photographed or filmed."
+                  />
+                  {renderPerPersonControls(17)}
+                  <VoiceTextarea
+                    id="q17-avoid-shooting"
+                    label="Please avoid shooting"
+                    value={avoidShooting}
+                    onChange={(value) =>
+                      writeOverlayField(17, "q15_avoidShooting", () => value)
+                    }
+                    placeholder="Describe any moments, situations, or details you would like us to avoid."
+                    rows={4}
+                  />
+                </div>
+              );
+            }
             const q17Val = readOverlayField(17, "q15_captureAvoid") || {
               definitelyCapture: "",
               pleaseAvoid: "",
@@ -3506,6 +3666,21 @@ export default function App() {
               </div>
             );
           })()}
+          {currentStep === 30 && isPhaseTwoQuestionnaire(answers) && (
+            <div className="space-y-6">
+              <QuestionHeader
+                title="Vendor form"
+                helper="Add details for your wedding vendors. The wedding decorator is required."
+                required
+              />
+              <VendorFormQuestion
+                value={answers.vendorForm}
+                onChange={(vendorForm) =>
+                  setAnswers((prev) => ({ ...prev, vendorForm }))
+                }
+              />
+            </div>
+          )}
         </div>
 
         {/* Bottom Actions Bar (Continue & Skip) */}
@@ -3544,7 +3719,8 @@ export default function App() {
                       ? `Continue (${step11Count}/${Q11_REQUIRED_SELECTIONS} selected)`
                       : currentStep === 15
                       ? `Continue (${step15Count}/${Q15_MAX_SELECTIONS} selected)`
-                      : currentStep === 27
+                      : currentStep === 30 ||
+                        (currentStep === 27 && !isPhaseTwoQuestionnaire(answers))
                       ? "Review your answers"
                       : "Continue"}
                   </span>

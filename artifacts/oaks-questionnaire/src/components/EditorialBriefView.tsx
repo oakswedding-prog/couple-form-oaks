@@ -23,6 +23,10 @@ import {
   synthesizeEditorialBrief,
 } from "../utils/editorialBriefGenerator.ts";
 import { exportEditorialBriefPdf } from "../utils/exportBrief.ts";
+import {
+  getVisibleQuestionCount,
+  isPhaseTwoQuestionnaire,
+} from "../config/questionnaireContent.ts";
 
 interface EditorialBriefViewProps {
   brief?: string;
@@ -43,7 +47,7 @@ export const EditorialBriefView: React.FC<EditorialBriefViewProps> = ({
   onSaveBrief,
   readOnly = false,
 }) => {
-  const needsUpgrade = isOutdatedEditorialBrief(initialBrief);
+  const needsUpgrade = isOutdatedEditorialBrief(initialBrief, answers);
 
   const [briefText, setBriefText] = useState<string>(
     needsUpgrade ? synthesizeEditorialBrief(answers) : (initialBrief as string)
@@ -169,8 +173,8 @@ export const EditorialBriefView: React.FC<EditorialBriefViewProps> = ({
             The Couple Story &amp; Wedding Brief
           </h2>
           <p className="text-xs sm:text-sm text-[#7A756D]">
-            All 27 questionnaire answers summarised for {coupleNames}
-            {weddingDate ? ` · ${weddingDate}` : ""} (Quick team reference · 6 chapters)
+            All {getVisibleQuestionCount(answers)} questionnaire answers summarised for {coupleNames}
+            {weddingDate ? ` · ${weddingDate}` : ""} (Quick team reference · {isPhaseTwoQuestionnaire(answers) ? 7 : 6} chapters)
           </p>
         </div>
 

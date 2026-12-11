@@ -30,8 +30,23 @@ export interface WardrobeSideData {
   notes: string;
   links: string[];
   photos: string[];
+  videoLinks?: string[];
   /** Optional event name for each photo, stored at the matching photos index. */
   photoEvents?: string[];
+}
+
+export interface WardrobeEventPartnerDetails {
+  designerName?: string;
+  designerInstagramUrl?: string;
+  storeName?: string;
+  storeInstagramUrl?: string;
+}
+
+export interface WardrobeEventDetails {
+  id: string;
+  name: string;
+  partnerA?: WardrobeEventPartnerDetails;
+  partnerB?: WardrobeEventPartnerDetails;
 }
 
 export interface DecorEventBoard {
@@ -39,6 +54,7 @@ export interface DecorEventBoard {
   name: string;
   isLocked?: boolean;
   links: string[];
+  videoLinks?: string[];
   images: string[];
   notes: string;
   /** Set when this board is one side of an event that was split "Separate for each side". */
@@ -59,6 +75,7 @@ export interface PartnerSpecificAnswers {
   q13_tone?: { selected: string[]; other: string };
   q14_moments?: { selected: string[]; other: string };
   q15_captureAvoid?: { definitelyCapture: string; pleaseAvoid: string };
+  q15_avoidShooting?: string;
   q16_nonNegotiables?: string;
   q17_emotional?: string;
   q18_cameraVersatility?: string;
@@ -85,6 +102,7 @@ export interface DecorEventMapEntry {
   splitSide?: PartnerSlot;
   notes: string;
   linksById: Record<string, string>;
+  videoLinksById?: Record<string, string>;
   imagesById: Record<string, string>;
   deleted?: boolean;
   updatedAt?: string;
@@ -116,6 +134,25 @@ export interface AdminMetaRecord {
   updatedByEmail?: string;
 }
 
+export type VendorKey =
+  | "weddingDecorator"
+  | "weddingPlanner"
+  | "makeupArtist"
+  | "dj"
+  | "florist"
+  | "draper"
+  | "hairStylist"
+  | "socialMediaTeam"
+  | "caterers"
+  | "band";
+
+export interface VendorFormEntry {
+  businessName?: string;
+  instagramUrl?: string;
+  contactNumber?: string;
+  notApplicable?: boolean;
+}
+
 export interface QuestionnaireAnswers {
   partner1: string;
   partner2: string;
@@ -127,6 +164,8 @@ export interface QuestionnaireAnswers {
   phone?: string;
   email?: string;
   couplePhotoUrl?: string;
+  coupleAddress?: string;
+  partnerInstagrams?: { partnerA?: string; partnerB?: string };
   q1_calls: { aCallsB: string; bCallsA: string };
   q2_workPassion: { partnerA: string; partnerB: string };
   q3_firstMeet: string;
@@ -147,6 +186,7 @@ export interface QuestionnaireAnswers {
   q12_references: {
 
     links: string[];
+    videoLinks?: string[];
     images: string[];
     notes: string;
   };
@@ -154,6 +194,7 @@ export interface QuestionnaireAnswers {
     bride: WardrobeSideData;
     groom: WardrobeSideData;
   };
+  wardrobeEvents?: WardrobeEventDetails[];
   weddingOutfits?: {
     links: string[];
     images: string[];
@@ -169,6 +210,9 @@ export interface QuestionnaireAnswers {
   q13_tone: { selected: string[]; other: string };
   q14_moments: { selected: string[]; other: string };
   q15_captureAvoid: { definitelyCapture: string; pleaseAvoid: string };
+  q15_avoidShooting?: string;
+  filmSongPreferences?: string;
+  vendorForm?: Partial<Record<VendorKey, VendorFormEntry>>;
   q16_nonNegotiables: string;
   q17_emotional: string;
   q18_cameraVersatility: string;

@@ -29,6 +29,7 @@ export function createDefaultDecorEvents(): DecorEventBoard[] {
       name: "Wedding",
       isLocked: true,
       links: [],
+      videoLinks: [],
       images: [],
       notes: "",
     },
@@ -37,6 +38,7 @@ export function createDefaultDecorEvents(): DecorEventBoard[] {
       name: "Sangeet",
       isLocked: false,
       links: [],
+      videoLinks: [],
       images: [],
       notes: "",
     },
@@ -44,11 +46,15 @@ export function createDefaultDecorEvents(): DecorEventBoard[] {
 }
 
 export function hasDecorEventContent(
-  event: Pick<DecorEventBoard, "links" | "images" | "notes"> | undefined | null
+  event:
+    | Pick<DecorEventBoard, "links" | "videoLinks" | "images" | "notes">
+    | undefined
+    | null
 ): boolean {
   if (!event) return false;
   return (
     event.links.length > 0 ||
+    Boolean(event.videoLinks?.length) ||
     event.images.length > 0 ||
     event.notes.trim().length > 0
   );
@@ -115,6 +121,11 @@ export function sanitizeDecorEvent(
           (l): l is string => typeof l === "string" && l.trim().length > 0
         )
       : [],
+    videoLinks: Array.isArray(obj.videoLinks)
+      ? obj.videoLinks.filter(
+          (l): l is string => typeof l === "string" && l.trim().length > 0
+        )
+      : [],
     images: Array.isArray(obj.images)
       ? obj.images.filter(
           (img): img is string =>
@@ -153,6 +164,7 @@ export function sanitizeDecorEvents(
           name: "Wedding",
           isLocked: true,
           links: [],
+          videoLinks: [],
           images: [],
           notes: "",
         });
@@ -221,6 +233,7 @@ export function addDecorEventToList(
     name: cleanName,
     isLocked: false,
     links: [],
+      videoLinks: [],
     images: [],
     notes: "",
   };
@@ -375,6 +388,7 @@ export function splitDecorEventBySide(
       name: `${slot === "partnerA" ? nameA : nameB}'s ${target.name}`,
       isLocked: false,
       links: keeps ? [...target.links] : [],
+      videoLinks: keeps ? [...(target.videoLinks || [])] : [],
       images: keeps ? [...target.images] : [],
       notes: keeps ? target.notes : "",
       splitGroupId: groupId,
@@ -401,6 +415,7 @@ export function mergeSplitDecorEvent(
     name: baseName,
     isLocked: false,
     links: uniq(halves.flatMap((h) => h.links)),
+    videoLinks: uniq(halves.flatMap((h) => h.videoLinks || [])),
     images: uniq(halves.flatMap((h) => h.images)),
     notes: halves.map((h) => h.notes.trim()).filter(Boolean).join("\n\n"),
   };

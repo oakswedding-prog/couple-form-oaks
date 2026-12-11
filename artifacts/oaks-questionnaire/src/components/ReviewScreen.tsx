@@ -31,6 +31,7 @@ import { STUDIO_NAME, ACCENT_COLOR, STORAGE_KEY } from "../constants.ts";
 import {
   getVisibleQuestionNumber,
   isLegacyQuestionnaire,
+  isPhaseTwoQuestionnaire,
 } from "../config/questionnaireContent.ts";
 import {
   createSubmission,
@@ -52,6 +53,7 @@ import {
   getRoleAwareWardrobe,
 } from "../utils/partnerRoles.ts";
 import { getGroupedDecorEvents } from "../utils/decorEvents.ts";
+import { getWardrobePhotoEvents } from "../utils/wardrobe.ts";
 import {
   countAllPhotosInAnswers,
   getPhotoPreviewSrc,
@@ -206,7 +208,7 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
     fallback: React.ReactNode
   ): React.ReactNode => {
     if (!splitModeEnabled) return fallback;
-    const fieldKey = getOverlayFieldKeyForStep(step);
+    const fieldKey = getOverlayFieldKeyForStep(step, answers);
     if (!fieldKey) return fallback;
     const display = getLabelledOverlayDisplay(answers, fieldKey);
     if (isSeparateMode) {
@@ -648,22 +650,51 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
             photoProblemCount={photoSendGateActive ? photoSummary.stepIssueCounts[1] || 0 : 0}
             question="Couple photo"
             answer={
-              answers.couplePhotoUrl ? (
-                <div className="flex items-center gap-2.5">
-                  <ReviewAvatar
-                    src={answers.couplePhotoUrl}
-                    alt={`${p1} & ${p2}`}
-                    sizeClass="w-12 h-12 rounded-lg"
-                  />
-                  <span className="text-sm text-[#B08D57] font-medium">
-                    ✓ Couple photo attached
-                  </span>
-                </div>
-              ) : (
-                <span className="text-[#7A756D]">No photo added</span>
-              )
+              <div className="space-y-2">
+                {answers.couplePhotoUrl ? (
+                  <div className="flex items-center gap-2.5">
+                    <ReviewAvatar
+                      src={answers.couplePhotoUrl}
+                      alt={`${p1} & ${p2}`}
+                      sizeClass="w-12 h-12 rounded-lg"
+                    />
+                    <span className="text-sm text-[#B08D57] font-medium">
+                      ✓ Couple photo attached
+                    </span>
+                  </div>
+                ) : (
+                  <span className="text-[#7A756D]">No photo added</span>
+                )}
+                {isPhaseTwoQuestionnaire(answers) && (
+                  <>
+                    {answers.coupleAddress?.trim() && (
+                      <p className="text-sm text-[#5F5F5F]">
+                        Address: {answers.coupleAddress}
+                      </p>
+                    )}
+                    {answers.partnerInstagrams?.partnerA?.trim() && (
+                      <p className="text-sm text-[#5F5F5F]">
+                        {p1}&apos;s Instagram: {answers.partnerInstagrams.partnerA}
+                      </p>
+                    )}
+                    {answers.partnerInstagrams?.partnerB?.trim() && (
+                      <p className="text-sm text-[#5F5F5F]">
+                        {p2}&apos;s Instagram: {answers.partnerInstagrams.partnerB}
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
             }
             onEdit={() => onEditQuestion(1)}
+          />
+        )}
+        {isPhaseTwoQuestionnaire(answers) && (
+          <ReviewItem
+            num={getVisibleQuestionNumber(26, answers)}
+            question="Last but not least, we'd love to hear your story. How did your journey begin, and what would you love us to know about the two of you?"
+            answer={answers.loveStoryNarrative || "Skipped"}
+            onEdit={() => onEditQuestion(26)}
           />
         )}
         <ReviewItem
@@ -897,6 +928,15 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
           onEdit={() => onEditQuestion(11)}
         />
 
+        {isPhaseTwoQuestionnaire(answers) && (
+          <ReviewItem
+            num={getVisibleQuestionNumber(31, answers)}
+            question="Song preferences for your wedding film"
+            answer={answers.filmSongPreferences?.trim() || "Not added"}
+            onEdit={() => onEditQuestion(31)}
+          />
+        )}
+
         <ReviewItem
           num={getVisibleQuestionNumber(12, answers)}
           photoProblemCount={photoSendGateActive ? photoSummary.stepIssueCounts[12] || 0 : 0}
@@ -908,6 +948,12 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
                   Links: {answers.q12_references.links.join(", ")}
                 </div>
               )}
+              {isPhaseTwoQuestionnaire(answers) &&
+                (answers.q12_references.videoLinks || []).length > 0 && (
+                  <div className="text-sm text-[#1A1A1A] mb-1 break-all">
+                    Video links: {(answers.q12_references.videoLinks || []).join(", ")}
+                  </div>
+                )}
               {answers.q12_references.images?.length > 0 && (
                 <div className="space-y-1.5 mb-1.5">
                   <div className="text-sm text-[#B08D57] font-medium">
@@ -930,6 +976,8 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
                 </div>
               )}
               {!answers.q12_references.links?.length &&
+                (!isPhaseTwoQuestionnaire(answers) ||
+                  !answers.q12_references.videoLinks?.length) &&
                 !answers.q12_references.images?.length &&
                 (!legacyQuestionnaire || !answers.q12_references.notes) && <span>Skipped</span>}
             </div>
@@ -945,7 +993,8 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
             const hasAny =
               groupedWardrobe.hasBrideContent ||
               groupedWardrobe.hasGroomContent ||
-              Boolean(groupedWardrobe.legacyShared);
+              Boolean(groupedWardrobe.legacyShared) ||
+              Boolean(isPhaseTwoQuestionnaire(answers) && answers.wardrobeEvents?.length);
 
             if (!hasAny) {
               return <span>Skipped</span>;
@@ -958,6 +1007,7 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
               const hasSide =
                 Boolean(side.notes.trim()) ||
                 side.links.length > 0 ||
+                Boolean(side.videoLinks?.length) ||
                 side.photos.length > 0;
               if (!hasSide) {
                 return (
@@ -984,6 +1034,11 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
                       Links: {side.links.join(", ")}
                     </div>
                   )}
+                  {isPhaseTwoQuestionnaire(answers) && Boolean(side.videoLinks?.length) && (
+                    <div className="text-xs text-[#1A1A1A] break-all">
+                      Video links: {side.videoLinks?.join(", ")}
+                    </div>
+                  )}
                   {side.photos.length > 0 && (
                     <div className="space-y-1.5 pt-0.5">
                       <div className="text-xs text-[#B08D57] font-medium">
@@ -1005,14 +1060,60 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
               );
             };
 
-            if (groupedWardrobe.legacyShared) {
-              return renderSide("Outfit Details", groupedWardrobe.legacyShared);
-            }
-
             return (
               <div className="space-y-2.5">
-                {renderSide(`${groupedWardrobe.brideRoleLabel}'s wardrobe`, groupedWardrobe.bride)}
-                {renderSide(`${groupedWardrobe.groomRoleLabel}'s wardrobe`, groupedWardrobe.groom)}
+                {groupedWardrobe.legacyShared
+                  ? renderSide("Outfit Details", groupedWardrobe.legacyShared)
+                  : (
+                    <>
+                      {renderSide(`${groupedWardrobe.brideRoleLabel}'s wardrobe`, groupedWardrobe.bride)}
+                      {renderSide(`${groupedWardrobe.groomRoleLabel}'s wardrobe`, groupedWardrobe.groom)}
+                    </>
+                  )}
+                {isPhaseTwoQuestionnaire(answers) &&
+                  Boolean(answers.wardrobeEvents?.length) && (
+                    <div className="space-y-2">
+                      <p className="text-xs font-semibold text-[#8C7043]">Wardrobe by event</p>
+                      {answers.wardrobeEvents!.map((event) => {
+                        const brideDetails = event.partnerA || {};
+                        const groomDetails = event.partnerB || {};
+                        const brideEventPhotoCount = groupedWardrobe.bride.photos.filter(
+                          (_, index) =>
+                            getWardrobePhotoEvents(groupedWardrobe.bride)[index]
+                              .trim().toLocaleLowerCase() === event.name.trim().toLocaleLowerCase()
+                        ).length;
+                        const groomEventPhotoCount = groupedWardrobe.groom.photos.filter(
+                          (_, index) =>
+                            getWardrobePhotoEvents(groupedWardrobe.groom)[index]
+                              .trim().toLocaleLowerCase() === event.name.trim().toLocaleLowerCase()
+                        ).length;
+                        const detailsFor = (name: string, details: typeof brideDetails, photoCount: number) => {
+                          const lines = [
+                            details.designerName ? `Designer: ${details.designerName}` : "",
+                            details.designerInstagramUrl ? `Designer Instagram: ${details.designerInstagramUrl}` : "",
+                            details.storeName ? `Store: ${details.storeName}` : "",
+                            details.storeInstagramUrl ? `Store Instagram: ${details.storeInstagramUrl}` : "",
+                            photoCount ? `Outfit photos: ${photoCount}` : "",
+                          ].filter(Boolean);
+                          return lines.length ? `${name}: ${lines.join(" · ")}` : "";
+                        };
+                        const eventLines = [
+                          detailsFor(p1, brideDetails, brideEventPhotoCount),
+                          detailsFor(p2, groomDetails, groomEventPhotoCount),
+                        ].filter(Boolean);
+                        return (
+                          <div key={event.id} className="p-3 rounded-xl border border-[#E8E8E8] bg-[#FAF8F5] space-y-1">
+                            <p className="text-xs font-semibold text-[#1A1A1A]">{event.name}</p>
+                            {eventLines.length ? (
+                              eventLines.map((line) => <p key={line} className="text-xs text-[#5F5F5F] break-all">{line}</p>)
+                            ) : (
+                              <p className="text-xs text-[#7A756D]">No event details added.</p>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
               </div>
             );
           })()}
@@ -1042,6 +1143,12 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
                         Links: {ev.links.join(", ")}
                       </div>
                     )}
+                    {isPhaseTwoQuestionnaire(answers) &&
+                      Boolean(ev.videoLinks?.length) && (
+                        <div className="text-sm text-[#1A1A1A] break-all">
+                          Video links: {ev.videoLinks?.join(", ")}
+                        </div>
+                      )}
                     {ev.images.length > 0 && (
                       <div className="space-y-1.5 pt-0.5">
                         <div className="text-xs text-[#B08D57] font-medium">
@@ -1119,10 +1226,14 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
         />
         <ReviewItem
           num={getVisibleQuestionNumber(17, answers)}
-          question="Is there anything you definitely want us to capture or avoid?"
+          question={isPhaseTwoQuestionnaire(answers)
+            ? "Is there anything you definitely want us to avoid shooting?"
+            : "Is there anything you definitely want us to capture or avoid?"}
           answer={renderOverlayAnswer(
             17,
-            `Definitely capture: ${answers.q15_captureAvoid.definitelyCapture || "—"}\nPlease avoid: ${answers.q15_captureAvoid.pleaseAvoid || "—"}`
+            isPhaseTwoQuestionnaire(answers)
+              ? answers.q15_avoidShooting || "Skipped"
+              : `Definitely capture: ${answers.q15_captureAvoid.definitelyCapture || "—"}\nPlease avoid: ${answers.q15_captureAvoid.pleaseAvoid || "—"}`
           )}
           onEdit={() => onEditQuestion(17)}
         />
@@ -1221,12 +1332,14 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
       {/* One Last Thing */}
       <section className="mt-10 space-y-4">
         <ChapterHeader title="One Last Thing" />
-        <ReviewItem
-          num={getVisibleQuestionNumber(26, answers)}
-          question="Last but not least, we'd love to hear your story. How did your journey begin, and what would you love us to know about the two of you?"
-          answer={answers.loveStoryNarrative || "Skipped"}
-          onEdit={() => onEditQuestion(26)}
-        />
+        {!isPhaseTwoQuestionnaire(answers) && (
+          <ReviewItem
+            num={getVisibleQuestionNumber(26, answers)}
+            question="Last but not least, we'd love to hear your story. How did your journey begin, and what would you love us to know about the two of you?"
+            answer={answers.loveStoryNarrative || "Skipped"}
+            onEdit={() => onEditQuestion(26)}
+          />
+        )}
         <ReviewItem
           num={getVisibleQuestionNumber(27, answers)}
           photoProblemCount={photoSendGateActive ? photoSummary.stepIssueCounts[27] || 0 : 0}
@@ -1291,6 +1404,47 @@ export const ReviewScreen: React.FC<ReviewScreenProps> = ({
           })()}
           onEdit={() => onEditQuestion(27)}
         />
+        {isPhaseTwoQuestionnaire(answers) && (
+          <>
+            <ChapterHeader title="Chapter 7: Vendor Form" />
+            <ReviewItem
+              num={getVisibleQuestionNumber(30, answers)}
+              question="Wedding vendors"
+              answer={
+                <div className="space-y-2">
+                  {([
+                    ["weddingDecorator", "Wedding decorator"],
+                    ["weddingPlanner", "Wedding planner"],
+                    ["makeupArtist", "Makeup artist"],
+                    ["dj", "DJ"],
+                    ["florist", "Florist"],
+                    ["draper", "Draper"],
+                    ["hairStylist", "Hair stylist"],
+                    ["socialMediaTeam", "Social media team"],
+                    ["caterers", "Caterers"],
+                    ["band", "Band"],
+                  ] as const).map(([key, label]) => {
+                    const vendor = answers.vendorForm?.[key];
+                    const details = vendor?.notApplicable
+                      ? "Not hired yet / Not applicable"
+                      : [
+                          vendor?.businessName?.trim(),
+                          vendor?.instagramUrl?.trim(),
+                          vendor?.contactNumber?.trim(),
+                        ].filter(Boolean).join(" · ") || "Not provided";
+                    return (
+                      <p key={key} className="text-sm">
+                        <span className="font-semibold text-[#1A1A1A]">{label}:</span>{" "}
+                        <span className="text-[#5F5F5F] break-all">{details}</span>
+                      </p>
+                    );
+                  })}
+                </div>
+              }
+              onEdit={() => onEditQuestion(30)}
+            />
+          </>
+        )}
       </section>
 
       {/* Missing mandatory questions banner */}

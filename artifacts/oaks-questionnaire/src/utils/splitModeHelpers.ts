@@ -22,8 +22,10 @@ import {
 } from "../config/splitMode.ts";
 import {
   CURRENT_QUESTIONNAIRE_VERSION,
+  getQuestionSteps,
   getVisibleQuestionCount,
   isLegacyQuestionnaire,
+  isPhaseTwoQuestionnaire,
 } from "../config/questionnaireContent.ts";
 import {
   Q11_MAX_SELECTIONS,
@@ -106,7 +108,7 @@ export function setSameForBothForStep(
 
   if (!sameForBoth) {
     // Seed both partners from the existing canonical answer if not already filled
-    const key = getOverlayFieldKeyForStep(step);
+    const key = getOverlayFieldKeyForStep(step, answers);
     if (key) {
       const canonical = cloneValue((answers as any)[key]);
       const existingA = prevMap.partnerA?.[key];
@@ -144,7 +146,7 @@ const STEP_TO_OVERLAY_KEY: Record<number, OverlayFieldKey> = {
   11: "q11_filmFeel",
   15: "q13_tone",
   16: "q14_moments",
-  17: "q15_captureAvoid",
+  17: "q15_avoidShooting",
   18: "q16_nonNegotiables",
   19: "q17_emotional",
   20: "q18_cameraVersatility",
@@ -155,8 +157,19 @@ const STEP_TO_OVERLAY_KEY: Record<number, OverlayFieldKey> = {
   27: "q23_oneLastThing",
 };
 
-export function getOverlayFieldKeyForStep(step: number): OverlayFieldKey | null {
+export function getOverlayFieldKeyForStep(
+  step: number,
+  answers?: QuestionnaireAnswers
+): OverlayFieldKey | null {
+  if (step === 17 && answers && !isPhaseTwoQuestionnaire(answers)) {
+    return "q15_captureAvoid";
+  }
   return STEP_TO_OVERLAY_KEY[step] ?? null;
+}
+
+function getOverlayStepEntry(key: OverlayFieldKey) {
+  return QUESTION_CONFIG.find((question) => question.key === key) ||
+    (key === "q15_captureAvoid" ? { number: 17 } : undefined);
 }
 
 function cloneValue<T>(val: T): T {
@@ -198,7 +211,7 @@ export function getPartnerOverlayValue<K extends OverlayFieldKey>(
   if (fromSlot !== undefined) {
     return fromSlot as NonNullable<PartnerSpecificAnswers[K]>;
   }
-  const stepEntry = QUESTION_CONFIG.find((q) => q.key === key);
+  const stepEntry = getOverlayStepEntry(key);
   if (stepEntry && isSameForBothForStep(answers, stepEntry.number)) {
     const canonical = (answers as any)[key];
     if (canonical !== undefined) return canonical;
@@ -220,7 +233,7 @@ export function hasSplitOverlayAnswers<K extends OverlayFieldKey>(
   const hasB = !isOverlayValueEmpty(key, pb);
   if (!hasA && !hasB) return false;
 
-  const stepEntry = QUESTION_CONFIG.find((q) => q.key === key);
+  const stepEntry = getOverlayStepEntry(key);
   if (
     stepEntry &&
     getEffectiveFillMode(answers) === "together" &&
@@ -360,7 +373,7 @@ export function validateQuestionStepForContext(
 
   // Together mode with "Same answer for both of us" (default) uses exact legacy validation
   if (mode === "together") {
-    const overlayKey = getOverlayFieldKeyForStep(step);
+    const overlayKey = getOverlayFieldKeyForStep(step, answers);
     if (!overlayKey || isSameForBothForStep(answers, step)) {
       return validateQuestionStep(step, answers);
     }
@@ -567,7 +580,8 @@ export function getMissingMandatoryQuestionsForPartner(
 ): number[] {
   return QUESTION_CONFIG.filter(
     (q) =>
-      q.mandatory &&
+      getQuestionSteps(answers).includes(q.number) &&
+      isQuestionMandatory(q.number, answers) &&
       !validateQuestionStepForContext(q.number, answers, "separate", slot).isComplete
   ).map((q) => q.number);
 }
@@ -641,8 +655,8 @@ export function isQuestionAnsweredForPartner(
   slot: PartnerSlot
 ): boolean {
   const cfg = QUESTION_CONFIG.find((q) => q.number === step);
-  if (!cfg) return false;
-  if (cfg.mandatory) {
+  if (!cfg || !getQuestionSteps(answers).includes(step)) return false;
+  if (isQuestionMandatory(step, answers)) {
     return validateQuestionStepForContext(step, answers, "separate", slot).isComplete;
   }
 
@@ -658,7 +672,14 @@ export function isQuestionAnsweredForPartner(
     case 9:
       return answers.q9_proposal?.choice === "na" || Boolean(answers.q9_proposal?.story?.trim());
     case 17:
-      return !isOverlayValueEmpty("q15_captureAvoid", getPartnerOverlayValue(answers, slot, "q15_captureAvoid"));
+      {
+        const key = getOverlayFieldKeyForStep(17, answers);
+        return key
+          ? !isOverlayValueEmpty(key, getPartnerOverlayValue(answers, slot, key))
+          : false;
+      }
+    case 31:
+      return Boolean(answers.filmSongPreferences?.trim());
     case 19:
       return !isOverlayValueEmpty("q17_emotional", getPartnerOverlayValue(answers, slot, "q17_emotional"));
     case 23:
@@ -677,7 +698,7 @@ export function getPartnerAnsweredCount(
   slot: PartnerSlot
 ): number {
   let count = 0;
-  for (const { number: step } of QUESTION_CONFIG) {
+  for (const step of getQuestionSteps(answers)) {
     if (isQuestionAnsweredForPartner(step, answers, slot)) {
       count++;
     }
@@ -693,7 +714,7 @@ export function getFirstUnansweredStepForPartner(
   answers: QuestionnaireAnswers,
   slot: PartnerSlot
 ): number {
-  for (const { number: step } of QUESTION_CONFIG) {
+  for (const step of getQuestionSteps(answers)) {
     if (!isQuestionAnsweredForPartner(step, answers, slot)) {
       return step;
     }
@@ -749,6 +770,11 @@ export function decorEventsToMap(
       const clean = l.trim();
       if (clean) linksById[stableItemId("lnk", clean)] = clean;
     });
+    const videoLinksById: Record<string, string> = {};
+    (ev.videoLinks || []).forEach((l: string) => {
+      const clean = l.trim();
+      if (clean) videoLinksById[stableItemId("vid", clean)] = clean;
+    });
     const imagesById: Record<string, string> = {};
     (ev.images || []).forEach((img: string) => {
       const clean = img.trim();
@@ -763,6 +789,7 @@ export function decorEventsToMap(
       ...(ev.splitSide ? { splitSide: ev.splitSide } : {}),
       notes: ev.notes || "",
       linksById,
+      videoLinksById,
       imagesById,
     };
   });
@@ -784,6 +811,7 @@ export function decorMapToEvents(
       ...(entry.splitSide ? { splitSide: entry.splitSide } : {}),
       notes: entry.notes || "",
       links: Array.from(new Set(Object.values(entry.linksById || {}).filter(Boolean))),
+      videoLinks: Array.from(new Set(Object.values(entry.videoLinksById || {}).filter(Boolean))),
       images: Array.from(new Set(Object.values(entry.imagesById || {}).filter(Boolean))),
     }));
 }
@@ -823,6 +851,7 @@ export function mergeDecorEventMaps(
         deleted: bIsNewer ? Boolean(b.deleted) : Boolean(a.deleted),
         notes: bIsNewer ? b.notes : a.notes,
         linksById: { ...(a.linksById || {}), ...(b.linksById || {}) },
+        videoLinksById: { ...(a.videoLinksById || {}), ...(b.videoLinksById || {}) },
         imagesById: { ...(a.imagesById || {}), ...(b.imagesById || {}) },
         updatedAt: bIsNewer ? b.updatedAt : a.updatedAt,
         updatedBy: bIsNewer ? b.updatedBy : a.updatedBy,
@@ -1047,8 +1076,20 @@ export function getCombinedCrewPriorities(answers: QuestionnaireAnswers): {
   const nonNegotiableEntries: string[] = [];
   const partnerDifferences: string[] = [];
 
-  // Q17 Capture / Avoid
-  if (hasSplitOverlayAnswers(answers, "q15_captureAvoid")) {
+  // Q17 changed to avoid-only in Phase 2; keep legacy capture/avoid answers separate.
+  if (isPhaseTwoQuestionnaire(answers)) {
+    const display = getLabelledOverlayDisplay(answers, "q15_avoidShooting");
+    if (display.isSplit) {
+      if (display.partnerAValue?.trim()) {
+        pleaseAvoidEntries.push(`${p1}: ${display.partnerAValue.trim()}`);
+      }
+      if (display.partnerBValue?.trim()) {
+        pleaseAvoidEntries.push(`${p2}: ${display.partnerBValue.trim()}`);
+      }
+    } else if (answers.q15_avoidShooting?.trim()) {
+      pleaseAvoidEntries.push(answers.q15_avoidShooting.trim());
+    }
+  } else if (hasSplitOverlayAnswers(answers, "q15_captureAvoid")) {
     const a = answers.partnerAnswers?.partnerA?.q15_captureAvoid;
     const b = answers.partnerAnswers?.partnerB?.q15_captureAvoid;
     if (a?.definitelyCapture?.trim()) mustCaptureEntries.push(`${p1}: ${a.definitelyCapture.trim()}`);

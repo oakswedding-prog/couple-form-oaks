@@ -12,6 +12,7 @@ import {
   getVisibleQuestionNumber,
   getVisibleQuestionCount,
   isLegacyQuestionnaire,
+  isPhaseTwoQuestionnaire,
 } from "../config/questionnaireContent.ts";
 import {
   getLabelledOverlayDisplay,
@@ -269,12 +270,13 @@ function formatPartnerPairSummary(
 }
 
 function summarizeMediaAndNotes(
-  media: { links?: string[]; images?: string[]; notes?: string } | undefined,
+  media: { links?: string[]; videoLinks?: string[]; images?: string[]; notes?: string } | undefined,
   labelPrefix: string
 ): string[] {
   if (!media) return [];
   const bullets: string[] = [];
   const links = (media.links || []).map((l) => l.trim()).filter(Boolean);
+  const videoLinks = (media.videoLinks || []).map((l) => l.trim()).filter(Boolean);
   const images = (media.images || []).filter(Boolean);
   const notePts = summarizeToPoints(media.notes, { maxBullets: 3, maxWordsPerBullet: 22 });
 
@@ -290,6 +292,9 @@ function summarizeMediaAndNotes(
       }
     });
     bullets.push(`${labelPrefix} links (${links.length}): ${domains.slice(0, 3).join(", ")}${links.length > 3 ? ` +${links.length - 3} more` : ""}`);
+  }
+  if (videoLinks.length > 0) {
+    bullets.push(`Video links (${videoLinks.length}): ${videoLinks.slice(0, 3).join(", ")}${videoLinks.length > 3 ? ` +${videoLinks.length - 3} more` : ""}`);
   }
   if (images.length > 0) {
     bullets.push(`Uploaded reference image${images.length > 1 ? "s" : ""}: ${images.length}`);
@@ -362,7 +367,9 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
   // CHAPTER 1: YOUR STORY (Q1–Q9)
   lines.push(CHAPTER_DIVIDER);
   lines.push(
-    legacyQuestionnaire
+    isPhaseTwoQuestionnaire(answers)
+      ? "CHAPTER 1 — YOUR STORY (Q1–Q5)"
+      : legacyQuestionnaire
       ? "CHAPTER 1 — YOUR STORY (Q1–Q9)"
       : "CHAPTER 1 — YOUR STORY (Q1–Q4)"
   );
@@ -376,12 +383,30 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
   if (legacyQuestionnaire && aCallsB) q1Bullets.push(`${p1} calls ${p2}: ${aCallsB}`);
   if (legacyQuestionnaire && bCallsA) q1Bullets.push(`${p2} calls ${p1}: ${bCallsA}`);
   if (answers.couplePhotoUrl?.trim()) q1Bullets.push("Couple photo uploaded");
+  if (isPhaseTwoQuestionnaire(answers)) {
+    if (answers.coupleAddress?.trim()) q1Bullets.push(`Couple address: ${answers.coupleAddress.trim()}`);
+    if (answers.partnerInstagrams?.partnerA?.trim()) {
+      q1Bullets.push(`${p1}'s Instagram: ${answers.partnerInstagrams.partnerA.trim()}`);
+    }
+    if (answers.partnerInstagrams?.partnerB?.trim()) {
+      q1Bullets.push(`${p2}'s Instagram: ${answers.partnerInstagrams.partnerB.trim()}`);
+    }
+  }
   pushQuestion(
     lines,
     questionCode(1),
     legacyQuestionnaire ? "What do you call each other?" : "Couple photo",
     q1Bullets
   );
+
+  if (isPhaseTwoQuestionnaire(answers)) {
+    pushQuestion(
+      lines,
+      questionCode(26),
+      "Last but not least, we'd love to hear your story. How did your journey begin, and what would you love us to know about the two of you?",
+      summarizeToPoints(answers.loveStoryNarrative, { maxBullets: 4, maxWordsPerBullet: 24 })
+    );
+  }
 
   // Q02
   const q2Bullets = formatPartnerPairSummary(
@@ -562,6 +587,15 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
     )
   );
 
+  if (isPhaseTwoQuestionnaire(answers)) {
+    pushQuestion(
+      lines,
+      questionCode(31),
+      "Song preferences for your wedding film",
+      summarizeToPoints(answers.filmSongPreferences, { maxBullets: 3, maxWordsPerBullet: 24 })
+    );
+  }
+
   // Q12
   pushQuestion(
     lines,
@@ -592,6 +626,9 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
     if (side.links.length > 0) {
       q13Bullets.push(`${heading} links: ${side.links.slice(0, 3).join(", ")}`);
     }
+    if (isPhaseTwoQuestionnaire(answers) && side.videoLinks?.length) {
+      q13Bullets.push(`${heading} video links: ${side.videoLinks.slice(0, 3).join(", ")}`);
+    }
     if (side.photos.length > 0) {
       q13Bullets.push(
         `${heading}: ${side.photos.length} reference ${side.photos.length === 1 ? "photo" : "photos"} uploaded`
@@ -603,6 +640,22 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
   } else {
     appendWardrobeBullets(`${groupedWardrobe.brideRoleLabel}'s wardrobe`, groupedWardrobe.bride);
     appendWardrobeBullets(`${groupedWardrobe.groomRoleLabel}'s wardrobe`, groupedWardrobe.groom);
+  }
+  if (isPhaseTwoQuestionnaire(answers)) {
+    for (const event of answers.wardrobeEvents || []) {
+      for (const [partnerName, details] of [
+        [p1, event.partnerA],
+        [p2, event.partnerB],
+      ] as const) {
+        const values = [
+          details?.designerName ? `Designer: ${details.designerName}` : "",
+          details?.designerInstagramUrl ? `Designer Instagram: ${details.designerInstagramUrl}` : "",
+          details?.storeName ? `Store: ${details.storeName}` : "",
+          details?.storeInstagramUrl ? `Store Instagram: ${details.storeInstagramUrl}` : "",
+        ].filter(Boolean);
+        if (values.length) q13Bullets.push(`${event.name} — ${partnerName}: ${values.join(" · ")}`);
+      }
+    }
   }
   pushQuestion(
     lines,
@@ -617,6 +670,9 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
   for (const ev of groupedDecor.populatedEvents) {
     if (ev.links.length > 0) {
       q14Bullets.push(`${ev.name} links: ${ev.links.slice(0, 3).join(", ")}`);
+    }
+    if (isPhaseTwoQuestionnaire(answers) && ev.videoLinks?.length) {
+      q14Bullets.push(`${ev.name} video links: ${ev.videoLinks.slice(0, 3).join(", ")}`);
     }
     if (ev.images.length > 0) {
       q14Bullets.push(
@@ -672,7 +728,23 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
 
   // Q17
   const q17Bullets: string[] = [];
-  if (hasSplitOverlayAnswers(answers, "q15_captureAvoid")) {
+  if (isPhaseTwoQuestionnaire(answers)) {
+    const display = getLabelledOverlayDisplay(answers, "q15_avoidShooting");
+    if (display.isSplit) {
+      q17Bullets.push(
+        ...formatPartnerPairSummary(
+          display.partnerALabel,
+          display.partnerAValue,
+          display.partnerBLabel,
+          display.partnerBValue
+        )
+      );
+    } else {
+      q17Bullets.push(
+        ...summarizeToPoints(answers.q15_avoidShooting, { maxBullets: 4, maxWordsPerBullet: 24 })
+      );
+    }
+  } else if (hasSplitOverlayAnswers(answers, "q15_captureAvoid")) {
     const a = answers.partnerAnswers?.partnerA?.q15_captureAvoid;
     const b = answers.partnerAnswers?.partnerB?.q15_captureAvoid;
     for (const c of summarizeToPoints(a?.definitelyCapture, { maxBullets: 2, maxWordsPerBullet: 24 })) {
@@ -702,7 +774,9 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
   pushQuestion(
     lines,
     questionCode(17),
-    "Is there anything you definitely want us to capture or avoid?",
+    isPhaseTwoQuestionnaire(answers)
+      ? "Is there anything you definitely want us to avoid shooting?"
+      : "Is there anything you definitely want us to capture or avoid?",
     q17Bullets
   );
 
@@ -820,7 +894,9 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
   // CHAPTER 6: ONE LAST THING (Q26–Q27)
   lines.push(CHAPTER_DIVIDER);
   lines.push(
-    legacyQuestionnaire
+    isPhaseTwoQuestionnaire(answers)
+      ? `CHAPTER 6 — ONE LAST THING (${questionCode(27)})`
+      : legacyQuestionnaire
       ? "CHAPTER 6 — ONE LAST THING (Q26–Q27)"
       : `CHAPTER 6 — ONE LAST THING (${questionCode(26)}–${questionCode(27)})`
   );
@@ -828,12 +904,14 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
   lines.push("");
 
   // Q26
-  pushQuestion(
-    lines,
-    questionCode(26),
-    "What is your story and journey together?",
-    summarizeToPoints(answers.loveStoryNarrative, { maxBullets: 4, maxWordsPerBullet: 24 })
-  );
+  if (!isPhaseTwoQuestionnaire(answers)) {
+    pushQuestion(
+      lines,
+      questionCode(26),
+      "What is your story and journey together?",
+      summarizeToPoints(answers.loveStoryNarrative, { maxBullets: 4, maxWordsPerBullet: 24 })
+    );
+  }
 
   // Q27
   let q27Bullets: string[];
@@ -866,6 +944,38 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
     q27Bullets
   );
 
+  if (isPhaseTwoQuestionnaire(answers)) {
+    const vendors: Array<[keyof NonNullable<QuestionnaireAnswers["vendorForm"]>, string]> = [
+      ["weddingDecorator", "Wedding decorator"],
+      ["weddingPlanner", "Wedding planner"],
+      ["makeupArtist", "Makeup artist"],
+      ["dj", "DJ"],
+      ["florist", "Florist"],
+      ["draper", "Draper"],
+      ["hairStylist", "Hair stylist"],
+      ["socialMediaTeam", "Social media team"],
+      ["caterers", "Caterers"],
+      ["band", "Band"],
+    ];
+    const vendorBullets = vendors.flatMap(([key, label]) => {
+      const vendor = answers.vendorForm?.[key];
+      if (vendor?.notApplicable) return [`${label}: Not hired yet / Not applicable`];
+      const values = [
+        vendor?.businessName?.trim(),
+        vendor?.contactNumber?.trim(),
+        vendor?.instagramUrl?.trim(),
+      ].filter(Boolean);
+      return values.length ? [`${label}: ${values.join(" · ")}`] : [];
+    });
+    lines.push(CHAPTER_DIVIDER, "CHAPTER 7 — VENDOR FORM", CHAPTER_DIVIDER, "");
+    pushQuestion(
+      lines,
+      questionCode(30),
+      "Wedding vendors",
+      vendorBullets
+    );
+  }
+
   return lines.join("\n").trim();
 }
 
@@ -873,7 +983,10 @@ export function synthesizeEditorialBrief(answers: QuestionnaireAnswers): string 
  * Checks whether a saved Editorial Brief uses an older format (v1, 8-section v2, or pre-Q22-removal 28-question format)
  * instead of the complete 27-question format.
  */
-export function isOutdatedEditorialBrief(briefText?: string): boolean {
+export function isOutdatedEditorialBrief(
+  briefText?: string,
+  answers?: QuestionnaireAnswers
+): boolean {
   if (!briefText || !briefText.trim()) return true;
   if (
     briefText.includes("bring a distinctive energy") ||
@@ -886,8 +999,14 @@ export function isOutdatedEditorialBrief(briefText?: string): boolean {
     return true;
   }
   const questionMatches = briefText.match(/^Q\d{2}\.\s+/gm) || [];
-  const expectedQuestions = briefText.includes("ALL 22 QUESTIONS") ? 22 : 27;
-  return questionMatches.length < expectedQuestions;
+  const expectedQuestions = answers
+    ? getVisibleQuestionCount(answers)
+    : briefText.includes("ALL 22 QUESTIONS")
+      ? 22
+      : briefText.includes("ALL 24 QUESTIONS")
+        ? 24
+        : 27;
+  return questionMatches.length !== expectedQuestions;
 }
 
 export interface ParsedBriefQuestion {
@@ -1019,7 +1138,7 @@ export async function generateEditorialBrief(
         data &&
         typeof data.brief === "string" &&
         data.brief.trim().length > 300 &&
-        !isOutdatedEditorialBrief(data.brief)
+        !isOutdatedEditorialBrief(data.brief, answers)
       ) {
         return data.brief.trim();
       }

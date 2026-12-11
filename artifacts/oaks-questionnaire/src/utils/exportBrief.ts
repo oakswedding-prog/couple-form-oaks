@@ -38,8 +38,10 @@ import {
   OverlayFieldKey,
 } from "./splitModeHelpers.ts";
 import {
+  getVisibleQuestionCount,
   getVisibleQuestionNumber,
   isLegacyQuestionnaire,
+  isPhaseTwoQuestionnaire,
 } from "../config/questionnaireContent.ts";
 
 function questionHeading(
@@ -470,7 +472,9 @@ export async function exportToPdf(rawSubmission: SubmissionRecord) {
       submission.cheatSheet.includes("Camera Versatility:") ||
       submission.cheatSheet.includes("Quiet Notes & Surprises") ||
       !submission.cheatSheet.includes("01 — THE VIBE") ||
-      !submission.cheatSheet.includes("02 — TOP PRIORITIES")
+      !submission.cheatSheet.includes("02 — TOP PRIORITIES") ||
+      (isPhaseTwoQuestionnaire(submission.answers) &&
+        !submission.cheatSheet.includes("07 — COUPLE CONTACTS & VENDORS"))
   );
   const cheatSheetText = isOutdatedCheatSheet
     ? synthesizeCheatSheet(submission.answers)
@@ -738,8 +742,8 @@ export async function exportToPdf(rawSubmission: SubmissionRecord) {
     }
   });
 
-  // PAGE 3: EDITORIAL CREATIVE BRIEF (ALL 27 QUESTIONS)
-  const briefText = isOutdatedEditorialBrief(submission.editorialBrief)
+  // PAGE 3: EDITORIAL CREATIVE BRIEF
+  const briefText = isOutdatedEditorialBrief(submission.editorialBrief, submission.answers)
     ? synthesizeEditorialBrief(submission.answers)
     : (submission.editorialBrief as string);
   doc.addPage();
@@ -760,7 +764,7 @@ export async function exportToPdf(rawSubmission: SubmissionRecord) {
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9);
   doc.setTextColor(100, 100, 100);
-  doc.text(`${title} · All 27 questionnaire answers summarised across 6 chapters`, left, y);
+  doc.text(`${title} · All ${getVisibleQuestionCount(submission.answers)} questionnaire answers summarised across ${isPhaseTwoQuestionnaire(submission.answers) ? 7 : 6} chapters`, left, y);
 
   y += 4;
   doc.setDrawColor(229, 221, 210);
@@ -909,6 +913,7 @@ export async function exportToPdf(rawSubmission: SubmissionRecord) {
 
   const ans = submission.answers;
   const legacyQuestionnaire = isLegacyQuestionnaire(ans);
+  const phaseTwoQuestionnaire = isPhaseTwoQuestionnaire(ans);
   const threeWords = (ans.q5_threeWords || []).filter(Boolean).join(", ");
   const groupedPeople = getRoleAwareQ10People(ans);
   const formatPdfSideText = (
@@ -973,15 +978,42 @@ export async function exportToPdf(rawSubmission: SubmissionRecord) {
     const parts: string[] = [];
     if (side.notes.trim()) parts.push(`Notes: ${side.notes.trim()}`);
     if (side.links.length > 0) parts.push(`Links: ${side.links.join(", ")}`);
+    if (phaseTwoQuestionnaire && side.videoLinks?.length) {
+      parts.push(`Video links: ${side.videoLinks.join(", ")}`);
+    }
     if (side.photos.length > 0) parts.push(`Photos: ${side.photos.length}`);
     return parts.length > 0 ? `${heading}:\n${parts.join("\n")}` : null;
   };
-  const q13PdfAnswerText = groupedWardrobe.legacyShared
+  const wardrobeBaseText = groupedWardrobe.legacyShared
     ? `Notes: ${groupedWardrobe.legacyShared.notes || "None"}\nLinks: ${groupedWardrobe.legacyShared.links.join(", ") || "None"}`
     : [
         formatWardrobePdfSideText(`${groupedWardrobe.brideRoleLabel}'s wardrobe`, groupedWardrobe.bride) || `${groupedWardrobe.brideRoleLabel}'s wardrobe: None`,
         formatWardrobePdfSideText(`${groupedWardrobe.groomRoleLabel}'s wardrobe`, groupedWardrobe.groom) || `${groupedWardrobe.groomRoleLabel}'s wardrobe: None`,
       ].join("\n\n");
+  const wardrobeEventText = phaseTwoQuestionnaire
+    ? (ans.wardrobeEvents || [])
+        .map((event) => {
+          const partnerDetails = [
+            [p1, event.partnerA],
+            [p2, event.partnerB],
+          ] as const;
+          const lines = partnerDetails.flatMap(([name, details]) => {
+            const values = [
+              details?.designerName ? `Designer: ${details.designerName}` : "",
+              details?.designerInstagramUrl ? `Designer Instagram: ${details.designerInstagramUrl}` : "",
+              details?.storeName ? `Store: ${details.storeName}` : "",
+              details?.storeInstagramUrl ? `Store Instagram: ${details.storeInstagramUrl}` : "",
+            ].filter(Boolean);
+            return values.length ? [`${name}: ${values.join(" · ")}`] : [];
+          });
+          return lines.length ? `${event.name}:\n${lines.join("\n")}` : "";
+        })
+        .filter(Boolean)
+        .join("\n\n")
+    : "";
+  const q13PdfAnswerText = [wardrobeBaseText, wardrobeEventText]
+    .filter(Boolean)
+    .join("\n\n");
 
   const groupedDecor = getGroupedDecorEvents(ans);
   const q14PdfAnswerText =
@@ -990,6 +1022,9 @@ export async function exportToPdf(rawSubmission: SubmissionRecord) {
           .map((ev) => {
             const parts: string[] = [];
             if (ev.links.length > 0) parts.push(`Links: ${ev.links.join(", ")}`);
+            if (phaseTwoQuestionnaire && ev.videoLinks?.length) {
+              parts.push(`Video links: ${ev.videoLinks.join(", ")}`);
+            }
             if (ev.notes.trim()) parts.push(`Notes: ${ev.notes.trim()}`);
             if (ev.images.length > 0) parts.push(`Images: ${ev.images.length}`);
             return `${ev.name}:\n${parts.join("\n")}`;
@@ -1005,8 +1040,17 @@ export async function exportToPdf(rawSubmission: SubmissionRecord) {
         }]
       : [{
           q: questionHeading(ans, 1, "Couple photo"),
-          a: ans.couplePhotoUrl ? "Couple photo attached: Yes" : "No couple photo provided",
+          a: [
+            ans.couplePhotoUrl ? "Couple photo attached: Yes" : "No couple photo provided",
+            ...(phaseTwoQuestionnaire && ans.coupleAddress?.trim() ? [`Couple address: ${ans.coupleAddress}`] : []),
+            ...(phaseTwoQuestionnaire && ans.partnerInstagrams?.partnerA?.trim() ? [`${p1}'s Instagram: ${ans.partnerInstagrams.partnerA}`] : []),
+            ...(phaseTwoQuestionnaire && ans.partnerInstagrams?.partnerB?.trim() ? [`${p2}'s Instagram: ${ans.partnerInstagrams.partnerB}`] : []),
+          ].join("\n"),
         }]),
+    ...(phaseTwoQuestionnaire ? [{
+      q: questionHeading(ans, 26, "Last but not least, we'd love to hear your story. How did your journey begin, and what would you love us to know about the two of you?"),
+      a: ans.loveStoryNarrative || "Not answered",
+    }] : []),
     { q: questionHeading(ans, 2, "What do you do for living & passions?"), a: `${p1}: ${ans.q2_workPassion?.partnerA || "N/A"}\n${p2}: ${ans.q2_workPassion?.partnerB || "N/A"}` },
     ...(legacyQuestionnaire ? [
       { q: questionHeading(ans, 3, "How did you first meet?"), a: ans.q3_firstMeet || "Not answered" },
@@ -1021,11 +1065,18 @@ export async function exportToPdf(rawSubmission: SubmissionRecord) {
     { q: questionHeading(ans, 9, "How did the proposal happen?"), a: ans.q9_proposal?.story || "Not answered" },
     { q: questionHeading(ans, 10, `Family members & tree (${groupedPeople.brideRoleLabel} & ${groupedPeople.groomRoleLabel} sides)`), a: q10AnswerLines.join("\n") || "None" },
     { q: questionHeading(ans, 11, "Film & photo feel?"), a: formatSplitTextForExport(ans, "q11_filmFeel", filmFeelStr || "Not answered") },
-    ...((ans.q12_references?.links?.length || ans.q12_references?.images?.length || (legacyQuestionnaire && ans.q12_references?.notes?.trim()))
+    ...(phaseTwoQuestionnaire ? [{
+      q: questionHeading(ans, 31, "Song preferences for your wedding film"),
+      a: ans.filmSongPreferences?.trim() || "Not answered",
+    }] : []),
+    ...((ans.q12_references?.links?.length || ans.q12_references?.images?.length || (phaseTwoQuestionnaire && ans.q12_references?.videoLinks?.length) || (legacyQuestionnaire && ans.q12_references?.notes?.trim()))
       ? [{
           q: questionHeading(ans, 12, "References & Links"),
           a: [
             `Links: ${(ans.q12_references?.links || []).join(", ") || "None"}`,
+            phaseTwoQuestionnaire && ans.q12_references?.videoLinks?.length
+              ? `Video links: ${ans.q12_references.videoLinks.join(", ")}`
+              : "",
             ans.q12_references?.images?.length ? `Reference images: ${ans.q12_references.images.length}` : "",
             legacyQuestionnaire ? `Notes: ${ans.q12_references?.notes || "None"}` : "",
           ].filter(Boolean).join("\n"),
@@ -1035,7 +1086,12 @@ export async function exportToPdf(rawSubmission: SubmissionRecord) {
     { q: questionHeading(ans, 14, "Wedding Decor Mood Board & References"), a: q14PdfAnswerText },
     { q: questionHeading(ans, 15, "Wedding day tone?"), a: formatSplitTextForExport(ans, "q13_tone", toneStr || "Not answered") },
     { q: questionHeading(ans, 16, "Moments looking forward to?"), a: formatSplitTextForExport(ans, "q14_moments", `${(ans.q14_moments?.selected || []).join(", ")} ${ans.q14_moments?.other || ""}`) },
-    { q: questionHeading(ans, 17, "Definitely capture / avoid?"), a: formatSplitTextForExport(ans, "q15_captureAvoid", `Capture: ${ans.q15_captureAvoid?.definitelyCapture || "N/A"}\nAvoid: ${ans.q15_captureAvoid?.pleaseAvoid || "N/A"}`) },
+    {
+      q: questionHeading(ans, 17, phaseTwoQuestionnaire ? "Is there anything you definitely want us to avoid shooting?" : "Definitely capture / avoid?"),
+      a: phaseTwoQuestionnaire
+        ? formatSplitTextForExport(ans, "q15_avoidShooting", ans.q15_avoidShooting || "Not answered")
+        : formatSplitTextForExport(ans, "q15_captureAvoid", `Capture: ${ans.q15_captureAvoid?.definitelyCapture || "N/A"}\nAvoid: ${ans.q15_captureAvoid?.pleaseAvoid || "N/A"}`),
+    },
     { q: questionHeading(ans, 18, "Non-negotiables?"), a: formatSplitTextForExport(ans, "q16_nonNegotiables", ans.q16_nonNegotiables || "Not answered") },
     { q: questionHeading(ans, 19, "Who will be more emotional?"), a: formatSplitTextForExport(ans, "q17_emotional", ans.q17_emotional || "Not answered") },
     { q: questionHeading(ans, 20, "Camera versatility?"), a: formatSplitTextForExport(ans, "q18_cameraVersatility", ans.q18_cameraVersatility || "Not answered") },
@@ -1059,8 +1115,29 @@ export async function exportToPdf(rawSubmission: SubmissionRecord) {
             .join("\n")
         : "Not answered",
     },
-    { q: questionHeading(ans, 26, "Your story & journey?"), a: ans.loveStoryNarrative || "Not answered" },
+    ...(!phaseTwoQuestionnaire ? [{ q: questionHeading(ans, 26, "Your story & journey?"), a: ans.loveStoryNarrative || "Not answered" }] : []),
     { q: questionHeading(ans, 27, "Is there anything else you'd like to let us know?"), a: formatSplitTextForExport(ans, "q23_oneLastThing", `${ans.q23_oneLastThing?.notes || "Not answered"}`) },
+    ...(phaseTwoQuestionnaire ? [{
+      q: questionHeading(ans, 30, "Vendor form"),
+      a: ([
+        ["weddingDecorator", "Wedding decorator"],
+        ["weddingPlanner", "Wedding planner"],
+        ["makeupArtist", "Makeup artist"],
+        ["dj", "DJ"],
+        ["florist", "Florist"],
+        ["draper", "Draper"],
+        ["hairStylist", "Hair stylist"],
+        ["socialMediaTeam", "Social media team"],
+        ["caterers", "Caterers"],
+        ["band", "Band"],
+      ] as const).map(([key, label]) => {
+        const vendor = ans.vendorForm?.[key];
+        const details = vendor?.notApplicable
+          ? "Not hired yet / Not applicable"
+          : [vendor?.businessName, vendor?.contactNumber, vendor?.instagramUrl].filter(Boolean).join(" · ") || "Not provided";
+        return `${label}: ${details}`;
+      }).join("\n"),
+    }] : []),
   ];
 
   for (const item of fullQuestions) {
@@ -1391,6 +1468,7 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
   const p2 = submission.partner2 || "Partner 2";
   const ans = submission.answers;
   const legacyQuestionnaire = isLegacyQuestionnaire(ans);
+  const phaseTwoQuestionnaire = isPhaseTwoQuestionnaire(ans);
   const docxDisplayId = submission.displayId || "OAKS";
   const filename = `${docxDisplayId}_${p1}_${p2}_OAKS_Brief.docx`.replace(/[^a-zA-Z0-9_-]/g, "_");
 
@@ -1418,7 +1496,9 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
       submission.cheatSheet.includes("Camera Versatility:") ||
       submission.cheatSheet.includes("Quiet Notes & Surprises") ||
       !submission.cheatSheet.includes("01 — THE VIBE") ||
-      !submission.cheatSheet.includes("02 — TOP PRIORITIES")
+      !submission.cheatSheet.includes("02 — TOP PRIORITIES") ||
+      (phaseTwoQuestionnaire &&
+        !submission.cheatSheet.includes("07 — COUPLE CONTACTS & VENDORS"))
   );
   const docxCheatSheetText = isOutdatedCheatSheetDocx
     ? synthesizeCheatSheet(submission.answers)
@@ -1644,7 +1724,7 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
 
           new Paragraph({ text: "" }),
 
-          // Editorial Creative Brief Section (All 27 Questions)
+          // Editorial Creative Brief Section
           new Paragraph({
             text: "EDITORIAL CREATIVE BRIEF",
             heading: HeadingLevel.HEADING_2,
@@ -1652,14 +1732,14 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
           new Paragraph({
             children: [
               new TextRun({
-                text: `All 27 questionnaire answers summarised for ${p1} & ${p2} across 6 chapters`,
+                text: `All ${getVisibleQuestionCount(submission.answers)} questionnaire answers summarised for ${p1} & ${p2} across ${isPhaseTwoQuestionnaire(submission.answers) ? 7 : 6} chapters`,
                 italics: true,
                 color: "666666",
               }),
             ],
           }),
           new Paragraph({ text: "" }),
-          ...(isOutdatedEditorialBrief(submission.editorialBrief)
+          ...(isOutdatedEditorialBrief(submission.editorialBrief, submission.answers)
             ? synthesizeEditorialBrief(submission.answers)
             : (submission.editorialBrief as string))
             .split("\n")
@@ -1762,6 +1842,13 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
             : [
                 new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 1)}. Couple photo`, bold: true })] }),
                 new Paragraph({ text: couplePhotoBytes ? "Couple photo attached" : "No couple photo provided" }),
+                ...(phaseTwoQuestionnaire
+                  ? [
+                      ...(ans.coupleAddress?.trim() ? [new Paragraph({ text: `Couple address: ${ans.coupleAddress}` })] : []),
+                      ...(ans.partnerInstagrams?.partnerA?.trim() ? [new Paragraph({ text: `${p1}'s Instagram: ${ans.partnerInstagrams.partnerA}` })] : []),
+                      ...(ans.partnerInstagrams?.partnerB?.trim() ? [new Paragraph({ text: `${p2}'s Instagram: ${ans.partnerInstagrams.partnerB}` })] : []),
+                    ]
+                  : []),
               ]),
           ...(couplePhotoBytes
             ? [
@@ -1780,6 +1867,14 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
               ]
             : []),
           new Paragraph({ text: "" }),
+
+          ...(phaseTwoQuestionnaire
+            ? [
+                new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 26)}. Last but not least, we'd love to hear your story. How did your journey begin, and what would you love us to know about the two of you?`, bold: true })] }),
+                new Paragraph({ text: ans.loveStoryNarrative || "Not answered" }),
+                new Paragraph({ text: "" }),
+              ]
+            : []),
 
           // Q2
           new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 2)}. Work & Passions`, bold: true })] }),
@@ -1961,8 +2056,17 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
           new Paragraph({ text: formatSplitTextForExport(ans, "q11_filmFeel", filmFeelDocxStr, " | ") }),
           new Paragraph({ text: "" }),
 
+          ...(phaseTwoQuestionnaire
+            ? [
+                new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 31)}. Song preferences for your wedding film`, bold: true })] }),
+                new Paragraph({ text: ans.filmSongPreferences?.trim() || "Not answered" }),
+                new Paragraph({ text: "" }),
+              ]
+            : []),
+
           // Q12
           ...((ans.q12_references?.links?.length ||
+            (phaseTwoQuestionnaire && ans.q12_references?.videoLinks?.length) ||
             ans.q12_references?.images?.length ||
             (legacyQuestionnaire && ans.q12_references?.notes?.trim()))
             ? [
@@ -1971,6 +2075,9 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
                   text: [
                     (ans.q12_references?.links || []).length
                       ? `Links: ${ans.q12_references!.links!.join(", ")}`
+                      : "",
+                    phaseTwoQuestionnaire && ans.q12_references?.videoLinks?.length
+                      ? `Video links: ${ans.q12_references.videoLinks.join(", ")}`
                       : "",
                     legacyQuestionnaire
                       ? `Notes: ${ans.q12_references?.notes || "None"}`
@@ -2009,7 +2116,7 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
                 new Paragraph({
                   text: `Notes: ${groupedDocxWardrobe.legacyShared.notes || "None"} | Links: ${
                     groupedDocxWardrobe.legacyShared.links.join(", ") || "None"
-                  }`,
+                  }${phaseTwoQuestionnaire && groupedDocxWardrobe.legacyShared.videoLinks?.length ? ` | Video links: ${groupedDocxWardrobe.legacyShared.videoLinks.join(", ")}` : ""}`,
                 }),
                 ...outfitPhotoBytes
                   .filter((b): b is Uint8Array => b !== null)
@@ -2033,7 +2140,7 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
                 new Paragraph({
                   text: `Notes: ${groupedDocxWardrobe.bride.notes || "None"} | Links: ${
                     groupedDocxWardrobe.bride.links.join(", ") || "None"
-                  }`,
+                  }${phaseTwoQuestionnaire && groupedDocxWardrobe.bride.videoLinks?.length ? ` | Video links: ${groupedDocxWardrobe.bride.videoLinks.join(", ")}` : ""}`,
                 }),
                 ...brideOutfitPhotoBytes
                   .filter((b): b is Uint8Array => b !== null)
@@ -2055,7 +2162,7 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
                 new Paragraph({
                   text: `Notes: ${groupedDocxWardrobe.groom.notes || "None"} | Links: ${
                     groupedDocxWardrobe.groom.links.join(", ") || "None"
-                  }`,
+                  }${phaseTwoQuestionnaire && groupedDocxWardrobe.groom.videoLinks?.length ? ` | Video links: ${groupedDocxWardrobe.groom.videoLinks.join(", ")}` : ""}`,
                 }),
                 ...groomOutfitPhotoBytes
                   .filter((b): b is Uint8Array => b !== null)
@@ -2072,6 +2179,26 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
                       })
                   ),
               ]),
+          ...(phaseTwoQuestionnaire
+            ? (ans.wardrobeEvents || []).flatMap((event) => {
+                const details = [
+                  [p1, event.partnerA],
+                  [p2, event.partnerB],
+                ] as const;
+                const rows = details.flatMap(([name, value]) => {
+                  const parts = [
+                    value?.designerName ? `Designer: ${value.designerName}` : "",
+                    value?.designerInstagramUrl ? `Designer Instagram: ${value.designerInstagramUrl}` : "",
+                    value?.storeName ? `Store: ${value.storeName}` : "",
+                    value?.storeInstagramUrl ? `Store Instagram: ${value.storeInstagramUrl}` : "",
+                  ].filter(Boolean);
+                  return parts.length ? [`${name}: ${parts.join(" · ")}`] : [];
+                });
+                return rows.length
+                  ? [new Paragraph({ children: [new TextRun({ text: event.name, bold: true })] }), new Paragraph({ text: rows.join("\n") })]
+                  : [];
+              })
+            : []),
           new Paragraph({ text: "" }),
 
           // Q14
@@ -2083,7 +2210,7 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
                   children: [new TextRun({ text: ev.name, bold: true })],
                 }),
                 new Paragraph({
-                  text: `Links: ${ev.links.join(", ") || "None"} | Notes: ${
+                  text: `Links: ${ev.links.join(", ") || "None"}${phaseTwoQuestionnaire && ev.videoLinks?.length ? ` | Video links: ${ev.videoLinks.join(", ")}` : ""} | Notes: ${
                     ev.notes.trim() || "None"
                   }`,
                 }),
@@ -2115,8 +2242,10 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
           new Paragraph({ text: "" }),
 
           // Q17 (previously Q15)
-          new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 17)}. Capture vs Avoid`, bold: true })] }),
-          new Paragraph({ text: formatSplitTextForExport(ans, "q15_captureAvoid", `Capture: ${ans.q15_captureAvoid?.definitelyCapture || "N/A"} | Avoid: ${ans.q15_captureAvoid?.pleaseAvoid || "N/A"}`, " | ") }),
+          new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 17)}. ${phaseTwoQuestionnaire ? "Is there anything you definitely want us to avoid shooting?" : "Capture vs Avoid"}`, bold: true })] }),
+          new Paragraph({ text: phaseTwoQuestionnaire
+            ? formatSplitTextForExport(ans, "q15_avoidShooting", ans.q15_avoidShooting || "Not answered", " | ")
+            : formatSplitTextForExport(ans, "q15_captureAvoid", `Capture: ${ans.q15_captureAvoid?.definitelyCapture || "N/A"} | Avoid: ${ans.q15_captureAvoid?.pleaseAvoid || "N/A"}`, " | ") }),
           new Paragraph({ text: "" }),
 
           // Q18 (previously Q16)
@@ -2178,9 +2307,13 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
           new Paragraph({ text: "" }),
 
           // Q26
-          new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 26)}. Your story & journey`, bold: true })] }),
-          new Paragraph({ text: ans.loveStoryNarrative || "Not answered" }),
-          new Paragraph({ text: "" }),
+          ...(!phaseTwoQuestionnaire
+            ? [
+                new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 26)}. Your story & journey`, bold: true })] }),
+                new Paragraph({ text: ans.loveStoryNarrative || "Not answered" }),
+                new Paragraph({ text: "" }),
+              ]
+            : []),
 
           // Q27
           new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 27)}. Is there anything else you'd like to let us know?`, bold: true })] }),
@@ -2199,6 +2332,30 @@ export async function exportToDocx(rawSubmission: SubmissionRecord) {
                   ],
                 })
             ),
+          ...(phaseTwoQuestionnaire
+            ? [
+                new Paragraph({ text: "" }),
+                new Paragraph({ children: [new TextRun({ text: `${questionNumber(ans, 30)}. Vendor form`, bold: true })] }),
+                ...([
+                  ["weddingDecorator", "Wedding decorator"],
+                  ["weddingPlanner", "Wedding planner"],
+                  ["makeupArtist", "Makeup artist"],
+                  ["dj", "DJ"],
+                  ["florist", "Florist"],
+                  ["draper", "Draper"],
+                  ["hairStylist", "Hair stylist"],
+                  ["socialMediaTeam", "Social media team"],
+                  ["caterers", "Caterers"],
+                  ["band", "Band"],
+                ] as const).map(([key, label]) => {
+                  const vendor = ans.vendorForm?.[key];
+                  const details = vendor?.notApplicable
+                    ? "Not hired yet / Not applicable"
+                    : [vendor?.businessName, vendor?.contactNumber, vendor?.instagramUrl].filter(Boolean).join(" · ") || "Not provided";
+                  return new Paragraph({ text: `${label}: ${details}` });
+                }),
+              ]
+            : []),
         ],
       },
     ],
@@ -2294,7 +2451,7 @@ export async function exportEditorialBriefPdf(
   const p2 = submission.partner2 || "Partner 2";
   const title = `${p1} & ${p2}`;
   const sourceText = briefTextProp || submission.editorialBrief || "";
-  const briefText = isOutdatedEditorialBrief(sourceText)
+  const briefText = isOutdatedEditorialBrief(sourceText, submission.answers)
     ? synthesizeEditorialBrief(submission.answers)
     : sourceText;
   const filename = safeDownloadFilename(
@@ -2308,7 +2465,7 @@ export async function exportEditorialBriefPdf(
     doc,
     "Editorial Creative Brief",
     "THE COUPLE STORY & CREATIVE DIRECTION",
-    `${title} · All 27 questionnaire answers summarized across 6 chapters`,
+    `${title} · All ${getVisibleQuestionCount(submission.answers)} questionnaire answers summarized across ${isPhaseTwoQuestionnaire(submission.answers) ? 7 : 6} chapters`,
     submission.displayId,
     left,
     contentWidth,
@@ -2419,7 +2576,11 @@ export async function exportCheatSheetPdf(
       (cheatSheetTextProp || submission.cheatSheet)!.includes("Camera Versatility:") ||
       (cheatSheetTextProp || submission.cheatSheet)!.includes("Quiet Notes & Surprises") ||
       !(cheatSheetTextProp || submission.cheatSheet)!.includes("01 — THE VIBE") ||
-      !(cheatSheetTextProp || submission.cheatSheet)!.includes("02 — TOP PRIORITIES")
+      !(cheatSheetTextProp || submission.cheatSheet)!.includes("02 — TOP PRIORITIES") ||
+      (isPhaseTwoQuestionnaire(submission.answers) &&
+        !(cheatSheetTextProp || submission.cheatSheet)!.includes(
+          "07 — COUPLE CONTACTS & VENDORS"
+        ))
   );
   const cheatSheetText = isOutdatedCheatSheet
     ? synthesizeCheatSheet(submission.answers)
@@ -2602,6 +2763,23 @@ export async function exportCheatSheetPdf(
         });
       }
     });
+  }
+
+  if (cheatSheetDoc.coupleContacts.length || cheatSheetDoc.vendorContacts.length) {
+    flow.section(
+      "07 — COUPLE CONTACTS & VENDORS",
+      [250, 248, 245],
+      [176, 141, 87],
+      sectionLayout
+    );
+    if (cheatSheetDoc.coupleContacts.length) {
+      flow.wrapped("Couple contacts", { fontStyle: "bold", fontSize: 8.8, lineHeight: 5, after: 1.5 });
+      cheatSheetDoc.coupleContacts.forEach((line) => flow.bullet(line, bulletLayout));
+    }
+    if (cheatSheetDoc.vendorContacts.length) {
+      flow.wrapped("Vendors", { fontStyle: "bold", fontSize: 8.8, lineHeight: 5, after: 1.5 });
+      cheatSheetDoc.vendorContacts.forEach((line) => flow.bullet(line, bulletLayout));
+    }
   }
 
   addPdfFooters(doc, "Shoot Day Cheat Sheet", left, contentWidth);

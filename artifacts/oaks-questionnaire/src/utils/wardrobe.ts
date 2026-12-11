@@ -23,6 +23,7 @@ export function createEmptyWardrobeSide(): WardrobeSideData {
   return {
     notes: "",
     links: [],
+    videoLinks: [],
     photos: [],
   };
 }
@@ -82,6 +83,9 @@ export function sanitizeWardrobeSide(raw: unknown): WardrobeSideData {
     links: Array.isArray(obj.links)
       ? obj.links.filter((l): l is string => typeof l === "string" && l.trim().length > 0)
       : [],
+    videoLinks: Array.isArray(obj.videoLinks)
+      ? obj.videoLinks.filter((l): l is string => typeof l === "string" && l.trim().length > 0)
+      : [],
     photos: photosWithEvents.map(({ photo }) => photo as string),
     ...(photosWithEvents.some(({ event }) => event)
       ? { photoEvents: photosWithEvents.map(({ event }) => event) }
@@ -110,6 +114,7 @@ export function hasWardrobeSideContent(side: WardrobeSideData | undefined): bool
   return (
     side.notes.trim().length > 0 ||
     side.links.length > 0 ||
+    Boolean(side.videoLinks?.length) ||
     side.photos.length > 0
   );
 }

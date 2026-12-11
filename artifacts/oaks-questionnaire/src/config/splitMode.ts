@@ -46,12 +46,13 @@ export interface QuestionConfigEntry {
 }
 
 /**
- * Single easy-to-edit config list controlling all 27 questionnaire questions.
+ * Single easy-to-edit config list controlling the current questionnaire.
  * Switching any question between "shared" and "perPerson" is a one-line change here.
  */
 export const QUESTION_CONFIG: readonly QuestionConfigEntry[] = [
   // Chapter 1: Your Story
   { number: 1, key: "couplePhotoUrl", chapter: 1, type: "shared", mandatory: true },
+  { number: 26, key: "loveStoryNarrative", chapter: 1, type: "shared", mandatory: true },
   { number: 2, key: "q2_workPassion", chapter: 1, type: "perPerson", mandatory: true, alreadySplitInAnswers: true },
   { number: 5, key: "q5_threeWords", chapter: 1, type: "shared", mandatory: false },
   { number: 9, key: "q9_proposal", chapter: 1, type: "shared", mandatory: false },
@@ -61,6 +62,7 @@ export const QUESTION_CONFIG: readonly QuestionConfigEntry[] = [
 
   // Chapter 3: The Look and Feel
   { number: 11, key: "q11_filmFeel", chapter: 3, type: "perPerson", mandatory: true },
+  { number: 31, key: "filmSongPreferences", chapter: 3, type: "shared", mandatory: false },
   { number: 12, key: "q12_references", chapter: 3, type: "shared", mandatory: true },
   { number: 13, key: "wardrobe", chapter: 3, type: "perPerson", mandatory: true, tabbed: true, alreadySplitInAnswers: true },
   { number: 14, key: "decorEvents", chapter: 3, type: "shared", mandatory: true, tabbed: true },
@@ -68,7 +70,7 @@ export const QUESTION_CONFIG: readonly QuestionConfigEntry[] = [
 
   // Chapter 4: Your Day
   { number: 16, key: "q14_moments", chapter: 4, type: "perPerson", mandatory: true },
-  { number: 17, key: "q15_captureAvoid", chapter: 4, type: "perPerson", mandatory: false },
+  { number: 17, key: "q15_avoidShooting", chapter: 4, type: "perPerson", mandatory: false },
   { number: 18, key: "q16_nonNegotiables", chapter: 4, type: "perPerson", mandatory: true },
   { number: 19, key: "q17_emotional", chapter: 4, type: "perPerson", mandatory: false },
 
@@ -81,8 +83,10 @@ export const QUESTION_CONFIG: readonly QuestionConfigEntry[] = [
   { number: 25, key: "primaryContact", chapter: 5, type: "shared", mandatory: true },
 
   // Chapter 6: One Last Thing
-  { number: 26, key: "loveStoryNarrative", chapter: 6, type: "shared", mandatory: true },
   { number: 27, key: "q23_oneLastThing", chapter: 6, type: "perPerson", mandatory: false },
+
+  // Chapter 7: Vendor form
+  { number: 30, key: "vendorForm", chapter: 7, type: "shared", mandatory: true },
 ];
 
 const QUESTION_CONFIG_BY_STEP = new Map<number, QuestionConfigEntry>(

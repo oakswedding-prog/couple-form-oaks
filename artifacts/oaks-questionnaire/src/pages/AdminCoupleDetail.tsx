@@ -84,6 +84,7 @@ import { usesLatestRequirements, usesNewRequirements } from "../config/questionn
 import {
   getVisibleQuestionNumber,
   isLegacyQuestionnaire,
+  isPhaseTwoQuestionnaire,
 } from "../config/questionnaireContent.ts";
 import { checkDecorEvent } from "../utils/requirements.ts";
 import {
@@ -1491,7 +1492,13 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
           <ChapterSection
             chapter="Chapter 1"
             title="Your Story"
-            range={legacyQuestionnaire ? "Questions 1–9" : "Questions 1–4"}
+            range={
+              isPhaseTwoQuestionnaire(ans)
+                ? "Questions 1–5"
+                : legacyQuestionnaire
+                  ? "Questions 1–9"
+                  : "Questions 1–4"
+            }
           >
             {/* Q1 */}
             <AnswerBlock
@@ -1552,9 +1559,33 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
                       No couple photo was saved.
                     </p>
                   )}
+                  {isPhaseTwoQuestionnaire(ans) &&
+                    (ans.coupleAddress?.trim() ||
+                      ans.partnerInstagrams?.partnerA?.trim() ||
+                      ans.partnerInstagrams?.partnerB?.trim()) && (
+                      <div className="space-y-1.5 rounded-xl border border-[#E8DFD3] bg-[#FAF8F5] p-3 text-sm">
+                        {ans.coupleAddress?.trim() && (
+                          <p><span className="font-medium">Couple address:</span> {ans.coupleAddress}</p>
+                        )}
+                        {ans.partnerInstagrams?.partnerA?.trim() && (
+                          <p><span className="font-medium">{p1}&apos;s Instagram:</span> {ans.partnerInstagrams.partnerA}</p>
+                        )}
+                        {ans.partnerInstagrams?.partnerB?.trim() && (
+                          <p><span className="font-medium">{p2}&apos;s Instagram:</span> {ans.partnerInstagrams.partnerB}</p>
+                        )}
+                      </div>
+                    )}
                 </div>
               }
             />
+
+            {isPhaseTwoQuestionnaire(ans) && (
+              <AnswerBlock
+                num={getVisibleQuestionNumber(26, ans)}
+                question="Last but not least, we'd love to hear your story. How did your journey begin, and what would you love us to know about the two of you?"
+                content={<TextAnswer text={ans.loveStoryNarrative} />}
+              />
+            )}
 
             {/* Q2 */}
             <AnswerBlock
@@ -1970,6 +2001,17 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
               )}
             />
 
+            {isPhaseTwoQuestionnaire(ans) && (
+              <AnswerBlock
+                num={getVisibleQuestionNumber(31, ans)}
+                question="Song preferences for your wedding film"
+                content={
+                  ans.filmSongPreferences?.trim()
+                    ? <TextAnswer text={ans.filmSongPreferences} />
+                    : <NotAnswered />
+                }
+              />
+            )}
 
             {/* Q12 */}
             <AnswerBlock
@@ -1985,6 +2027,13 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
                   {ans.q12_references?.links && ans.q12_references.links.length > 0 && (
                     <ReferenceLinksList links={ans.q12_references.links} />
                   )}
+                  {isPhaseTwoQuestionnaire(ans) &&
+                    Boolean(ans.q12_references?.videoLinks?.length) && (
+                      <div className="space-y-1">
+                        <p className="text-xs font-semibold text-[#8C7043]">Video links</p>
+                        <ReferenceLinksList links={ans.q12_references.videoLinks || []} />
+                      </div>
+                    )}
 
                   {/* Mood inspiration images */}
                   <ThumbnailGallery
@@ -2021,6 +2070,7 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
                   const hasSide =
                     Boolean(sideData.notes.trim()) ||
                     sideData.links.length > 0 ||
+                    Boolean(sideData.videoLinks?.length) ||
                     sideData.photos.length > 0;
 
                   return (
@@ -2058,6 +2108,13 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
                           {sideData.links.length > 0 && (
                             <ReferenceLinksList links={sideData.links} />
                           )}
+                          {isPhaseTwoQuestionnaire(ans) &&
+                            Boolean(sideData.videoLinks?.length) && (
+                              <div className="space-y-1">
+                                <p className="text-xs font-semibold text-[#8C7043]">Video links</p>
+                                <ReferenceLinksList links={sideData.videoLinks || []} />
+                              </div>
+                            )}
 
                           <ThumbnailGallery
                             images={sideData.photos}
@@ -2080,6 +2137,42 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
                           />
                         </div>
                       )}
+                    </div>
+                  );
+                };
+
+                const renderWardrobeEvents = () => {
+                  if (!isPhaseTwoQuestionnaire(ans) || !ans.wardrobeEvents?.length) return null;
+                  return (
+                    <div className="space-y-3">
+                      <h4 className="text-sm font-semibold text-[#1A1A1A]">Wardrobe by event</h4>
+                      {ans.wardrobeEvents.map((event) => {
+                        const detailBlocks = [
+                          { name: p1, details: event.partnerA },
+                          { name: p2, details: event.partnerB },
+                        ];
+                        return (
+                          <div key={event.id} className="rounded-xl border border-[#E8DFD3] bg-[#FAF8F5] p-3 space-y-2">
+                            <p className="text-sm font-semibold text-[#8C7043]">{event.name}</p>
+                            {detailBlocks.map(({ name, details }) => {
+                              const rows = [
+                                details?.designerName ? `Designer: ${details.designerName}` : "",
+                                details?.designerInstagramUrl ? `Designer Instagram: ${details.designerInstagramUrl}` : "",
+                                details?.storeName ? `Store: ${details.storeName}` : "",
+                                details?.storeInstagramUrl ? `Store Instagram: ${details.storeInstagramUrl}` : "",
+                              ].filter(Boolean);
+                              return rows.length ? (
+                                <p key={name} className="text-xs text-[#4A453E] break-all">
+                                  <span className="font-semibold">{name}:</span> {rows.join(" · ")}
+                                </p>
+                              ) : null;
+                            })}
+                            {!detailBlocks.some(({ details }) =>
+                              Boolean(details?.designerName || details?.designerInstagramUrl || details?.storeName || details?.storeInstagramUrl)
+                            ) && <NotAnswered text="No designer or store details provided." />}
+                          </div>
+                        );
+                      })}
                     </div>
                   );
                 };
@@ -2108,14 +2201,18 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
                           openLightbox(list, idx);
                         }}
                       />
+                      {renderWardrobeEvents()}
                     </div>
                   );
                 }
 
                 return (
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                    {renderWardrobeSide(`${groupedWardrobeData.brideRoleLabel}'s wardrobe`, groupedWardrobeData.bride)}
-                    {renderWardrobeSide(`${groupedWardrobeData.groomRoleLabel}'s wardrobe`, groupedWardrobeData.groom)}
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                      {renderWardrobeSide(`${groupedWardrobeData.brideRoleLabel}'s wardrobe`, groupedWardrobeData.bride)}
+                      {renderWardrobeSide(`${groupedWardrobeData.groomRoleLabel}'s wardrobe`, groupedWardrobeData.groom)}
+                    </div>
+                    {renderWardrobeEvents()}
                   </div>
                 );
               })()}
@@ -2162,12 +2259,18 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
 
                           {ev.notes.trim() ? (
                             <TextAnswer text={ev.notes} />
-                          ) : !ev.links.length && !ev.images.length && !showAllEvents ? (
+                          ) : !ev.links.length && !ev.videoLinks?.length && !ev.images.length && !showAllEvents ? (
                             <NotAnswered />
                           ) : null}
 
                           {ev.links.length > 0 && (
                             <ReferenceLinksList links={ev.links} />
+                          )}
+                          {isPhaseTwoQuestionnaire(ans) && Boolean(ev.videoLinks?.length) && (
+                            <div className="space-y-1">
+                              <p className="text-xs font-semibold text-[#8C7043]">Video links</p>
+                              <ReferenceLinksList links={ev.videoLinks || []} />
+                            </div>
                           )}
 
                           {ev.images.length > 0 && (
@@ -2188,9 +2291,9 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
                               }}
                             />
                           )}
-                          {showAllEvents && !ev.links.length && !ev.images.length && (
+                          {showAllEvents && !ev.links.length && !ev.videoLinks?.length && !ev.images.length && (
                             <p className="text-xs text-[#7A756D]">
-                              No links or photos saved for this event yet.
+                              No links, photos, or videos saved for this event yet.
                             </p>
                           )}
                         </div>
@@ -2255,8 +2358,15 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
             {/* Q17 (previously Q15) */}
             <AnswerBlock
               num={getVisibleQuestionNumber(17, ans)}
-              question="Is there anything you definitely want us to capture or avoid?"
-              content={
+              question={isPhaseTwoQuestionnaire(ans)
+                ? "Is there anything you definitely want us to avoid shooting?"
+                : "Is there anything you definitely want us to capture or avoid?"}
+              content={isPhaseTwoQuestionnaire(ans)
+                ? renderSplitOverlayText(
+                    "q15_avoidShooting",
+                    <TextAnswer text={ans.q15_avoidShooting} />
+                  )
+                : (
                 hasSplitOverlayAnswers(ans, "q15_captureAvoid") ? (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
                     {([
@@ -2309,7 +2419,7 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
                     </div>
                   </div>
                 )
-              }
+              )}
             />
 
             {/* Q18 (previously Q16) */}
@@ -2445,13 +2555,21 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
           <ChapterSection
             chapter="Chapter 6"
             title="One Last Thing"
-            range={legacyQuestionnaire ? "Questions 26–27" : "Questions 21–22"}
+            range={
+              isPhaseTwoQuestionnaire(ans)
+                ? "Question 23"
+                : legacyQuestionnaire
+                  ? "Questions 26–27"
+                  : "Questions 21–22"
+            }
           >
-            <AnswerBlock
-              num={getVisibleQuestionNumber(26, ans)}
-              question="Last but not least, we'd love to hear your story. How did your journey begin, and what would you love us to know about the two of you?"
-              content={<TextAnswer text={ans.loveStoryNarrative} />}
-            />
+            {!isPhaseTwoQuestionnaire(ans) && (
+              <AnswerBlock
+                num={getVisibleQuestionNumber(26, ans)}
+                question="Last but not least, we'd love to hear your story. How did your journey begin, and what would you love us to know about the two of you?"
+                content={<TextAnswer text={ans.loveStoryNarrative} />}
+              />
+            )}
 
             <AnswerBlock
               num={getVisibleQuestionNumber(27, ans)}
@@ -2525,6 +2643,61 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
               }
             />
           </ChapterSection>
+
+          {isPhaseTwoQuestionnaire(ans) && (
+            <ChapterSection
+              chapter="Chapter 7"
+              title="Vendor Form"
+              range="Question 24"
+            >
+              <AnswerBlock
+                num={getVisibleQuestionNumber(30, ans)}
+                question="Wedding vendors"
+                content={
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {([
+                      ["weddingDecorator", "Wedding decorator", true],
+                      ["weddingPlanner", "Wedding planner", false],
+                      ["makeupArtist", "Makeup artist", false],
+                      ["dj", "DJ", false],
+                      ["florist", "Florist", false],
+                      ["draper", "Draper", false],
+                      ["hairStylist", "Hair stylist", false],
+                      ["socialMediaTeam", "Social media team", false],
+                      ["caterers", "Caterers", false],
+                      ["band", "Band", false],
+                    ] as const).map(([key, label, required]) => {
+                      const vendor = ans.vendorForm?.[key];
+                      const hasDetails = Boolean(
+                        vendor?.businessName?.trim() ||
+                        vendor?.instagramUrl?.trim() ||
+                        vendor?.contactNumber?.trim()
+                      );
+                      return (
+                        <div key={key} className="rounded-xl border border-[#E8DFD3] bg-[#FAF8F5] p-3 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-sm font-semibold text-[#1A1A1A]">{label}</p>
+                            {required && <span className="text-[10px] uppercase tracking-wide text-[#8C7043]">Required</span>}
+                          </div>
+                          {vendor?.notApplicable ? (
+                            <p className="text-xs text-[#5F5F5F]">Not hired yet / Not applicable</p>
+                          ) : hasDetails ? (
+                            <div className="text-xs text-[#4A453E] space-y-0.5 break-all">
+                              {vendor?.businessName?.trim() && <p>Name: {vendor.businessName}</p>}
+                              {vendor?.contactNumber?.trim() && <p>Contact: {vendor.contactNumber}</p>}
+                              {vendor?.instagramUrl?.trim() && <p>Instagram: {vendor.instagramUrl}</p>}
+                            </div>
+                          ) : (
+                            <NotAnswered text={required ? "Required vendor details not provided." : "Not provided."} />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                }
+              />
+            </ChapterSection>
+          )}
         </section>
         )}
       </main>

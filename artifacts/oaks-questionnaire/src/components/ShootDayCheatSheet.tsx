@@ -32,6 +32,7 @@ import {
   getRoleAwareQ10People,
 } from "../utils/partnerRoles.ts";
 import { getCachedResolvedMediaUrl, resolveMediaUrl } from "../lib/submissions.ts";
+import { isPhaseTwoQuestionnaire } from "../config/questionnaireContent.ts";
 
 const CheatSheetPhoto: React.FC<{
   src: string;
@@ -107,7 +108,9 @@ export const ShootDayCheatSheet: React.FC<ShootDayCheatSheetProps> = ({
       rawSavedText.includes("Camera Versatility:") ||
       rawSavedText.includes("Quiet Notes & Surprises") ||
       !rawSavedText.includes("01 — THE VIBE") ||
-      !rawSavedText.includes("02 — TOP PRIORITIES")
+      !rawSavedText.includes("02 — TOP PRIORITIES") ||
+      (isPhaseTwoQuestionnaire(answers) &&
+        !rawSavedText.includes("07 — COUPLE CONTACTS & VENDORS"))
   );
 
   const [currentText, setCurrentText] = useState<string>(
@@ -835,6 +838,38 @@ export const ShootDayCheatSheet: React.FC<ShootDayCheatSheetProps> = ({
               ))}
             </div>
           </div>
+
+          {(doc.coupleContacts.length > 0 || doc.vendorContacts.length > 0) && (
+            <div className="border border-[#E8DFD3] rounded-xl p-4 bg-[#FAF8F5]/80 print:bg-white print:border-gray-400">
+              <div className="flex items-center justify-between border-b border-[#E8DFD3] pb-2 mb-2.5 print:border-gray-300">
+                <div className="flex items-center gap-2">
+                  <UserCheck className="w-3.5 h-3.5 text-[#B08D57] print:text-black" />
+                  <h2 className="font-cormorant font-bold text-sm tracking-wider uppercase text-[#1A1A1A]">
+                    07 — Couple Contacts &amp; Vendors
+                  </h2>
+                </div>
+                <span className="text-[10px] text-[#7A756D]">Quick reference</span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {doc.coupleContacts.length > 0 && (
+                  <div className="space-y-1.5">
+                    <h3 className="text-[10px] uppercase tracking-wider font-bold text-[#8C7043]">Couple contacts</h3>
+                    {doc.coupleContacts.map((line, index) => (
+                      <p key={`couple-contact-${index}`} className="text-[11px] text-[#1A1A1A] break-all">• {line}</p>
+                    ))}
+                  </div>
+                )}
+                {doc.vendorContacts.length > 0 && (
+                  <div className="space-y-1.5">
+                    <h3 className="text-[10px] uppercase tracking-wider font-bold text-[#8C7043]">Vendors</h3>
+                    {doc.vendorContacts.map((line, index) => (
+                      <p key={`vendor-contact-${index}`} className="text-[11px] text-[#1A1A1A] break-all">• {line}</p>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* TECHNICAL NON-NEGOTIABLE (Separate highlight if present) */}
           {doc.technicalNonNegotiable && (

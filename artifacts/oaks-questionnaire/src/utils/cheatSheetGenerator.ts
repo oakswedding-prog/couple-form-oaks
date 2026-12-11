@@ -7,6 +7,7 @@ import type { QuestionnaireAnswers } from "../types/questionnaire.ts";
 import { studioApiHeaders } from "../lib/studioApi.ts";
 import { cleanSentenceText as cleanUserText } from "./textCleaner.ts";
 import { getRoleAwareQ10People } from "./partnerRoles.ts";
+import { isPhaseTwoQuestionnaire } from "../config/questionnaireContent.ts";
 import {
   getCombinedCrewPriorities,
   getLabelledOverlayDisplay,
@@ -93,6 +94,15 @@ During the day: [Short phrase, e.g. Show occasional previews / Keep music playin
 
 TECHNICAL NON-NEGOTIABLE
 [Only include when there is an important technical requirement such as clear audio recordings of vows, speeches and toasts, specific lighting, or key moments that must not be missed.]
+
+For questionnaire version 3 only, add this final section after the technical highlight:
+07 — COUPLE CONTACTS & VENDORS
+Couple contacts:
+* Address: [only when provided]
+* [Partner name] — Instagram: [only when provided]
+Vendors:
+* [Vendor type] — [business name] · [contact number] · [Instagram link]
+Include the decorator's Not hired yet / Not applicable status when selected. Do not invent missing details or add blank lines for optional vendors.
 
 ### 4. STRICT RULES
 - Never invent names, relationships, preferences, moments or requirements.
@@ -191,6 +201,8 @@ export interface ParsedCheatSheet {
   workingWithCouple: { label: string; value: string }[];
   technicalNonNegotiable?: string;
   technicalNonNegotiableLines: TechnicalNonNegotiableLine[];
+  coupleContacts: string[];
+  vendorContacts: string[];
   rawText: string;
 }
 
@@ -231,6 +243,7 @@ export function synthesizeCheatSheet(
 ): string {
   const p1 = (answers.partner1 || "Partner 1").trim();
   const p2 = (answers.partner2 || "Partner 2").trim();
+  const phaseTwo = isPhaseTwoQuestionnaire(answers);
 
   // 1. Vibe Words
   const words = (answers.q5_threeWords || [])
@@ -283,13 +296,15 @@ export function synthesizeCheatSheet(
   // 3. Must-Capture Moments
   const crewPriorities = getCombinedCrewPriorities(answers);
   const mustCapture: string[] = [];
-  if (hasSplitOverlayAnswers(answers, "q15_captureAvoid") && crewPriorities.mustCaptureEntries.length > 0) {
+  if (!phaseTwo && hasSplitOverlayAnswers(answers, "q15_captureAvoid") && crewPriorities.mustCaptureEntries.length > 0) {
     for (const entry of crewPriorities.mustCaptureEntries) {
       const cleaned = cleanUserText(entry);
       if (cleaned) mustCapture.push(cleaned.endsWith(".") ? cleaned : `${cleaned}.`);
     }
   }
-  const rawDefinite = cleanUserText(answers.q15_captureAvoid?.definitelyCapture || "");
+  const rawDefinite = phaseTwo
+    ? ""
+    : cleanUserText(answers.q15_captureAvoid?.definitelyCapture || "");
   const rawNotes = cleanUserText(answers.q23_oneLastThing?.notes || "");
   const rawProposal = answers.q9_proposal?.story ? cleanUserText(answers.q9_proposal.story) : "";
 
@@ -407,7 +422,12 @@ export function synthesizeCheatSheet(
 
   // 5. Please Avoid
   const avoidList: string[] = [];
-  if (hasSplitOverlayAnswers(answers, "q15_captureAvoid") && crewPriorities.pleaseAvoidEntries.length > 0) {
+  if (phaseTwo && crewPriorities.pleaseAvoidEntries.length > 0) {
+    for (const entry of crewPriorities.pleaseAvoidEntries) {
+      const cleaned = cleanUserText(entry);
+      if (cleaned) avoidList.push(`* ${cleaned.endsWith(".") ? cleaned : `${cleaned}.`}`);
+    }
+  } else if (!phaseTwo && hasSplitOverlayAnswers(answers, "q15_captureAvoid") && crewPriorities.pleaseAvoidEntries.length > 0) {
     for (const entry of crewPriorities.pleaseAvoidEntries) {
       const cleaned = cleanUserText(entry);
       if (cleaned) {
@@ -415,7 +435,9 @@ export function synthesizeCheatSheet(
       }
     }
   } else {
-    const rawAvoid = cleanUserText(answers.q15_captureAvoid?.pleaseAvoid || "");
+    const rawAvoid = cleanUserText(
+      phaseTwo ? answers.q15_avoidShooting || "" : answers.q15_captureAvoid?.pleaseAvoid || ""
+    );
     if (rawAvoid) {
       // If the couple provided specific avoidances, clean and shorten to 1-2 bullets
       const shortAvoid = rawAvoid.replace(/^(please avoid|avoid|do not|don't)\s*/i, "").trim();
@@ -558,6 +580,51 @@ export function synthesizeCheatSheet(
     sections.push(technicalLine);
   }
 
+  if (phaseTwo) {
+    const contactLines = [
+      answers.coupleAddress?.trim() ? `Address: ${cleanUserText(answers.coupleAddress)}` : "",
+      answers.partnerInstagrams?.partnerA?.trim()
+        ? `${p1} — Instagram: ${cleanUserText(answers.partnerInstagrams.partnerA)}`
+        : "",
+      answers.partnerInstagrams?.partnerB?.trim()
+        ? `${p2} — Instagram: ${cleanUserText(answers.partnerInstagrams.partnerB)}`
+        : "",
+    ].filter(Boolean);
+    const vendorDefinitions = [
+      ["weddingDecorator", "Wedding decorator"],
+      ["weddingPlanner", "Wedding planner"],
+      ["makeupArtist", "Makeup artist"],
+      ["dj", "DJ"],
+      ["florist", "Florist"],
+      ["draper", "Draper"],
+      ["hairStylist", "Hair stylist"],
+      ["socialMediaTeam", "Social media team"],
+      ["caterers", "Caterers"],
+      ["band", "Band"],
+    ] as const;
+    const vendorLines = vendorDefinitions.flatMap(([key, label]) => {
+      const vendor = answers.vendorForm?.[key];
+      if (vendor?.notApplicable) return [`${label} — Not hired yet / Not applicable`];
+      const details = [
+        vendor?.businessName?.trim() ? cleanUserText(vendor.businessName) : "",
+        vendor?.contactNumber?.trim() ? cleanUserText(vendor.contactNumber) : "",
+        vendor?.instagramUrl?.trim() ? cleanUserText(vendor.instagramUrl) : "",
+      ].filter(Boolean);
+      if (!details.length && key !== "weddingDecorator") return [];
+      return [`${label} — ${details.length ? details.join(" · ") : "Not provided"}`];
+    });
+
+    sections.push("", "", "07 — COUPLE CONTACTS & VENDORS", "");
+    sections.push("Couple contacts:");
+    if (contactLines.length) {
+      contactLines.forEach((line) => sections.push(`* ${line}`));
+    } else {
+      sections.push("* No additional couple contact details provided.");
+    }
+    sections.push("", "Vendors:");
+    vendorLines.forEach((line) => sections.push(`* ${line}`));
+  }
+
   return sections.join("\n");
 }
 
@@ -588,6 +655,8 @@ export function parseCheatSheetDocument(
   let importantPeopleNote = "Capture individual portraits, group photographs, blessings, hugs and candid interactions with them.";
   const pleaseAvoid: string[] = [];
   const workingWithCouple: { label: string; value: string }[] = [];
+  const coupleContacts: string[] = [];
+  const vendorContacts: string[] = [];
   const technicalLines: string[] = [];
   let currentPeopleSide: "bride" | "groom" | undefined = undefined;
 
@@ -599,9 +668,11 @@ export function parseCheatSheetDocument(
     | "people"
     | "avoid"
     | "working"
+    | "contactsAndVendors"
     | "technical";
 
   let currentSection: SectionKey = "none";
+  let contactSubsection: "couple" | "vendors" | null = null;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -641,6 +712,11 @@ export function parseCheatSheetDocument(
     }
     if (/^06\s*—\s*WORKING WITH THE COUPLE/i.test(line)) {
       currentSection = "working";
+      continue;
+    }
+    if (/^07\s*—\s*COUPLE CONTACTS\s*&\s*VENDORS/i.test(line)) {
+      currentSection = "contactsAndVendors";
+      contactSubsection = null;
       continue;
     }
     if (/^TECHNICAL NON-NEGOTIABLE/i.test(line)) {
@@ -733,6 +809,18 @@ export function parseCheatSheetDocument(
         }
         break;
       }
+      case "contactsAndVendors": {
+        if (/^Couple contacts:?$/i.test(line)) {
+          contactSubsection = "couple";
+        } else if (/^Vendors:?$/i.test(line)) {
+          contactSubsection = "vendors";
+        } else {
+          const value = line.replace(/^[*•\-]\s*/, "").trim();
+          if (value && contactSubsection === "couple") coupleContacts.push(value);
+          if (value && contactSubsection === "vendors") vendorContacts.push(value);
+        }
+        break;
+      }
       case "technical": {
         technicalLines.push(rawLines[i].trimEnd());
         break;
@@ -762,6 +850,8 @@ export function parseCheatSheetDocument(
     importantPeopleNote,
     pleaseAvoid,
     workingWithCouple,
+    coupleContacts,
+    vendorContacts,
     technicalNonNegotiable: technicalNonNegotiable.trim() || undefined,
     technicalNonNegotiableLines:
       parseTechnicalNonNegotiableLines(technicalNonNegotiable),

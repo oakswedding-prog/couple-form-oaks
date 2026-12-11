@@ -3,7 +3,10 @@ import { getGroupedDecorEvents } from "../utils/decorEvents.ts";
 import { getPartnerName, getRoleAwareQ10People, getRoleAwareWardrobe } from "../utils/partnerRoles.ts";
 import { getWardrobePhotoEvents } from "../utils/wardrobe.ts";
 import { decorMapToEvents } from "../utils/splitModeHelpers.ts";
-import { isLegacyQuestionnaire } from "../config/questionnaireContent.ts";
+import {
+  isLegacyQuestionnaire,
+  isPhaseTwoQuestionnaire,
+} from "../config/questionnaireContent.ts";
 import type { MoodboardDocument, MoodboardPage, MoodboardPerson, MoodboardSection } from "./types.ts";
 
 const chunks = <T,>(items: T[], size: number): T[][] =>
@@ -119,8 +122,13 @@ export function buildMoodboardDocument(submission: SubmissionRecord): MoodboardD
     // Preserve sample sequence (Mehendi before Wedding) and all other events in saved order.
     const mehendi = decor.filter(e => /mehandi|mehendi|mehndi/i.test(e.name));
     const ordered = [...mehendi, ...decor.filter(e => !mehendi.includes(e))];
-    ordered.forEach(e => addContent("decor", e.name, e.images, e.links, e.notes,
-      e.splitSide === "partnerA" ? p1 : e.splitSide === "partnerB" ? p2 : "", `decor:${e.id}`));
+      ordered.forEach(e => {
+        const subtitle = e.splitSide === "partnerA" ? p1 : e.splitSide === "partnerB" ? p2 : "";
+        addContent("decor", e.name, e.images, e.links, e.notes, subtitle, `decor:${e.id}`);
+        if (isPhaseTwoQuestionnaire(a) && e.videoLinks?.length) {
+          addContent("decor", `${e.name} — Video links`, [], e.videoLinks, "", subtitle, `decor:${e.id}:video-links`);
+        }
+      });
   }
 
   const wardrobe = getRoleAwareWardrobe(a);
@@ -142,13 +150,13 @@ export function buildMoodboardDocument(submission: SubmissionRecord): MoodboardD
       group.photos.push(photo);
       eventPhotos.set(key, group);
     });
-    if (unlabelledPhotos.length || data.links.length || data.notes.trim()) {
+    if (unlabelledPhotos.length || data.links.length || data.notes.trim() || data.videoLinks?.length) {
       boards.push({ heading, data: { ...data, photos: unlabelledPhotos }, sourceKey });
     }
     for (const [eventIndex, { label, photos }] of [...eventPhotos.values()].entries()) {
       boards.push({
         heading: `${heading} — ${label} Outfits`,
-        data: { ...data, photos, links: [], notes: "", photoEvents: undefined },
+        data: { ...data, photos, links: [], videoLinks: [], notes: "", photoEvents: undefined },
         sourceKey: `${sourceKey}:event:${eventIndex}`,
       });
     }
@@ -165,7 +173,12 @@ export function buildMoodboardDocument(submission: SubmissionRecord): MoodboardD
   }
   if (boards.length) {
     page("wardrobe", "divider", "Wedding Wardrobe", { subtitle: "Moodboard" });
-    boards.forEach(b => addContent("wardrobe", b.heading, b.data.photos, b.data.links, b.data.notes, "", b.sourceKey));
+    boards.forEach(b => {
+      addContent("wardrobe", b.heading, b.data.photos, b.data.links, b.data.notes, "", b.sourceKey);
+      if (isPhaseTwoQuestionnaire(a) && b.data.videoLinks?.length) {
+        addContent("wardrobe", `${b.heading} — Video links`, [], b.data.videoLinks, "", "", `${b.sourceKey}:video-links`);
+      }
+    });
   }
 
   const ref = a.q12_references;
@@ -175,7 +188,8 @@ export function buildMoodboardDocument(submission: SubmissionRecord): MoodboardD
     ...strings(a.partnerAnswers?.partnerB?.q23_oneLastThing?.images),
   ];
   const referenceNotes = legacyQuestionnaire ? ref?.notes || "" : "";
-  if (ref?.images?.length || ref?.links?.length || referenceNotes.trim() || extraPhotos.length) {
+  const referenceVideoLinks = isPhaseTwoQuestionnaire(a) ? strings(ref?.videoLinks) : [];
+  if (ref?.images?.length || ref?.links?.length || referenceVideoLinks.length || referenceNotes.trim() || extraPhotos.length) {
     page("inspiration", "divider", "Inspo Pictures and Film", { subtitle: "Moodboard" });
     const isFilm = (link: string) => {
       try {
@@ -185,6 +199,7 @@ export function buildMoodboardDocument(submission: SubmissionRecord): MoodboardD
     };
     addContent("inspiration", "Inspo Pictures", strings(ref?.images), strings(ref?.links).filter(l => !isFilm(l)), "");
     addContent("inspiration", "Inspo Film", [], strings(ref?.links).filter(isFilm), "");
+    addContent("inspiration", "Inspo Film — Video links", [], referenceVideoLinks, "");
     addContent("inspiration", "Reference notes", [], [], referenceNotes);
     addContent("inspiration", "Additional visual references", [...new Set(extraPhotos)], [], "");
   }
