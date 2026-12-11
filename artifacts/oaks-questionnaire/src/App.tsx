@@ -2727,6 +2727,7 @@ export default function App() {
                   activePartner={activePartner}
                   requireMinimums={usesNewRequirements(answers)}
                   updatedRequirements={usesLatestRequirements(answers)}
+                  hidePhotoUploader={isPhaseTwoQuestionnaire(answers)}
                   focusTarget={
                     reviewDeepLink?.stepNumber === 13
                       ? {
@@ -2758,6 +2759,16 @@ export default function App() {
                     splitModeEnabled={splitModeEnabled}
                     fillMode={fillMode}
                     activePartner={activePartner}
+                    requireMinimums={usesNewRequirements(answers)}
+                    focusTarget={
+                      reviewDeepLink?.stepNumber === 13
+                        ? {
+                            side: reviewDeepLink.side,
+                            photoValue: reviewDeepLink.photoValue,
+                            nonce: reviewDeepLink.nonce,
+                          }
+                        : null
+                    }
                     onEventsChange={(wardrobeEvents) =>
                       setAnswers((prev) => ({ ...prev, wardrobeEvents }))
                     }

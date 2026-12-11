@@ -19,6 +19,8 @@ import {
   withWardrobePhotoEvents,
 } from "../utils/wardrobe.ts";
 import { ImageUploader } from "./ImageUploader.tsx";
+import { MIN_WARDROBE_PHOTOS } from "../config/questionnaireRequirements.ts";
+import { countRequirementPhotos } from "../utils/requirements.ts";
 
 interface WardrobeEventQuestionProps {
   events?: WardrobeEventDetails[];
@@ -28,6 +30,8 @@ interface WardrobeEventQuestionProps {
   splitModeEnabled: boolean;
   fillMode: "together" | "separate";
   activePartner: PartnerSlot;
+  requireMinimums?: boolean;
+  focusTarget?: { side?: "bride" | "groom"; photoValue?: string; nonce: number } | null;
   onEventsChange: (events: WardrobeEventDetails[]) => void;
   onWardrobeChange: (wardrobe: {
     bride: WardrobeSideData;
@@ -92,6 +96,8 @@ export const WardrobeEventQuestion: React.FC<WardrobeEventQuestionProps> = ({
   splitModeEnabled,
   fillMode,
   activePartner,
+  requireMinimums = false,
+  focusTarget = null,
   onEventsChange,
   onWardrobeChange,
 }) => {
@@ -269,9 +275,21 @@ export const WardrobeEventQuestion: React.FC<WardrobeEventQuestionProps> = ({
             <p className="text-sm text-[#6B655D]">{sideName} will add their outfit details.</p>
           ) : (
             <>
-              <p className="text-sm font-semibold text-[#1A1A1A]">
-                {sideName}&apos;s {currentEvent.name} outfit
-              </p>
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <p className="text-sm font-semibold text-[#1A1A1A]">
+                  {sideName}&apos;s {currentEvent.name} outfit
+                </p>
+                {requireMinimums && (
+                  <p className="text-xs text-[#6B655D]">
+                    At least {MIN_WARDROBE_PHOTOS} photos across events ·{" "}
+                    {Math.min(
+                      countRequirementPhotos(currentSide.photos),
+                      MIN_WARDROBE_PHOTOS
+                    )}{" "}
+                    of {MIN_WARDROBE_PHOTOS} added
+                  </p>
+                )}
+              </div>
               <ImageUploader
                 images={getEventPhotos(currentSide, currentEvent.name)}
                 onChange={(photos) =>
@@ -281,6 +299,12 @@ export const WardrobeEventQuestion: React.FC<WardrobeEventQuestionProps> = ({
                 columns={2}
                 uploadCategory={selectedSide === "bride" ? "bride_outfit" : "groom_outfit"}
                 buttonLabel={`Add ${currentEvent.name} outfit photos`}
+                highlightPhotoValue={
+                  !focusTarget?.side || focusTarget.side === selectedSide
+                    ? focusTarget?.photoValue
+                    : undefined
+                }
+                highlightNonce={focusTarget?.nonce}
               />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="space-y-1">

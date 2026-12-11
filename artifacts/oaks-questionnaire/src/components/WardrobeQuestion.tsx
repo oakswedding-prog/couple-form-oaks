@@ -55,6 +55,8 @@ interface WardrobeQuestionProps {
   updatedRequirements?: boolean;
   /** Optional deep-link target from ReviewScreen to open a specific side tab & highlight a photo. */
   focusTarget?: { side?: "bride" | "groom"; photoValue?: string; nonce: number } | null;
+  /** Phase 2 (v3): outfit photos are uploaded per event in WardrobeEventQuestion instead. */
+  hidePhotoUploader?: boolean;
 }
 
 export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
@@ -72,6 +74,7 @@ export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
   requireMinimums = false,
   updatedRequirements = false,
   focusTarget = null,
+  hidePhotoUploader = false,
 }) => {
   const [activeTab, setActiveTab] = useState<WardrobeSideKey>(() =>
     splitModeEnabled && fillMode === "separate" && activePartner === "partnerB"
@@ -474,72 +477,74 @@ export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
           }
         />
 
-        {/* Card 3: Upload Outfit Photos (optional) */}
-        <div className="p-4 sm:p-5 bg-[#FAFAFA] border border-[#E8E8E8] rounded-2xl space-y-2">
-          <label className="block text-sm font-semibold text-[#1A1A1A]">
-            Upload outfit photos, sketches, or styling references{" "}
-            {requireMinimums
-              ? `(required · at least ${MIN_WARDROBE_PHOTOS} photos · ${Math.min(
-                  activePhotoCount,
-                  MIN_WARDROBE_PHOTOS
-                )} of ${MIN_WARDROBE_PHOTOS} added)`
-              : "(optional)"}
-          </label>
-          <ImageUploader
-            key={activeTab}
-            images={activeSideData.photos}
-            onChange={(imgs) =>
-              updateActiveSide((curr) => ({
-                ...withWardrobePhotoEvents(
-                  curr,
-                  reconcileWardrobePhotoEvents(curr.photos, curr.photoEvents, imgs),
-                ),
-                photos: imgs,
-              }))
-            }
-            maxImages={12}
-            columns={2}
-            uploadCategory={activeTab === "bride" ? "bride_outfit" : "groom_outfit"}
-            buttonLabel="Add outfit photos or references"
-            highlightPhotoValue={
-              !focusTarget?.side || focusTarget.side === activeTab
-                ? focusTarget?.photoValue
-                : undefined
-            }
-            highlightNonce={focusTarget?.nonce}
-          />
-          {activeSideData.photos.length > 0 && (
-            <div className="space-y-2 pt-2">
-              <p className="text-xs text-[#6B655D]">
-                Optionally label each reference by event. Unlabelled photos stay in this wardrobe group.
-              </p>
-              <datalist id={`q13-wardrobe-events-${activeTab}`}>
-                {["Mehendi", "Wedding", "Cocktail", "Sangeet", "Haldi", "Reception"].map((event) => (
-                  <option key={event} value={event} />
+        {/* Card 3: Upload Outfit Photos (legacy/v2 only; v3 uploads per event below) */}
+        {!hidePhotoUploader && (
+          <div className="p-4 sm:p-5 bg-[#FAFAFA] border border-[#E8E8E8] rounded-2xl space-y-2">
+            <label className="block text-sm font-semibold text-[#1A1A1A]">
+              Upload outfit photos, sketches, or styling references{" "}
+              {requireMinimums
+                ? `(required · at least ${MIN_WARDROBE_PHOTOS} photos · ${Math.min(
+                    activePhotoCount,
+                    MIN_WARDROBE_PHOTOS
+                  )} of ${MIN_WARDROBE_PHOTOS} added)`
+                : "(optional)"}
+            </label>
+            <ImageUploader
+              key={activeTab}
+              images={activeSideData.photos}
+              onChange={(imgs) =>
+                updateActiveSide((curr) => ({
+                  ...withWardrobePhotoEvents(
+                    curr,
+                    reconcileWardrobePhotoEvents(curr.photos, curr.photoEvents, imgs),
+                  ),
+                  photos: imgs,
+                }))
+              }
+              maxImages={12}
+              columns={2}
+              uploadCategory={activeTab === "bride" ? "bride_outfit" : "groom_outfit"}
+              buttonLabel="Add outfit photos or references"
+              highlightPhotoValue={
+                !focusTarget?.side || focusTarget.side === activeTab
+                  ? focusTarget?.photoValue
+                  : undefined
+              }
+              highlightNonce={focusTarget?.nonce}
+            />
+            {activeSideData.photos.length > 0 && (
+              <div className="space-y-2 pt-2">
+                <p className="text-xs text-[#6B655D]">
+                  Optionally label each reference by event. Unlabelled photos stay in this wardrobe group.
+                </p>
+                <datalist id={`q13-wardrobe-events-${activeTab}`}>
+                  {["Mehendi", "Wedding", "Cocktail", "Sangeet", "Haldi", "Reception"].map((event) => (
+                    <option key={event} value={event} />
+                  ))}
+                </datalist>
+                {activeSideData.photos.map((photo, index) => (
+                  <div key={`${photo}_${index}`} className="flex flex-col sm:flex-row sm:items-center gap-2">
+                    <span className="text-xs text-[#6B655D] sm:w-28 shrink-0">Photo {index + 1}</span>
+                    <input
+                      type="text"
+                      list={`q13-wardrobe-events-${activeTab}`}
+                      value={activeSideData.photoEvents?.[index] || ""}
+                      onChange={(event) => {
+                        const photoEvents = getWardrobePhotoEvents(activeSideData);
+                        photoEvents[index] = event.target.value;
+                        updateActiveSide((curr) => withWardrobePhotoEvents(curr, photoEvents));
+                      }}
+                      maxLength={80}
+                      placeholder="Event name, e.g. Mehendi"
+                      aria-label={`Event label for outfit photo ${index + 1}`}
+                      className="w-full px-3 py-2 text-sm bg-white border border-[#E8E8E8] rounded-lg focus:outline-hidden focus:border-[#1A1A1A] min-h-[42px]"
+                    />
+                  </div>
                 ))}
-              </datalist>
-              {activeSideData.photos.map((photo, index) => (
-                <div key={`${photo}_${index}`} className="flex flex-col sm:flex-row sm:items-center gap-2">
-                  <span className="text-xs text-[#6B655D] sm:w-28 shrink-0">Photo {index + 1}</span>
-                  <input
-                    type="text"
-                    list={`q13-wardrobe-events-${activeTab}`}
-                    value={activeSideData.photoEvents?.[index] || ""}
-                    onChange={(event) => {
-                      const photoEvents = getWardrobePhotoEvents(activeSideData);
-                      photoEvents[index] = event.target.value;
-                      updateActiveSide((curr) => withWardrobePhotoEvents(curr, photoEvents));
-                    }}
-                    maxLength={80}
-                    placeholder="Event name, e.g. Mehendi"
-                    aria-label={`Event label for outfit photo ${index + 1}`}
-                    className="w-full px-3 py-2 text-sm bg-white border border-[#E8E8E8] rounded-lg focus:outline-hidden focus:border-[#1A1A1A] min-h-[42px]"
-                  />
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Gentle non-blocking hint when one side still has no entries */}
