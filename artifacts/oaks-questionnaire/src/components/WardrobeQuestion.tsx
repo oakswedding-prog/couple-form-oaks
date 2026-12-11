@@ -14,6 +14,7 @@ import type {
 } from "../types/questionnaire.ts";
 import {
   getWardrobePhotoEvents,
+  getWardrobeEventPhotos,
   getGroupedWardrobe,
   hasWardrobeSideContent,
   reconcileWardrobePhotoEvents,
@@ -57,6 +58,7 @@ interface WardrobeQuestionProps {
   focusTarget?: { side?: "bride" | "groom"; photoValue?: string; nonce: number } | null;
   /** Phase 2 (v3): outfit photos are uploaded per event in WardrobeEventQuestion instead. */
   hidePhotoUploader?: boolean;
+  wardrobeEvents?: QuestionnaireAnswers["wardrobeEvents"];
 }
 
 export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
@@ -75,6 +77,7 @@ export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
   updatedRequirements = false,
   focusTarget = null,
   hidePhotoUploader = false,
+  wardrobeEvents = [],
 }) => {
   const [activeTab, setActiveTab] = useState<WardrobeSideKey>(() =>
     splitModeEnabled && fillMode === "separate" && activePartner === "partnerB"
@@ -196,9 +199,12 @@ export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
   const wardrobeSideIsComplete = (side: WardrobeSideData) =>
     (updatedRequirements ? countValidWebLinks(side.links) : side.links.length) >=
       MIN_WARDROBE_LINKS &&
-    (updatedRequirements
+     (hidePhotoUploader
+       ? wardrobeEvents.length > 0 && wardrobeEvents.every((event) =>
+           countRequirementPhotos(getWardrobeEventPhotos(side, event.name)) >= 1)
+       : (updatedRequirements
       ? countRequirementPhotos(side.photos)
-      : side.photos.length) >= MIN_WARDROBE_PHOTOS &&
+       : side.photos.length) >= MIN_WARDROBE_PHOTOS) &&
     (updatedRequirements || Boolean(side.notes.trim()));
   const otherSideDone = wardrobeSideIsComplete(otherSideData);
   const brideHasAny = updatedRequirements
@@ -418,8 +424,8 @@ export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
           </div>
           {requireMinimums && (
             <p className="text-xs font-medium text-[#8C7043]" data-testid={`wardrobe-progress-${activeTab}`}>
-              {Math.min(activeLinkCount, MIN_WARDROBE_LINKS)} of {MIN_WARDROBE_LINKS} link ·{" "}
-              {Math.min(activePhotoCount, MIN_WARDROBE_PHOTOS)} of {MIN_WARDROBE_PHOTOS} photos
+              {Math.min(activeLinkCount, MIN_WARDROBE_LINKS)} of {MIN_WARDROBE_LINKS} link
+              {!hidePhotoUploader && <> · {Math.min(activePhotoCount, MIN_WARDROBE_PHOTOS)} of {MIN_WARDROBE_PHOTOS} photos</>}
             </p>
           )}
 

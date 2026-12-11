@@ -33,6 +33,12 @@ export function getWardrobePhotoEvents(side: Pick<WardrobeSideData, "photos" | "
   return side.photos.map((_, index) => side.photoEvents?.[index]?.trim() || "");
 }
 
+export function getWardrobeEventPhotos(side: WardrobeSideData, eventName: string): string[] {
+  const normalized = eventName.trim().toLocaleLowerCase();
+  const labels = getWardrobePhotoEvents(side);
+  return side.photos.filter((_, index) => labels[index].toLocaleLowerCase() === normalized);
+}
+
 /** Keep labels attached to the same image when the uploader removes photos or appends new ones. */
 export function reconcileWardrobePhotoEvents(
   previousPhotos: string[],

@@ -2728,6 +2728,7 @@ export default function App() {
                   requireMinimums={usesNewRequirements(answers)}
                   updatedRequirements={usesLatestRequirements(answers)}
                   hidePhotoUploader={isPhaseTwoQuestionnaire(answers)}
+                  wardrobeEvents={answers.wardrobeEvents}
                   focusTarget={
                     reviewDeepLink?.stepNumber === 13
                       ? {

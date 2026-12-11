@@ -28,7 +28,8 @@ import {
   type PhotoUploadEntry,
 } from "../lib/photoUploadManager.ts";
 import { getGroupedQ10People } from "./familyPeople.ts";
-import { getGroupedWardrobe } from "./wardrobe.ts";
+import { getGroupedWardrobe, getWardrobeEventPhotos } from "./wardrobe.ts";
+import { isPhaseTwoQuestionnaire } from "../config/questionnaireContent.ts";
 import { mergeAllSplitDecorEvents, sanitizeDecorEvents } from "./decorEvents.ts";
 import { isRequirementPhotoCountable, partnerName } from "./requirements.ts";
 
@@ -993,7 +994,30 @@ export function getPhotoIssues(
       });
     }
 
-    // Q13 Wardrobe photos minimum (3 per side)
+    if (isPhaseTwoQuestionnaire(answers)) {
+      for (const [side, owner, name] of [
+        ["bride", "partnerA", p1Label],
+        ["groom", "partnerB", p2Label],
+      ] as const) {
+        const events = answers.wardrobeEvents?.length
+          ? answers.wardrobeEvents
+          : [{ id: "missing_event", name: "Add an event" }];
+        for (const event of events) {
+          const hasPhoto = getWardrobeEventPhotos(groupedWardrobe[side], event.name)
+            .some((photo) => isRequirementPhotoCountable(photo, statusLookup));
+          if (!hasPhoto) addMissingRequired({
+            id: `req_q13_${side}_${event.id}`,
+            stepNumber: 13,
+            questionLabel: "Q10 · Wedding Outfits",
+            label: `Wardrobe (${name}) — ${event.name}`,
+            missingCount: 1,
+            owner,
+            target: { stepNumber: 13, kind: "q13_wardrobe", side },
+          });
+        }
+      }
+    } else {
+    // Older questionnaires retain their three-photo minimum per side.
     const usableBrideWardrobe = groupedWardrobe.bride.photos.filter((p) =>
       isRequirementPhotoCountable(p, statusLookup)
     ).length;
@@ -1022,6 +1046,8 @@ export function getPhotoIssues(
         owner: "partnerB",
         target: { stepNumber: 13, kind: "q13_wardrobe", side: "groom" },
       });
+    }
+
     }
 
     // Q14 Decor photos minimum (3 per active event in v3; Wedding only in v2)

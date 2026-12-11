@@ -26,7 +26,8 @@ import {
   type PhotoUploadStatus,
 } from "../lib/photoUploadManager.ts";
 import { getGroupedQ10People } from "./familyPeople.ts";
-import { getGroupedWardrobe } from "./wardrobe.ts";
+import { getGroupedWardrobe, getWardrobeEventPhotos } from "./wardrobe.ts";
+import { isPhaseTwoQuestionnaire } from "../config/questionnaireContent.ts";
 import { mergeAllSplitDecorEvents, sanitizeDecorEvents } from "./decorEvents.ts";
 import { normalizeWebUrl } from "./webLinks.ts";
 
@@ -213,15 +214,26 @@ export function checkWardrobeSide(
       `${MIN_WARDROBE_LINKS - links} inspiration ${plural(MIN_WARDROBE_LINKS - links, "link", "links")}`
     );
   }
-  if (photos < MIN_WARDROBE_PHOTOS) {
+  const perEvent = isPhaseTwoQuestionnaire(answers);
+  const events = answers.wardrobeEvents || [];
+  const missingEvents = perEvent
+    ? events.filter((event) => countRequirementPhotos(getWardrobeEventPhotos(side, event.name), statusLookup) < 1)
+    : [];
+  if (perEvent) {
+    if (!events.length) parts.push("an event with at least one outfit photo");
+    for (const event of missingEvents) parts.push(`1 outfit photo for ${event.name}`);
+  } else if (photos < MIN_WARDROBE_PHOTOS) {
     const need = MIN_WARDROBE_PHOTOS - photos;
     parts.push(`${need} more outfit ${plural(need, "photo", "photos")}`);
   }
   if (!updated && !hasNotes) parts.push("outfit notes");
-  const progress = `${Math.min(links, MIN_WARDROBE_LINKS)} of ${MIN_WARDROBE_LINKS} link · ${Math.min(
+  const photoProgress = perEvent
+    ? `${events.length - missingEvents.length} of ${events.length} events with a photo`
+    : `${Math.min(
     photos,
     MIN_WARDROBE_PHOTOS
-  )} of ${MIN_WARDROBE_PHOTOS} photos${!updated && hasNotes ? " · notes added" : ""}`;
+  )} of ${MIN_WARDROBE_PHOTOS} photos`;
+  const progress = `${Math.min(links, MIN_WARDROBE_LINKS)} of ${MIN_WARDROBE_LINKS} link · ${photoProgress}${!updated && hasNotes ? " · notes added" : ""}`;
   if (parts.length === 0) return { complete: true, message: null, progress };
   return {
     complete: false,

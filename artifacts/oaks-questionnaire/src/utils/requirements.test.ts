@@ -33,6 +33,7 @@ import {
 } from "./requirements.ts";
 import { createInitialAnswers, sanitizeAnswers } from "./answerSanitization.ts";
 import { normalizeWebUrl } from "./webLinks.ts";
+import { getPhotoIssues } from "./photoIssues.ts";
 
 function baseAnswers(
   stamped: boolean,
@@ -195,6 +196,42 @@ describe("New mandatory minimums (new drafts only)", () => {
     );
     assert.equal(validateQuestionStep(13, a).isComplete, false);
     assert.equal(checkWardrobeSide(a, "partnerA").complete, true);
+  });
+
+  test("Phase 2 wardrobe requires one photo per event and respects partner ownership", () => {
+    const a = { ...baseAnswers(true), questionnaireVersion: 3, photoSendGate: true };
+    a.wardrobeEvents = [{ id: "haldi", name: "Haldi" }];
+    a.wardrobe = {
+      bride: { notes: "", links: ["https://x.y"], photos: ["photos/haldi.jpg"], photoEvents: ["Haldi"] },
+      groom: { notes: "", links: ["https://x.y"], photos: [] },
+    };
+    assert.equal(validateQuestionStepForContext(13, a, "separate", "partnerA").isComplete, true);
+    assert.equal(validateQuestionStepForContext(13, a, "separate", "partnerB").isComplete, false);
+    assert.equal(validateQuestionStep(13, a).isComplete, false);
+    const missingWardrobe = () => getPhotoIssues(a, "separate", "partnerA", {
+      entryLookup: () => undefined, previewLookup: () => undefined,
+    }).filter((issue) => issue.type === "missing_required" && issue.stepNumber === 13);
+    assert.equal(missingWardrobe().some((issue) => issue.owner === "partnerA"), false);
+
+    // Extra photos for Haldi cannot satisfy a newly added Wedding event.
+    a.wardrobeEvents.push({ id: "wedding", name: "Wedding" });
+    a.wardrobe.bride.photos.push("photos/haldi2.jpg", "photos/haldi3.jpg");
+    a.wardrobe.bride.photoEvents!.push("Haldi", "Haldi");
+    assert.match(checkWardrobeSide(a, "partnerA").message!, /1 outfit photo for Wedding/);
+    assert.equal(missingWardrobe().filter((issue) => issue.owner === "partnerA").length, 1);
+    a.wardrobe.bride.photos.push("photos/wedding.jpg");
+    a.wardrobe.bride.photoEvents!.push(" wedding ");
+    assert.equal(checkWardrobeSide(a, "partnerA").complete, true);
+    assert.equal(checkWardrobeSide(a, "partnerA", (p) => p === "photos/wedding.jpg" ? "error" : "uploaded").complete, false);
+    a.wardrobe.groom.photos = ["photos/g-haldi.jpg", "photos/g-wedding.jpg"];
+    a.wardrobe.groom.photoEvents = ["Haldi", "Wedding"];
+    assert.equal(validateQuestionStep(13, a).isComplete, true);
+    assert.equal(missingWardrobe().length, 0);
+    a.wardrobe.bride.photos.pop();
+    a.wardrobe.bride.photoEvents!.pop();
+    assert.equal(validateQuestionStepForContext(13, a, "separate", "partnerA").isComplete, false);
+    a.wardrobeEvents = [];
+    assert.equal(checkWardrobeSide(a, "partnerA").complete, false);
   });
 
   test("Q14 v3: every active event is required and shared by both partners", () => {

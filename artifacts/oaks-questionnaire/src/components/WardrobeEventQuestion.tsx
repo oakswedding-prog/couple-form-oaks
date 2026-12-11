@@ -15,11 +15,11 @@ import { MAX_DECOR_EVENTS, normalizeEventName } from "../utils/decorEvents.ts";
 import {
   createEmptyWardrobeSide,
   getWardrobePhotoEvents,
+  getWardrobeEventPhotos,
   sanitizeWardrobeSide,
   withWardrobePhotoEvents,
 } from "../utils/wardrobe.ts";
 import { ImageUploader } from "./ImageUploader.tsx";
-import { MIN_WARDROBE_PHOTOS } from "../config/questionnaireRequirements.ts";
 import { countRequirementPhotos } from "../utils/requirements.ts";
 
 interface WardrobeEventQuestionProps {
@@ -40,14 +40,6 @@ interface WardrobeEventQuestionProps {
 }
 
 const SUGGESTED_EVENTS = ["Haldi", "Sangeet", "Wedding", "Reception"];
-
-function getEventPhotos(side: WardrobeSideData, eventName: string): string[] {
-  const normalized = eventName.trim().toLocaleLowerCase();
-  const eventLabels = getWardrobePhotoEvents(side);
-  return side.photos.filter(
-    (_, index) => eventLabels[index].trim().toLocaleLowerCase() === normalized
-  );
-}
 
 function replaceEventPhotos(
   side: WardrobeSideData,
@@ -177,7 +169,7 @@ export const WardrobeEventQuestion: React.FC<WardrobeEventQuestionProps> = ({
       <div>
         <h3 className="text-base font-semibold text-[#1A1A1A]">Wedding wardrobe by event</h3>
         <p className="mt-1 text-sm text-[#6B655D]">
-          Add events, then attach each partner&apos;s outfit photos and designer or store details.
+          Add at least one outfit photo per partner for each event. Designer and store details are optional.
         </p>
       </div>
 
@@ -281,17 +273,13 @@ export const WardrobeEventQuestion: React.FC<WardrobeEventQuestionProps> = ({
                 </p>
                 {requireMinimums && (
                   <p className="text-xs text-[#6B655D]">
-                    At least {MIN_WARDROBE_PHOTOS} photos across events ·{" "}
-                    {Math.min(
-                      countRequirementPhotos(currentSide.photos),
-                      MIN_WARDROBE_PHOTOS
-                    )}{" "}
-                    of {MIN_WARDROBE_PHOTOS} added
+                    At least 1 photo for this event ·{" "}
+                    {Math.min(countRequirementPhotos(getWardrobeEventPhotos(currentSide, currentEvent.name)), 1)} of 1 added
                   </p>
                 )}
               </div>
               <ImageUploader
-                images={getEventPhotos(currentSide, currentEvent.name)}
+                images={getWardrobeEventPhotos(currentSide, currentEvent.name)}
                 onChange={(photos) =>
                   updateSide(replaceEventPhotos(currentSide, currentEvent.name, photos))
                 }

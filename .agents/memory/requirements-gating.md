@@ -19,3 +19,9 @@ Q10 family-tree uploads and written notes are optional. Their absence or upload 
 **Why:** the user emphasized that only the VIP-list photos are a submission criterion.
 
 **How to apply:** keep tree uploads and notes outside mandatory-step and send gates, while retaining any optional tree images that finished uploading.
+
+For the 24-question flow, the outfit question (display Q10, not the older Q10 VIP question) needs at least one image per partner for each added event, not three images across events.
+
+**Why:** the user specified that one image is enough for each event and that adding another event requires at least one image for it.
+
+**How to apply:** apply this to returning and new 24-question drafts, preserve older questionnaire rules, and keep Continue and submission checks consistent.

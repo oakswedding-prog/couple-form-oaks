@@ -110,10 +110,12 @@ function buildHealthyNewDraft(): QuestionnaireAnswers {
       ],
       notes: "",
     },
+    wardrobeEvents: [{ id: "wardrobe_wedding", name: "Wedding" }],
     wardrobe: {
       bride: {
         notes: "",
         links: ["https://instagram.com/p/bride"],
+        photoEvents: ["Wedding", "Wedding", "Wedding"],
         photos: [
           "submissions/sub_test_1/uid1/wb1.jpg",
           "submissions/sub_test_1/uid1/wb2.jpg",
@@ -123,6 +125,7 @@ function buildHealthyNewDraft(): QuestionnaireAnswers {
       groom: {
         notes: "",
         links: ["https://instagram.com/p/groom"],
+        photoEvents: ["Wedding", "Wedding", "Wedding"],
         photos: [
           "submissions/sub_test_1/uid2/wg1.jpg",
           "submissions/sub_test_1/uid2/wg2.jpg",
