@@ -31,8 +31,8 @@ import {
   countValidWebLinks,
 } from "../utils/requirements.ts";
 import { INVALID_WEB_LINK_MESSAGE, normalizeWebUrl } from "../utils/webLinks.ts";
-import { VoiceTextarea } from "./VoiceTextarea.tsx";
 import { ImageUploader } from "./ImageUploader.tsx";
+import { VoiceTextarea } from "./VoiceTextarea.tsx";
 import { VideoLinksEditor } from "./VideoLinksEditor.tsx";
 
 interface WardrobeQuestionProps {
@@ -348,8 +348,8 @@ export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
 
       {/* Active Tab Content: 3 Cards in the exact same order */}
       <div role="tabpanel" className={`space-y-6 ${lockedOtherTab ? "hidden" : ""}`}>
-        {/* Card 1: Outfit Details & Styling Notes */}
-        <div className="p-4 sm:p-5 bg-[#FAFAFA] border border-[#E8E8E8] rounded-2xl space-y-2">
+        {/* The 24-question flow collects outfit details per event and does not show a separate notes field. */}
+        {!hidePhotoUploader && <div className="p-4 sm:p-5 bg-[#FAFAFA] border border-[#E8E8E8] rounded-2xl space-y-2">
           <label
             htmlFor={`q13-wardrobe-notes-${activeTab}`}
             className="block text-sm font-semibold text-[#1A1A1A]"
@@ -377,7 +377,7 @@ export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
             }
             rows={4}
           />
-        </div>
+        </div>}
 
         {/* Card 2: Reference Links (optional) */}
         <div className="space-y-2 p-4 sm:p-5 bg-[#FAFAFA] border border-[#E8E8E8] rounded-2xl">
