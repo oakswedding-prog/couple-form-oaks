@@ -64,11 +64,16 @@ import {
 } from "../utils/splitModeHelpers.ts";
 import { ShootDayCheatSheet } from "../components/ShootDayCheatSheet.tsx";
 import { DeleteSubmissionDialog } from "../components/DeleteSubmissionDialog.tsx";
+import { CoupleDetailsBlock } from "../components/CoupleDetailsBlock.tsx";
 import { EditorialBriefView } from "../components/EditorialBriefView.tsx";
 import { CoupleInterviewView } from "../components/CoupleInterviewView.tsx";
 import { CoupleLetterView } from "../components/CoupleLetterView.tsx";
 import { synthesizeCoupleLetter } from "../utils/coupleLetterGenerator.ts";
 import { exportToPdf, exportToDocx } from "../utils/exportBrief.ts";
+import {
+  exportFullResponsePdf,
+  exportFullResponsePptx,
+} from "../utils/fullResponseExports.ts";
 import {
   getPartnerRoleLabel,
   getRoleAwareQ10People,
@@ -129,6 +134,8 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
 
   // Download menu
   const [isDownloadOpen, setIsDownloadOpen] = useState<boolean>(false);
+  const [fullResponseExporting, setFullResponseExporting] = useState<"pdf" | "pptx" | null>(null);
+  const [fullResponseExportError, setFullResponseExportError] = useState<string | null>(null);
 
   // Active view tab & visited tab cache so switching back/forth is 0ms
   const [activeTab, setActiveTab] = useState<DetailTab>("letter");
@@ -626,6 +633,26 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
     ? "locked"
     : null;
   const isResumeLinkActive = linkInactiveReason === null && submission.finalized === false;
+
+  const handleFullResponseExport = async (format: "pdf" | "pptx") => {
+    setFullResponseExporting(format);
+    setFullResponseExportError(null);
+    try {
+      if (format === "pdf") {
+        await exportFullResponsePdf(effectiveSubmission);
+      } else {
+        await exportFullResponsePptx(effectiveSubmission);
+      }
+    } catch (exportError) {
+      setFullResponseExportError(
+        exportError instanceof Error
+          ? exportError.message
+          : "The full-response export could not be created. Please retry.",
+      );
+    } finally {
+      setFullResponseExporting(null);
+    }
+  };
 
   const renderSplitOverlayText = (
     key: OverlayFieldKey,
@@ -1479,14 +1506,48 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
                 : "hidden print:hidden"
             }
           >
-            <div className="border-b border-[#E5DDD2] pb-3">
-            <h2 className="font-cormorant text-3xl font-semibold text-[#1A1A1A]">
-              Full Questionnaire Responses
-            </h2>
-            <p className="text-sm text-[#7A756D] mt-0.5">
-              Exact questions and complete answers provided by {p1} &amp; {p2}
-            </p>
-          </div>
+            <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[#E5DDD2] pb-3">
+              <div>
+                <h2 className="font-cormorant text-3xl font-semibold text-[#1A1A1A]">
+                  Full Questionnaire Responses
+                </h2>
+                <p className="text-sm text-[#7A756D] mt-0.5">
+                  Exact questions and complete answers provided by {p1} &amp; {p2}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2 print:hidden">
+                <button
+                  type="button"
+                  data-testid="button-download-full-response-pdf"
+                  disabled={fullResponseExporting !== null}
+                  onClick={() => void handleFullResponseExport("pdf")}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#E8DFD3] bg-white px-3 py-2 text-xs font-medium text-[#8C7043] hover:bg-[#FAF7F2] cursor-pointer disabled:cursor-wait disabled:opacity-60"
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  {fullResponseExporting === "pdf" ? "Preparing PDF…" : "Download PDF"}
+                </button>
+                <button
+                  type="button"
+                  data-testid="button-download-full-response-pptx"
+                  disabled={fullResponseExporting !== null}
+                  onClick={() => void handleFullResponseExport("pptx")}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#E8DFD3] bg-white px-3 py-2 text-xs font-medium text-[#8C7043] hover:bg-[#FAF7F2] cursor-pointer disabled:cursor-wait disabled:opacity-60"
+                >
+                  <FileCode className="h-3.5 w-3.5" />
+                  {fullResponseExporting === "pptx" ? "Preparing PPTX…" : "Download PPTX"}
+                </button>
+              </div>
+            </div>
+            {fullResponseExportError && (
+              <p
+                role="alert"
+                data-testid="full-response-export-error"
+                className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
+              >
+                {fullResponseExportError}
+              </p>
+            )}
+            <CoupleDetailsBlock submission={effectiveSubmission} />
 
           {/* CHAPTER 1: YOUR STORY */}
           <ChapterSection
