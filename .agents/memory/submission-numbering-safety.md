@@ -19,3 +19,9 @@ Vercel can report a deployment as ready while a serverless function still fails 
 **Why:** A successful frontend build did not prove the trusted numbering endpoint could load or authenticate requests.
 
 **How to apply:** Compile the shared service to JavaScript before Vercel packages functions, explicitly include its output, and verify a live invalid-token request returns an authentication error rather than a function crash. Production identity validation can use Firebase's token-lookup endpoint; keep emulator verification separate.
+
+Chronological insertion can reassign a record that another concurrent recovery just numbered. Firestore remains gap-free, but that earlier response can already be stale by the time it reaches the browser.
+
+**Why:** Recovered drafts may have different saved timestamps, so a later transaction can insert an earlier draft into the ordered sequence and shift the first recovery.
+
+**How to apply:** After any admin recovery that may affect other labels, refresh the full submissions list from Firestore instead of trusting only the transaction response.

@@ -708,7 +708,7 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
         submissionId: generateStableSubmissionId(),
         ownerUid: "anon_deadline_test",
         answers: makeSampleAnswers(),
-        deadlineAt: Date.now() + 5,
+        deadlineAt: Date.now() + 100,
       },
       {
         writeSubmissionDoc: async () => {},
@@ -717,7 +717,7 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
           displayId: "#032",
         }),
         markDraftDone: async () =>
-          new Promise<void>((resolve) => setTimeout(resolve, 30)),
+          new Promise<void>((resolve) => setTimeout(resolve, 150)),
         finalizeSubmission: async () => {
           finalized = true;
         },
@@ -726,7 +726,7 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
     );
 
     assert.equal(result.completionReady, false);
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await new Promise((resolve) => setTimeout(resolve, 180));
     assert.equal(finalized, false);
   });
 

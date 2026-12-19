@@ -114,7 +114,8 @@ export class NumberingServiceError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
-    message: string
+    message: string,
+    readonly diagnostic?: string
   ) {
     super(message);
     this.name = "NumberingServiceError";
@@ -408,7 +409,8 @@ function validateRequest(value: unknown): NumberingRequest {
     ) &&
     (typeof request.submissionId !== "string" ||
       request.submissionId.length === 0 ||
-      request.submissionId.length > 200)
+      request.submissionId.length > 200 ||
+      request.submissionId.includes("/"))
   ) {
     throw new NumberingServiceError(
       400,
@@ -457,6 +459,30 @@ function validateRequest(value: unknown): NumberingRequest {
     );
   }
   return request as unknown as NumberingRequest;
+}
+
+function safeNumberingDiagnostic(error: unknown): string {
+  const raw =
+    error instanceof Error
+      ? `${error.name}: ${error.message}`
+      : String(error || "Unknown server error");
+  return raw
+    .replace(/Bearer\s+[^\s"']+/gi, "Bearer [redacted]")
+    .replace(/(?:gs:\/\/|https?:\/\/)[^\s"']+/gi, "[storage reference redacted]")
+    .replace(/[A-Za-z0-9_-]{32,}/g, "[identifier redacted]")
+    .replace(/\s+/g, " ")
+    .slice(0, 240);
+}
+
+function containsInlineImageData(value: unknown): boolean {
+  if (typeof value === "string") {
+    return /data:image\/[a-zA-Z0-9.+_-]+;base64,/i.test(value);
+  }
+  if (Array.isArray(value)) return value.some(containsInlineImageData);
+  if (value && typeof value === "object") {
+    return Object.values(value).some(containsInlineImageData);
+  }
+  return false;
 }
 
 function assertAtomicWriteLimit(writeCount: number): void {
@@ -635,7 +661,8 @@ async function findUnavailableStoredPhotos(
         throw new NumberingServiceError(
           503,
           "photo_verification_unavailable",
-          "Could not verify the saved photos in Storage. No records were changed."
+          "Could not verify the saved photos in Storage. No records were changed.",
+          safeNumberingDiagnostic(error)
         );
       }
     })
@@ -670,12 +697,56 @@ function firestoreDataFingerprint(value: unknown): string {
     .digest("hex");
 }
 
+function stripPhotoStatusUpdateTimes(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripPhotoStatusUpdateTimes);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .filter(([key]) => key !== "updatedAt")
+        .map(([key, entry]) => [key, stripPhotoStatusUpdateTimes(entry)])
+    );
+  }
+  return value;
+}
+
+function mergeRecoveredPhotoStatuses(
+  draftStatuses: unknown,
+  submissionStatuses: unknown
+): Record<string, unknown> {
+  const draftMap =
+    draftStatuses && typeof draftStatuses === "object" && !Array.isArray(draftStatuses)
+      ? (draftStatuses as Record<string, unknown>)
+      : {};
+  const submissionMap =
+    submissionStatuses &&
+    typeof submissionStatuses === "object" &&
+    !Array.isArray(submissionStatuses)
+      ? (submissionStatuses as Record<string, unknown>)
+      : {};
+  const merged: Record<string, unknown> = { ...submissionMap, ...draftMap };
+
+  for (const [key, submissionStatus] of Object.entries(submissionMap)) {
+    if (!(key in draftMap)) continue;
+    if (
+      firestoreDataFingerprint(stripPhotoStatusUpdateTimes(draftMap[key])) !==
+      firestoreDataFingerprint(stripPhotoStatusUpdateTimes(submissionStatus))
+    ) {
+      throw new NumberingServiceError(
+        409,
+        "recovered_photo_status_conflict",
+        "The draft and recovered submission contain conflicting photo records. No data was changed; review the records before restoring."
+      );
+    }
+  }
+  return merged;
+}
+
 function validateRecoveredSubmissionPair(
   submissionId: string,
   draftId: string,
   submission: DocumentData | undefined,
   draft: DocumentData | undefined
-): void {
+): Record<string, unknown> {
   if (!submission || submission.recoveredFromDraft !== true) {
     throw new NumberingServiceError(
       404,
@@ -716,6 +787,20 @@ function validateRecoveredSubmissionPair(
       "The linked draft or submission is missing saved answers. No data was changed."
     );
   }
+  if (
+    firestoreDataFingerprint(draft.answers) !==
+    firestoreDataFingerprint(submission.answers)
+  ) {
+    throw new NumberingServiceError(
+      409,
+      "recovered_answers_mismatch",
+      "The draft and recovered submission contain different saved answers. No data was changed; review the records before restoring."
+    );
+  }
+  const mergedPhotoStatuses = mergeRecoveredPhotoStatuses(
+    draft.photoStatuses,
+    submission.photoStatuses
+  );
   const recoveredAt =
     parseSubmittedAt(submission.recoveredAt) ||
     parseSubmittedAt(submission.updatedAt);
@@ -729,6 +814,7 @@ function validateRecoveredSubmissionPair(
       "The one-hour return window has expired. No data was changed."
     );
   }
+  return mergedPhotoStatuses;
 }
 
 export async function readAdminMoodboardImage(input: {
@@ -849,7 +935,7 @@ async function recoverDraftWithNumbering(
     !suppliedRecord.answers ||
     typeof suppliedRecord.answers !== "object" ||
     Array.isArray(suppliedRecord.answers) ||
-    /^data:image\//i.test(JSON.stringify(suppliedRecord))
+    containsInlineImageData(suppliedRecord)
   ) {
     throw new NumberingServiceError(
       400,
@@ -1005,7 +1091,12 @@ async function restoreRecoveredSubmission(
   ]);
   const submission = submissionSnapshot.data();
   const draft = draftSnapshot.data();
-  validateRecoveredSubmissionPair(submissionId, draftId, submission, draft);
+  const verifiedPhotoStatuses = validateRecoveredSubmissionPair(
+    submissionId,
+    draftId,
+    submission,
+    draft
+  );
 
   const references = collectStoredPhotoReferences({
     draftAnswers: draft!.answers,
@@ -1038,7 +1129,7 @@ async function restoreRecoveredSubmission(
       ]);
     const currentSubmission = currentSubmissionSnapshot.data();
     const currentDraft = currentDraftSnapshot.data();
-    validateRecoveredSubmissionPair(
+    const currentPhotoStatuses = validateRecoveredSubmissionPair(
       submissionId,
       draftId,
       currentSubmission,
@@ -1068,6 +1159,10 @@ async function restoreRecoveredSubmission(
       status: "draft",
       linkLocked: false,
       revoked: false,
+      photoStatuses:
+        Object.keys(verifiedPhotoStatuses).length > 0
+          ? currentPhotoStatuses
+          : FieldValue.delete(),
       submittedAt: FieldValue.delete(),
       updatedAt: nowIso,
       linkExpiresAt: Timestamp.fromMillis(linkExpiryMs),
@@ -1311,15 +1406,23 @@ export async function handleSubmissionNumberingRequest(input: {
     if (error instanceof NumberingServiceError) {
       return {
         status: error.status,
-        body: { success: false, code: error.code, error: error.message },
+        body: {
+          success: false,
+          code: error.code,
+          error: error.message,
+          ...(error.diagnostic ? { diagnostic: error.diagnostic } : {}),
+        },
       };
     }
+    const diagnostic = safeNumberingDiagnostic(error);
+    console.error("Trusted submission numbering failed:", diagnostic);
     return {
       status: 500,
       body: {
         success: false,
         code: "numbering_failed",
-        error: "Could not safely update submission numbers. No numbering transaction was committed.",
+        error: "Could not safely update submission numbers. Nothing was changed; please try again.",
+        diagnostic,
       },
     };
   }

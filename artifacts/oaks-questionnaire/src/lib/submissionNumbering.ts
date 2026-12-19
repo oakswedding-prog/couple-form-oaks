@@ -32,7 +32,9 @@ export interface RecoveredSubmissionNumberingResult extends RenumberResult {
 
 interface NumberingResponse<T> {
   success: boolean;
+  code?: string;
   error?: string;
+  diagnostic?: string;
   revision?: string;
   number?: { sequenceNumber: number; displayId: string };
   result?: T;
@@ -60,9 +62,12 @@ async function requestNumbering<T>(
     | NumberingResponse<T>
     | null;
   if (!response.ok || !payload?.success) {
-    throw new Error(
+    const error = new Error(
       payload?.error || `Submission numbering request failed (${response.status}).`
-    );
+    ) as Error & { code?: string; diagnostic?: string };
+    error.code = payload?.code;
+    error.diagnostic = payload?.diagnostic;
+    throw error;
   }
   return payload;
 }

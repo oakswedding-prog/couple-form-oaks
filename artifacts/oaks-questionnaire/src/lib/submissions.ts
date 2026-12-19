@@ -2109,8 +2109,8 @@ export async function recoverOrphanedStorageFolder(
 }
 
 /**
- * Admin: Converts an unfinished online draft into a full SubmissionRecord in Firestore
- * (helpful when a couple answered all questions in their draft but never tapped Send).
+ * Admin: atomically converts an unfinished online draft into a numbered
+ * SubmissionRecord through the trusted numbering service.
  */
 export async function recoverDraftAsSubmission(
   draft: DraftRecord
@@ -2160,14 +2160,22 @@ export async function recoverDraftAsSubmission(
       record as unknown as Record<string, unknown>
     );
   } catch (error) {
+    const diagnostic =
+      error && typeof error === "object" && "diagnostic" in error
+        ? String((error as { diagnostic?: unknown }).diagnostic || "")
+        : "";
     await logSubmissionError({
       step: "draft_recovery_numbering",
       error,
       submissionId,
-      extraMessage:
+      extraMessage: [
         error instanceof Error
           ? error.message
           : "The trusted numbering service rejected draft recovery.",
+        diagnostic,
+      ]
+        .filter(Boolean)
+        .join(" — "),
     });
     throw error;
   }
@@ -2189,8 +2197,8 @@ export async function recoverDraftAsSubmission(
 }
 
 /**
- * Admin: reverses a draft recovery only when its original unnumbered submission
- * and linked submitted draft still match. Both documents change atomically.
+ * Admin: restores the linked draft through the trusted service after verifying
+ * the answers and Storage photos; numbering changes commit atomically.
  */
 export async function returnRecoveredSubmissionToDraft(
   submission: SubmissionRecord
@@ -2212,14 +2220,22 @@ export async function returnRecoveredSubmissionToDraft(
     cacheSubmissionNumberChanges(result.changes);
     return result;
   } catch (error) {
+    const diagnostic =
+      error && typeof error === "object" && "diagnostic" in error
+        ? String((error as { diagnostic?: unknown }).diagnostic || "")
+        : "";
     await logSubmissionError({
       step: "recovered_draft_restore",
       error,
       submissionId: submission.id,
-      extraMessage:
+      extraMessage: [
         error instanceof Error
           ? error.message
           : "The recovered draft could not be restored safely.",
+        diagnostic,
+      ]
+        .filter(Boolean)
+        .join(" — "),
     });
     throw error;
   }

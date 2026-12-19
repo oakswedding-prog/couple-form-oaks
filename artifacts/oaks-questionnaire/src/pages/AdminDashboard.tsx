@@ -614,21 +614,37 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleRecoverDraft = async (draft: DraftRecord) => {
     setRecoveringDraftId(draft.id);
     setRecoveryNotice(null);
+    setDraftsError(null);
     try {
-      const { submission: recovered, changes } = await recoverDraftAsSubmission(draft);
-      setSubmissions((prev) =>
-        sortSubmissionsNewestFirst([
-          ...applyNumberChanges(prev, changes).filter((item) => item.id !== recovered.id),
-          recovered,
-        ])
-      );
+      const { submission: recoveredSubmission, changes } =
+        await recoverDraftAsSubmission(draft);
+      let recovered = recoveredSubmission;
+      const fallbackSubmissions = sortSubmissionsNewestFirst([
+        ...applyNumberChanges(submissions, changes).filter(
+          (item) => item.id !== recoveredSubmission.id
+        ),
+        recoveredSubmission,
+      ]);
+      try {
+        const freshSubmissions = await getSubmissions(true);
+        setSubmissions(freshSubmissions);
+        recovered =
+          freshSubmissions.find((item) => item.id === recoveredSubmission.id) ||
+          recoveredSubmission;
+      } catch {
+        setSubmissions(fallbackSubmissions);
+      }
       setDrafts((prev) => prev.filter((d) => d.id !== draft.id));
       setAllDrafts((prev) => prev.filter((d) => d.id !== draft.id));
       setRecoveryNotice(
         `Recovered "${recovered.partner1} & ${recovered.partner2}" as ${recovered.displayId}.`
       );
     } catch (err: any) {
-      setDraftsError(err?.message || "Could not recover this draft.");
+      setDraftsError(
+        `Could not assign a number, nothing was changed, please try again. ${
+          err?.message || "The draft remains in Missing or Unfinished."
+        }`
+      );
       try {
         setErrorLogs(await getSubmissionErrors(100));
       } catch {

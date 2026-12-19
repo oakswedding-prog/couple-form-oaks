@@ -255,6 +255,15 @@ test(
         updatedAt: "2026-11-07T10:00:00.000Z",
         partner1: "Recovered One",
         answers: { eventPhoto: "submissions/recovered-numbering-one/photo.png" },
+        submissionPhotoStatuses: {
+          eventPhoto: {
+            id: "eventPhoto",
+            category: "wardrobe",
+            status: "uploaded",
+            storagePath: "submissions/recovered-numbering-one/photo.png",
+            updatedAt: "2026-11-07T10:00:00.000Z",
+          },
+        },
       },
       {
         id: "resume-token-recovered-numbering-two",
@@ -283,6 +292,49 @@ test(
       });
     }
 
+    const staleDraft = {
+      id: "resume-token-recovery-stale-draft",
+      submissionId: "recovered-numbering-stale-draft",
+      originalUpdatedAt: "2026-11-06T10:00:00.000Z",
+      liveUpdatedAt: "2026-11-06T10:05:00.000Z",
+      answers: { notes: "The latest saved answer remains in this draft" },
+    };
+    await db.doc(`drafts/${staleDraft.id}`).set({
+      ownerUid: couple.uid,
+      submissionId: staleDraft.submissionId,
+      status: "draft",
+      updatedAt: staleDraft.liveUpdatedAt,
+      answers: staleDraft.answers,
+    });
+    const staleRecovery = await handleSubmissionNumberingRequest({
+      authorization: `Bearer ${adminToken}`,
+      body: {
+        action: "recover",
+        submissionId: staleDraft.submissionId,
+        draftId: staleDraft.id,
+        sourceDraftUpdatedAt: staleDraft.originalUpdatedAt,
+        submission: {
+          id: staleDraft.submissionId,
+          resumeToken: staleDraft.id,
+          recoveredFromDraft: true,
+          ownerUid: couple.uid,
+          partner1: "Stale",
+          partner2: "Draft",
+          answers: staleDraft.answers,
+        },
+      },
+    });
+    assert.equal(staleRecovery.status, 409);
+    assert.equal(
+      (await db.doc(`submissions/${staleDraft.submissionId}`).get()).exists,
+      false,
+      "A rejected recovery never creates an unnumbered submission"
+    );
+    const stillActiveStaleDraft = (await db.doc(`drafts/${staleDraft.id}`).get()).data();
+    assert.equal(stillActiveStaleDraft?.status, "draft");
+    assert.equal(stillActiveStaleDraft?.updatedAt, staleDraft.liveUpdatedAt);
+    assert.deepEqual(stillActiveStaleDraft?.answers, staleDraft.answers);
+
     const recoveryBody = (draft: (typeof recoveredDrafts)[number]) => ({
       action: "recover",
       submissionId: draft.submissionId,
@@ -296,6 +348,9 @@ test(
         partner1: draft.partner1,
         partner2: "Test Couple",
         answers: draft.answers,
+        ...("submissionPhotoStatuses" in draft
+          ? { photoStatuses: draft.submissionPhotoStatuses }
+          : {}),
       },
     });
 
@@ -321,13 +376,20 @@ test(
       concurrentRecoveries.every((result) => result.status === 200),
       JSON.stringify(concurrentRecoveries.map((result) => result.body))
     );
+    const finalRecoveredNumbers = await Promise.all(
+      recoveredDrafts.map(async (draft) => {
+        const data = (await db.doc(`submissions/${draft.submissionId}`).get()).data();
+        return { sequenceNumber: data?.sequenceNumber, displayId: data?.displayId };
+      })
+    );
     assert.deepEqual(
-      concurrentRecoveries
-        .map((result) => result.body.number as { sequenceNumber: number })
-        .map((number) => number.sequenceNumber)
-        .sort((left, right) => left - right),
+      finalRecoveredNumbers.map((number) => number.sequenceNumber).sort((a, b) => a - b),
       [6, 7],
-      "Concurrent draft recoveries receive distinct consecutive numbers"
+      "Concurrent recovery transactions leave distinct consecutive numbers in Firestore"
+    );
+    assert.deepEqual(
+      finalRecoveredNumbers.map((number) => number.displayId).sort(),
+      ["#006", "#007"]
     );
     for (const draft of recoveredDrafts) {
       const recovered = (await db.doc(`submissions/${draft.submissionId}`).get()).data();
@@ -357,6 +419,12 @@ test(
     assert.equal(restoredDraft?.linkLocked, false);
     assert.equal(restoredDraft?.revoked, false);
     assert.deepEqual(restoredDraft?.answers, recoveredDrafts[0].answers);
+    assert.equal(
+      (restoredDraft?.photoStatuses as Record<string, { storagePath?: string }>)
+        ?.eventPhoto?.storagePath,
+      retainedImagePath,
+      "Photo status metadata on the recovered record is preserved on the draft"
+    );
     assert.ok(restoredDraft?.linkExpiresAt);
     assert.equal(
       (await db.doc(`submissions/${recoveredDrafts[1].submissionId}`).get()).data()?.displayId,
@@ -386,6 +454,10 @@ test(
       body: recoveryBody(missingPhotoDraft),
     });
     assert.equal(missingPhotoRecovery.status, 200);
+    assert.deepEqual(missingPhotoRecovery.body.number, {
+      sequenceNumber: 7,
+      displayId: "#007",
+    });
     const missingPhotoRestore = await handleSubmissionNumberingRequest({
       authorization: `Bearer ${adminToken}`,
       body: {
@@ -407,8 +479,29 @@ test(
       "A missing photo leaves the draft unchanged"
     );
 
+    await db.doc(`submissions/${recoveredDrafts[1].submissionId}`).update({
+      recoveredAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+    });
+    const expiredRestore = await handleSubmissionNumberingRequest({
+      authorization: `Bearer ${adminToken}`,
+      body: {
+        action: "restore-recovered",
+        submissionId: recoveredDrafts[1].submissionId,
+        draftId: recoveredDrafts[1].id,
+      },
+    });
+    assert.equal(expiredRestore.status, 410);
+    assert.equal(
+      (await db.doc(`drafts/${recoveredDrafts[1].id}`).get()).data()?.status,
+      "submitted",
+      "An expired restore action leaves the draft unchanged"
+    );
+
     const recoveredCleanup = db.batch();
-    for (const draft of [...recoveredDrafts, missingPhotoDraft]) {
+    for (const draft of [...recoveredDrafts, missingPhotoDraft, {
+      id: staleDraft.id,
+      submissionId: staleDraft.submissionId,
+    }]) {
       recoveredCleanup.delete(db.doc(`drafts/${draft.id}`));
       recoveredCleanup.delete(db.doc(`submissions/${draft.submissionId}`));
     }
