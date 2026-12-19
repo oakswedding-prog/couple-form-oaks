@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { JWTPayload } from "jose";
-import { isStudioAdmin, verifyFirebaseToken } from "./ai-security";
-import { getEmailAdminFirestore } from "./email-admin-firestore";
+import { isStudioAdmin, verifyFirebaseToken } from "./firebase-auth-verify.js";
+import { getEmailAdminFirestore } from "./email-admin-firestore.js";
 
 export type EmailKind = "studio" | "couple";
 export type EmailDeliveryStatus = "sent" | "delivered" | "bounced" | "failed" | "skipped";

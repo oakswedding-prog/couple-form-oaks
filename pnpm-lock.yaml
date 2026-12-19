@@ -178,6 +178,12 @@ importers:
       firebase-admin:
         specifier: ^14.5.1
         version: 14.5.1(@firebase/app-compat@0.5.23)(@firebase/app@0.16.7)
+      jose:
+        specifier: ^6.2.18
+        version: 6.2.18
+      svix:
+        specifier: ^2.11.2
+        version: 2.11.2
     devDependencies:
       '@types/node':
         specifier: 'catalog:'

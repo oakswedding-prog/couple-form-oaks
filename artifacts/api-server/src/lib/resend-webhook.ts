@@ -1,5 +1,5 @@
 import { Webhook } from "svix";
-import { applyResendWebhookEvent } from "./email-notifications";
+import { applyResendWebhookEvent } from "./email-notifications.js";
 
 function header(req: any, name: string): string {
   const value = req.headers?.[name] ?? req.headers?.[name.toLowerCase()];
