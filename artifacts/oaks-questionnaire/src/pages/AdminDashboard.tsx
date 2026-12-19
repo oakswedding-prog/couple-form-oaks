@@ -55,6 +55,7 @@ import {
   recoverDraftAsSubmission,
   returnRecoveredSubmissionToDraft,
 } from "../lib/submissions.ts";
+import { clearSubmissionEmailWarning } from "../lib/adminMeta.ts";
 import {
   getAllAdminDrafts,
   deleteAdminDraft,
@@ -264,6 +265,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [isRenumberDialogOpen, setIsRenumberDialogOpen] = useState(false);
   const [renumberPreviewError, setRenumberPreviewError] = useState<string | null>(null);
   const [isLoadingRenumberPreview, setIsLoadingRenumberPreview] = useState(false);
+  const [clearingEmailWarnings, setClearingEmailWarnings] = useState(false);
   const [isApplyingRenumberPreview, setIsApplyingRenumberPreview] = useState(false);
 
   useEffect(() => {
@@ -816,6 +818,68 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     [submissions]
   );
 
+  const emailWarningSubmissions = useMemo(
+    () =>
+      submissions.filter((submission) =>
+        getSubmissionAttentionReasons(submission, errorLogs).some(
+          (reason) =>
+            reason === "Email not sent" ||
+            reason.startsWith("Studio alert:") ||
+            reason.startsWith("Couple receipt:")
+        )
+      ),
+    [submissions, errorLogs]
+  );
+
+  const handleClearEmailWarnings = async () => {
+    const targets = [...emailWarningSubmissions];
+    if (targets.length === 0 || clearingEmailWarnings) return;
+    const preview = targets
+      .slice(0, 10)
+      .map((submission) => `${submission.displayId || "Unnumbered"} — ${submission.partner1} & ${submission.partner2}`)
+      .join("\n");
+    const moreLine = targets.length > 10 ? `\n…and ${targets.length - 10} more.` : "";
+    const confirmed = window.confirm(
+      `Preview: this will clear the email warning for ${targets.length} submission(s):\n${preview}${moreLine}\n\nThis will not send emails or change any other warning. The admin and time will be recorded. Continue?`
+    );
+    if (!confirmed) return;
+
+    setClearingEmailWarnings(true);
+    let cleared = 0;
+    const clearResults = await Promise.allSettled(
+      targets.map(async (submission) => {
+        const audit = await clearSubmissionEmailWarning(submission.id);
+        return { id: submission.id, ...audit };
+      })
+    );
+    const successful = clearResults.flatMap((result) =>
+      result.status === "fulfilled" ? [result.value] : []
+    );
+    cleared = successful.length;
+    if (successful.length > 0) {
+      const byId = new Map(successful.map((entry) => [entry.id, entry]));
+      setSubmissions((previous) =>
+        previous.map((submission) => {
+          const audit = byId.get(submission.id);
+          return audit
+            ? {
+                ...submission,
+                emailWarningClearedAt: audit.clearedAt,
+                emailWarningClearedByEmail: audit.clearedByEmail,
+              }
+            : submission;
+        })
+      );
+    }
+    const failed = clearResults.length - cleared;
+    setRecoveryNotice(
+      failed === 0
+        ? `Cleared email warnings for ${cleared} submission${cleared === 1 ? "" : "s"}. No emails were sent.`
+        : `Cleared ${cleared} of ${targets.length} email warning${targets.length === 1 ? "" : "s"}; ${failed} could not be saved. No emails were sent.`
+    );
+    setClearingEmailWarnings(false);
+  };
+
   const draftFilterCounts = useMemo(
     () => countDraftsByMissingFilter(drafts),
     [drafts]
@@ -1065,8 +1129,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               )}
             </div>
 
-            {missingNumberCount > 0 && (
-              <div className="flex justify-end">
+            {(missingNumberCount > 0 || emailWarningSubmissions.length > 0) && (
+              <div className="flex justify-end gap-2">
+                {emailWarningSubmissions.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleClearEmailWarnings()}
+                    disabled={clearingEmailWarnings}
+                    className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-xs font-semibold text-red-800 transition-colors hover:bg-red-100 disabled:cursor-wait disabled:opacity-60"
+                  >
+                    {clearingEmailWarnings
+                      ? "Clearing…"
+                      : `Clear email warnings (${emailWarningSubmissions.length})`}
+                  </button>
+                )}
+                {missingNumberCount > 0 && (
                 <button
                   type="button"
                   onClick={() => void handleLoadRenumberPreview()}
@@ -1078,6 +1155,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     ? "Preparing preview…"
                     : `Assign missing numbers (${missingNumberCount})`}
                 </button>
+                )}
               </div>
             )}
 

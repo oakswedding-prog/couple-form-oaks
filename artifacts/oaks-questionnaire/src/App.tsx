@@ -1547,7 +1547,17 @@ export default function App() {
           setAnswers((prev) => ({ ...prev, phone: v }))
         }
         onEmailChange={(v) =>
-          setAnswers((prev) => ({ ...prev, email: v }))
+          setAnswers((prev) => {
+            const partnerEmails = { ...prev.partnerEmails };
+            if (fillMode === "separate") {
+              partnerEmails[activePartner] = v;
+            }
+            return {
+              ...prev,
+              email: v,
+              ...(fillMode === "separate" ? { partnerEmails } : {}),
+            };
+          })
         }
         onOpenAdmin={() => navigateTo("/admin")}
         onBegin={handleBegin}

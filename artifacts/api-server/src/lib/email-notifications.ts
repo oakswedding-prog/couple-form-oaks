@@ -641,16 +641,23 @@ export function createNotifyHandler(dependencies: HandlerDependencies = {}) {
     }
     if (!record) return jsonError(res, 404, "Submission not found.");
 
+    const resendRequested =
+      body.resendType === "studio" ||
+      body.resendType === "couple" ||
+      body.resendType === "both";
     const resendKind = body.resendType === "studio" || body.resendType === "couple"
       ? body.resendType as EmailKind
       : undefined;
-    if (resendKind && !isAdmin) return jsonError(res, 403, "Studio admin access is required to resend email.");
+    if (resendRequested && !isAdmin) return jsonError(res, 403, "Studio admin access is required to resend email.");
     if (!isAdmin && !isAuthorizedParticipant(identity, record)) {
       return jsonError(res, 403, "This sign-in is not a participant on the submission.");
     }
-    const onlyRecipient = resendKind ? trimText(body.recipient, 320) : undefined;
-    if (resendKind && (!onlyRecipient || !isValidEmail(onlyRecipient))) {
+    const onlyRecipient = body.recipient ? trimText(body.recipient, 320) : undefined;
+    if (resendRequested && onlyRecipient && !isValidEmail(onlyRecipient)) {
       return jsonError(res, 400, "Select a valid recipient for the resend.");
+    }
+    if (onlyRecipient && !resendKind) {
+      return jsonError(res, 400, "A recipient can only be selected for one email type.");
     }
 
     const result = await send({

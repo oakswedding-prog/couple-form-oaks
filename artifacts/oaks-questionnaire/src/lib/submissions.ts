@@ -477,7 +477,35 @@ export function getSubmissionAttentionReasons(
     record.emailNotificationStatus !== "sent" &&
     (record.emailNotificationStatus === "failed" || hasLoggedEmailError)
   ) {
-    reasons.push("Email not sent");
+    const deliveryFailures = Array.isArray(record.emailDelivery)
+      ? record.emailDelivery.filter((entry) =>
+          entry.status === "failed" || entry.status === "skipped" || entry.status === "bounced"
+        )
+      : [];
+    const detailedReasons = deliveryFailures.map((entry) => {
+      const label = entry.kind === "studio" ? "Studio alert" : "Couple receipt";
+      if (entry.status === "bounced") return `${label}: bounced`;
+      if (entry.status === "skipped") {
+        return `${label}: ${entry.error?.toLowerCase().includes("missing")
+          ? "email missing"
+          : "email invalid"}`;
+      }
+      if (entry.httpStatus) return `${label}: Resend error ${entry.httpStatus}`;
+      return `${label}: ${entry.error || "send failed"}`;
+    });
+    const loggedReasons = Array.isArray(submissionErrors)
+      ? submissionErrors
+          .filter((entry) => entry.submissionId === record.id && entry.step === "post_save_notify_email")
+          .map((entry) => {
+            const label = entry.question || "Email";
+            const message = entry.message || entry.errorCode || "send failed";
+            return `${label}: ${message}`;
+          })
+      : [];
+    const uniqueDetails = Array.from(
+      new Set(detailedReasons.length > 0 ? detailedReasons : loggedReasons)
+    );
+    reasons.push(...(uniqueDetails.length > 0 ? uniqueDetails : ["Email not sent"]));
   }
 
   const blockedSendError =
@@ -738,7 +766,23 @@ export async function parseNotifyApiResponse(res: {
   status: number;
   headers?: { get?: (name: string) => string | null };
   text: () => Promise<string>;
-}): Promise<{ notified: boolean; coupleReceiptSent: boolean }> {
+}): Promise<{
+  notified: boolean;
+  coupleReceiptSent: boolean;
+  success?: boolean;
+  results?: Array<{
+    kind: "studio" | "couple";
+    recipient: string;
+    status: "sent" | "delivered" | "bounced" | "failed" | "skipped";
+    attemptedAt: string;
+    attempts: number;
+    httpStatus?: number;
+    messageId?: string;
+    error?: string;
+    runId: string;
+  }>;
+  errors?: string[];
+}> {
   const contentType = res.headers?.get?.("content-type") || "";
   const rawText = await res.text();
 
@@ -760,36 +804,39 @@ export async function parseNotifyApiResponse(res: {
   }
 
   const errorsList: string[] = Array.isArray(parsed.errors) ? parsed.errors : [];
-  // Studio delivery is required; an expected couple receipt must also succeed unless skipped.
-  const studioFailed = Boolean(parsed.studio && parsed.studio.sent === false);
-  const coupleSkipped = parsed.couple?.skipped === true;
-  const coupleFailed =
-    parsed.coupleReceiptSent === false && !coupleSkipped;
+  const failedResult = Array.isArray(parsed.results)
+    ? parsed.results.find((entry: any) =>
+        entry?.status === "failed" ||
+        entry?.status === "skipped" ||
+        entry?.status === "bounced"
+      )
+    : undefined;
   const failed =
     !res.ok ||
     parsed.success === false ||
-    parsed.notified === false ||
-    studioFailed ||
-    coupleFailed ||
     (errorsList.length > 0 && !parsed.studio);
 
   if (failed) {
     const detail =
-      errorsList.length > 0
+      failedResult?.error ||
+      (errorsList.length > 0
         ? errorsList.join(" | ")
-        : parsed.error || `Notify endpoint returned HTTP ${res.status}`;
-    const resendErr: any = new Error(`HTTP ${res.status}: ${detail}`.slice(0, 300));
-    const coupleStatus = Number(parsed.couple?.status);
-    resendErr.code =
-      coupleFailed && !studioFailed
-        ? `email/http-${Number.isFinite(coupleStatus) && coupleStatus > 0 ? coupleStatus : 502}`
-        : `email/http-${res.status}`;
+        : parsed.error || `Notify endpoint returned HTTP ${res.status}`);
+    const errorStatus = Number(failedResult?.httpStatus || res.status);
+    const resendErr: any = new Error(`${detail}`.slice(0, 500));
+    resendErr.code = Number.isFinite(errorStatus) && errorStatus > 0
+      ? `email/http-${errorStatus}`
+      : "email/provider-failure";
+    resendErr.delivery = parsed;
     throw resendErr;
   }
 
   return {
     notified: Boolean(parsed.notified),
     coupleReceiptSent: Boolean(parsed.coupleReceiptSent),
+    success: Boolean(parsed.success),
+    results: Array.isArray(parsed.results) ? parsed.results : [],
+    errors: errorsList,
   };
 }
 
@@ -977,6 +1024,7 @@ export async function executeBulletproofSubmit(
     existingDisplayId?: string;
     fillMode?: FillMode;
     partnerProgress?: PartnerProgressMap;
+    activePartner?: PartnerSlot;
     participantUids?: string[];
     submittedIncompletePartner?: string;
     deadlineAt?: number;
@@ -993,6 +1041,7 @@ export async function executeBulletproofSubmit(
     existingDisplayId,
     fillMode,
     partnerProgress,
+    activePartner,
     participantUids,
     submittedIncompletePartner,
     deadlineAt,
@@ -1156,20 +1205,8 @@ export async function executeBulletproofSubmit(
     if (deps.notifyStudioAndCouple && !notificationsAlreadySent) {
       const notifyPayload = {
         submissionId,
-        displayId: assignedDisplayId,
-        partner1: submissionData.partner1,
-        partner2: submissionData.partner2,
-        weddingDate: submissionData.weddingDate,
-        phone: submissionData.phone,
-        email: submissionData.email,
-        submittedAt,
-        uploadedPhotoCount: photoReport.uploadedCount,
-        notAddedPhotoSlotCount: photoReport.notAddedCount,
-        failedPhotoCount: photoReport.failedCount + photoReport.lostCount,
-        lostPhotoCount: photoReport.lostCount,
-        uploadingPhotoCount: photoReport.uploadingCount,
-        totalPhotoCount: sanitized.totalCount,
-        pendingPhotoCount: photoReport.uploadingCount,
+        activePartner,
+        notificationRunId: `${submissionId}-${activePartner || "together"}-${submittedAt}`,
       };
       const emailTask = (async () => {
         if (!numberingConfirmed) {
@@ -1656,10 +1693,13 @@ export async function createSubmission(
       ownerUid: existingSubmissionData?.ownerUid || authRes.uid,
       answers: answersForSubmission,
       notificationsAlreadySent:
-        existingSubmissionData?.emailNotificationStatus === "sent",
+        existingSubmissionData?.emailNotificationStatus === "sent" &&
+        (mode !== "separate" ||
+          existingSubmissionData?.emailNotificationPartnerSlot === activePartner),
       existingDisplayId: existingSubmissionData?.displayId,
       fillMode: options?.fillMode || answersForSubmission.fillMode,
       partnerProgress: options?.partnerProgress,
+      activePartner,
       participantUids: mergedParticipants,
       submittedIncompletePartner: options?.submittedIncompletePartner,
       deadlineAt,
@@ -1707,9 +1747,18 @@ export async function createSubmission(
       },
       // Every submission (together, or each partner separately) alerts the studio.
       notifyStudioAndCouple: async (body) => {
+        const idToken = await auth.currentUser?.getIdToken();
+        if (!idToken) {
+          throw Object.assign(new Error("A verified sign-in is required to send email."), {
+            code: "email/auth-required",
+          });
+        }
         const res = await fetch(`${import.meta.env.BASE_URL}api/notify`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${idToken}`,
+          },
           body: JSON.stringify(body),
         });
         await parseNotifyApiResponse(res);
@@ -1719,14 +1768,9 @@ export async function createSubmission(
         await runTransaction(db, async (transaction) => {
           const current = await transaction.get(statusRef);
           if (!current.exists()) return;
-          if (
-            emailNotificationStatus === "failed" &&
-            current.data().emailNotificationStatus === "sent"
-          ) {
-            return;
-          }
           transaction.update(statusRef, {
             emailNotificationStatus,
+            emailNotificationUpdatedAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
           });
         });
