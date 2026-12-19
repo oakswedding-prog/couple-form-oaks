@@ -15,6 +15,7 @@ import {
   where,
   orderBy,
   runTransaction,
+  deleteField,
   serverTimestamp,
   onSnapshot,
   Timestamp,
@@ -27,6 +28,7 @@ import {
   type StorageReference,
 } from "firebase/storage";
 import { db, storage, auth } from "./firebase.ts";
+import { getRecoveredDraftRestoreError } from "../utils/recoveredDraftRestore.ts";
 import {
   QuestionnaireAnswers,
   SubmissionRecord,
@@ -1835,10 +1837,10 @@ function updateLocalCacheRecord(id: string, updater: (record: SubmissionRecord) 
 }
 
 function removeFromLocalCache(id: string) {
-  if (memorySubmissionsCache) {
-    memorySubmissionsCache = memorySubmissionsCache.filter((rec) => rec.id !== id);
-    saveToSessionCache(memorySubmissionsCache);
-  }
+  const cached = memorySubmissionsCache ?? loadFromSessionCache();
+  if (!cached) return;
+  memorySubmissionsCache = cached.filter((rec) => rec.id !== id);
+  saveToSessionCache(memorySubmissionsCache);
 }
 
 /**
@@ -2164,6 +2166,48 @@ export async function recoverDraftAsSubmission(
   }
 
   return record;
+}
+
+/**
+ * Admin: reverses a draft recovery only when its original unnumbered submission
+ * and linked submitted draft still match. Both documents change atomically.
+ */
+export async function returnRecoveredSubmissionToDraft(
+  submission: SubmissionRecord
+): Promise<void> {
+  if (!submission.resumeToken) {
+    throw new Error("The original draft link is missing, so this submission cannot be restored.");
+  }
+
+  const submissionRef = doc(db, "submissions", submission.id);
+  const draftRef = doc(db, "drafts", submission.resumeToken);
+
+  await runTransaction(db, async (transaction) => {
+    const [submissionSnapshot, draftSnapshot] = await Promise.all([
+      transaction.get(submissionRef),
+      transaction.get(draftRef),
+    ]);
+    const liveSubmission = submissionSnapshot.exists()
+      ? ({ ...submissionSnapshot.data(), id: submissionSnapshot.id } as SubmissionRecord)
+      : null;
+    const liveDraft = draftSnapshot.exists()
+      ? ({ ...draftSnapshot.data(), id: draftSnapshot.id } as DraftRecord)
+      : null;
+    const validationError = getRecoveredDraftRestoreError(liveSubmission, liveDraft);
+    if (validationError) throw new Error(validationError);
+
+    const originalDraftActivity =
+      liveSubmission?.submittedAt || new Date().toISOString();
+    transaction.update(draftRef, {
+      status: "draft",
+      linkLocked: false,
+      submittedAt: deleteField(),
+      updatedAt: originalDraftActivity,
+    });
+    transaction.delete(submissionRef);
+  });
+
+  removeFromLocalCache(submission.id);
 }
 
 /**

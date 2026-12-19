@@ -26,10 +26,12 @@ import {
   Info,
   Lock,
   RotateCcw,
+  RotateCw,
   Send,
 } from "lucide-react";
 import { ShareLinkMenu } from "../components/ShareLinkMenu.tsx";
 import { DeleteSubmissionDialog } from "../components/DeleteSubmissionDialog.tsx";
+import { RestoreRecoveredSubmissionDialog } from "../components/RestoreRecoveredSubmissionDialog.tsx";
 import { DraftAnswersDialog } from "../components/DraftAnswersDialog.tsx";
 import {
   DraftRecord,
@@ -50,6 +52,7 @@ import {
   ensureResumeLinkForSubmission,
   sortSubmissionsNewestFirst,
   recoverDraftAsSubmission,
+  returnRecoveredSubmissionToDraft,
 } from "../lib/submissions.ts";
 import {
   getAllAdminDrafts,
@@ -245,6 +248,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [submissionToDelete, setSubmissionToDelete] = useState<SubmissionRecord | null>(null);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [submissionToRestore, setSubmissionToRestore] =
+    useState<SubmissionRecord | null>(null);
+  const [isRestoringRecovered, setIsRestoringRecovered] = useState(false);
+  const [restoreRecoveredError, setRestoreRecoveredError] = useState<string | null>(null);
 
   // Warm lazy chunks for AdminCoupleDetail and AdminWeddingChecklist during browser idle
   useEffect(() => {
@@ -605,6 +612,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setDraftsError(err?.message || "Could not recover this draft.");
     } finally {
       setRecoveringDraftId(null);
+    }
+  };
+
+  const handleReturnRecoveredSubmission = async () => {
+    if (!submissionToRestore) return;
+    const restoring = submissionToRestore;
+    setIsRestoringRecovered(true);
+    setRestoreRecoveredError(null);
+    try {
+      await returnRecoveredSubmissionToDraft(restoring);
+      setSubmissions((prev) => prev.filter((item) => item.id !== restoring.id));
+      setSubmissionToRestore(null);
+      setRecoveryNotice(
+        `Returned "${restoring.partner1} & ${restoring.partner2}" to Missing or Unfinished.`
+      );
+      setActiveView("unfinished");
+    } catch (err: any) {
+      setRestoreRecoveredError(
+        err?.message || "Could not return this recovered submission to unfinished."
+      );
+    } finally {
+      setIsRestoringRecovered(false);
     }
   };
 
@@ -1122,6 +1151,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   · Recovered from Draft
                                 </span>
                               )}
+                              {couple.recoveredFromDraft &&
+                                couple.sequenceNumber == null &&
+                                !couple.displayId && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRestoreRecoveredError(null);
+                                      setSubmissionToRestore(couple);
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-[#E5DDD2] bg-[#FAF7F2] px-2 py-1 text-[11px] font-semibold text-[#5C492A] hover:bg-[#F2ECE1]"
+                                    title={`Return ${couple.partner1} & ${couple.partner2} to Missing or Unfinished`}
+                                  >
+                                    <RotateCw className="h-3 w-3" />
+                                    Return to unfinished
+                                  </button>
+                                )}
                             </div>
                           </div>
                         </div>
@@ -1678,6 +1723,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             }
           }}
           onConfirm={() => void handleConfirmDelete()}
+        />
+        <RestoreRecoveredSubmissionDialog
+          submission={submissionToRestore}
+          isRestoring={isRestoringRecovered}
+          error={restoreRecoveredError}
+          onCancel={() => {
+            if (!isRestoringRecovered) {
+              setSubmissionToRestore(null);
+              setRestoreRecoveredError(null);
+            }
+          }}
+          onConfirm={() => void handleReturnRecoveredSubmission()}
         />
       </main>
       <ShareLinkMenu
