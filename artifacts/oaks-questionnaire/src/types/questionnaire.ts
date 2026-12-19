@@ -435,6 +435,8 @@ export interface SubmissionRecord {
   pendingPhotoCount?: number;
   recoveredFromStorage?: boolean;
   recoveredFromDraft?: boolean;
+  /** Server timestamp written when the admin converts a draft into a submission. */
+  recoveredAt?: unknown;
   partner1: string;
   partner2: string;
   weddingDate: string;

@@ -5,7 +5,11 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getRecoveredDraftRestoreError } from "./recoveredDraftRestore.ts";
+import {
+  getRecoveredDraftRestoreError,
+  isRecoveredDraftRestoreWindowOpen,
+  RECOVERED_DRAFT_RESTORE_WINDOW_MS,
+} from "./recoveredDraftRestore.ts";
 
 const submission = {
   id: "sub_recovered_1",
@@ -42,5 +46,48 @@ test("refuses unrelated, numbered, missing, changed, or mismatched records", () 
   assert.match(
     getRecoveredDraftRestoreError(submission, { ...draft, submissionId: "different" }) || "",
     /does not match/
+  );
+});
+
+test("keeps the restore option for one hour from recovery and then hides it", () => {
+  const recoveredAt = Date.parse("2026-12-19T04:00:00.000Z");
+  const row = { recoveredFromDraft: true, recoveredAt: "2026-12-19T04:00:00.000Z" };
+
+  assert.equal(
+    isRecoveredDraftRestoreWindowOpen(
+      row,
+      recoveredAt + RECOVERED_DRAFT_RESTORE_WINDOW_MS - 1
+    ),
+    true
+  );
+  assert.equal(
+    isRecoveredDraftRestoreWindowOpen(
+      row,
+      recoveredAt + RECOVERED_DRAFT_RESTORE_WINDOW_MS
+    ),
+    false
+  );
+});
+
+test("uses the old recovery update time for existing rows and preserves rows with no timestamp", () => {
+  const recoveredAt = Date.parse("2026-12-19T04:00:00.000Z");
+
+  assert.equal(
+    isRecoveredDraftRestoreWindowOpen(
+      { recoveredFromDraft: true, updatedAt: "2026-12-19T04:30:00.000Z" },
+      recoveredAt + 60 * 60 * 1000
+    ),
+    true
+  );
+  assert.equal(
+    isRecoveredDraftRestoreWindowOpen({ recoveredFromDraft: true }, recoveredAt),
+    true
+  );
+  assert.equal(
+    isRecoveredDraftRestoreWindowOpen(
+      { recoveredFromDraft: false, updatedAt: "2026-12-19T04:00:00.000Z" },
+      recoveredAt
+    ),
+    false
   );
 });

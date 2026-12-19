@@ -62,6 +62,7 @@ import {
   renewDraftResumeLink,
   getDraftExpiryMillis,
 } from "../lib/drafts.ts";
+import { isRecoveredDraftRestoreWindowOpen } from "../utils/recoveredDraftRestore.ts";
 import {
   buildMissingSummaryForPartner,
   describeDraftPartnerStatus,
@@ -252,6 +253,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     useState<SubmissionRecord | null>(null);
   const [isRestoringRecovered, setIsRestoringRecovered] = useState(false);
   const [restoreRecoveredError, setRestoreRecoveredError] = useState<string | null>(null);
+  const [restoreWindowNow, setRestoreWindowNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setRestoreWindowNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // Warm lazy chunks for AdminCoupleDetail and AdminWeddingChecklist during browser idle
   useEffect(() => {
@@ -1153,7 +1160,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               )}
                               {couple.recoveredFromDraft &&
                                 couple.sequenceNumber == null &&
-                                !couple.displayId && (
+                                !couple.displayId &&
+                                isRecoveredDraftRestoreWindowOpen(couple, restoreWindowNow) && (
                                   <button
                                     type="button"
                                     onClick={() => {

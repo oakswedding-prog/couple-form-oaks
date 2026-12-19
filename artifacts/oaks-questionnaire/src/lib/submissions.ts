@@ -2136,6 +2136,7 @@ export async function recoverDraftAsSubmission(
     status: "new",
     submissionState: "needs_attention",
     recoveredFromDraft: true,
+    recoveredAt: now,
     finalized: true,
     partner1: (draft.partner1 || draft.answers.partner1 || "Partner 1").trim(),
     partner2: (draft.partner2 || draft.answers.partner2 || "Partner 2").trim(),
@@ -2154,6 +2155,7 @@ export async function recoverDraftAsSubmission(
 
   await setDoc(doc(db, "submissions", submissionId), {
     ...record,
+    recoveredAt: serverTimestamp(),
     createdAt: serverTimestamp(),
   });
 
