@@ -563,34 +563,6 @@ export function subscribeOnlineDraft(
 }
 
 /**
- * Quietly marks the couple's online draft as submitted AND auto-locks the link
- * (`linkLocked: true`) after the main submission save succeeds.
- */
-export async function markDraftSubmitted(
-  resumeToken: string | undefined | null,
-  submissionId: string,
-  submittedAt: string
-): Promise<void> {
-  if (!isValidResumeToken(resumeToken)) return;
-  try {
-    await updateDoc(doc(db, "drafts", resumeToken), {
-      status: "submitted",
-      linkLocked: true,
-      submissionId,
-      submittedAt,
-      updatedAt: submittedAt,
-    });
-  } catch (err) {
-    void logSubmissionError({
-      step: "draft_mark_submitted",
-      error: err,
-      submissionId,
-    });
-    throw err;
-  }
-}
-
-/**
  * Admin: Locks an active draft link immediately so anyone opening it sees only
  * "This link is no longer active. Please contact the studio."
  */

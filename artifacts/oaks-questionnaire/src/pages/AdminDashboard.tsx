@@ -32,6 +32,7 @@ import {
 import { ShareLinkMenu } from "../components/ShareLinkMenu.tsx";
 import { DeleteSubmissionDialog } from "../components/DeleteSubmissionDialog.tsx";
 import { RestoreRecoveredSubmissionDialog } from "../components/RestoreRecoveredSubmissionDialog.tsx";
+import { AssignMissingNumbersDialog } from "../components/AssignMissingNumbersDialog.tsx";
 import { DraftAnswersDialog } from "../components/DraftAnswersDialog.tsx";
 import {
   DraftRecord,
@@ -76,7 +77,12 @@ import {
   matchesDraftMissingFilter,
   type DraftMissingFilter,
 } from "../utils/draftFilters.ts";
-import type { SubmissionNumberChange } from "../lib/submissionNumbering.ts";
+import {
+  applyRenumberPreview,
+  getRenumberPreview,
+  type RenumberPreview,
+  type SubmissionNumberChange,
+} from "../lib/submissionNumbering.ts";
 import { getSubmissionErrors } from "../lib/errorLogger.ts";
 import { isPrivatePreviewOrigin } from "../lib/coupleSession.ts";
 import { exportToPdf, exportToDocx } from "../utils/exportBrief.ts";
@@ -254,6 +260,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [isRestoringRecovered, setIsRestoringRecovered] = useState(false);
   const [restoreRecoveredError, setRestoreRecoveredError] = useState<string | null>(null);
   const [restoreWindowNow, setRestoreWindowNow] = useState(() => Date.now());
+  const [renumberPreview, setRenumberPreview] = useState<RenumberPreview | null>(null);
+  const [isRenumberDialogOpen, setIsRenumberDialogOpen] = useState(false);
+  const [renumberPreviewError, setRenumberPreviewError] = useState<string | null>(null);
+  const [isLoadingRenumberPreview, setIsLoadingRenumberPreview] = useState(false);
+  const [isApplyingRenumberPreview, setIsApplyingRenumberPreview] = useState(false);
 
   useEffect(() => {
     const timer = window.setInterval(() => setRestoreWindowNow(Date.now()), 30_000);
@@ -604,19 +615,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setRecoveringDraftId(draft.id);
     setRecoveryNotice(null);
     try {
-      const recovered = await recoverDraftAsSubmission(draft);
+      const { submission: recovered, changes } = await recoverDraftAsSubmission(draft);
       setSubmissions((prev) =>
         sortSubmissionsNewestFirst([
+          ...applyNumberChanges(prev, changes).filter((item) => item.id !== recovered.id),
           recovered,
-          ...prev.filter((item) => item.id !== recovered.id),
         ])
       );
       setDrafts((prev) => prev.filter((d) => d.id !== draft.id));
+      setAllDrafts((prev) => prev.filter((d) => d.id !== draft.id));
       setRecoveryNotice(
-        `Recovered "${recovered.partner1} & ${recovered.partner2}" into Submissions.`
+        `Recovered "${recovered.partner1} & ${recovered.partner2}" as ${recovered.displayId}.`
       );
     } catch (err: any) {
       setDraftsError(err?.message || "Could not recover this draft.");
+      try {
+        setErrorLogs(await getSubmissionErrors(100));
+      } catch {
+        // The recovery error remains visible even if the log refresh is unavailable.
+      }
     } finally {
       setRecoveringDraftId(null);
     }
@@ -628,19 +645,68 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setIsRestoringRecovered(true);
     setRestoreRecoveredError(null);
     try {
-      await returnRecoveredSubmissionToDraft(restoring);
-      setSubmissions((prev) => prev.filter((item) => item.id !== restoring.id));
+      const result = await returnRecoveredSubmissionToDraft(restoring);
+      setSubmissions((prev) =>
+        applyNumberChanges(
+          prev.filter((item) => item.id !== restoring.id),
+          result.changes
+        )
+      );
+      await loadDrafts();
       setSubmissionToRestore(null);
       setRecoveryNotice(
-        `Returned "${restoring.partner1} & ${restoring.partner2}" to Missing or Unfinished.`
+        `Returned "${restoring.partner1} & ${restoring.partner2}" to Missing or Unfinished${result.deletedDisplayId ? ` and closed the ${result.deletedDisplayId} numbering gap` : ""}.`
       );
       setActiveView("unfinished");
     } catch (err: any) {
       setRestoreRecoveredError(
         err?.message || "Could not return this recovered submission to unfinished."
       );
+      try {
+        setErrorLogs(await getSubmissionErrors(100));
+      } catch {
+        // Keep the restore failure visible if the error list cannot be refreshed.
+      }
     } finally {
       setIsRestoringRecovered(false);
+    }
+  };
+
+  const handleLoadRenumberPreview = async () => {
+    setIsRenumberDialogOpen(true);
+    setIsLoadingRenumberPreview(true);
+    setRenumberPreviewError(null);
+    try {
+      setRenumberPreview(await getRenumberPreview());
+    } catch (err: any) {
+      setRenumberPreviewError(
+        err?.message || "Could not preview submission numbers. No numbers were changed."
+      );
+    } finally {
+      setIsLoadingRenumberPreview(false);
+    }
+  };
+
+  const handleApplyRenumberPreview = async () => {
+    if (!renumberPreview) return;
+    setIsApplyingRenumberPreview(true);
+    setRenumberPreviewError(null);
+    try {
+      const result = await applyRenumberPreview(renumberPreview.revision);
+      setSubmissions((prev) => applyNumberChanges(prev, result.changes));
+      setRecoveryNotice(
+        result.changes.length > 0
+          ? `Updated ${result.changes.length} submission number${result.changes.length === 1 ? "" : "s"}.`
+          : "Submission numbers were already correct."
+      );
+      setRenumberPreview(null);
+      setIsRenumberDialogOpen(false);
+    } catch (err: any) {
+      setRenumberPreviewError(
+        err?.message || "Could not apply the numbering preview. No numbers were changed."
+      );
+    } finally {
+      setIsApplyingRenumberPreview(false);
     }
   };
 
@@ -723,6 +789,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const completedDraftsCount = useMemo(
     () => drafts.filter((d) => getDraftMissingFlags(d).ready).length,
     [drafts]
+  );
+
+  const missingNumberCount = useMemo(
+    () =>
+      submissions.filter(
+        (submission) =>
+          submission.sequenceNumber == null || !submission.displayId
+      ).length,
+    [submissions]
   );
 
   const draftFilterCounts = useMemo(
@@ -974,6 +1049,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               )}
             </div>
 
+            {missingNumberCount > 0 && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => void handleLoadRenumberPreview()}
+                  disabled={isLoadingRenumberPreview}
+                  className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-[#D8C8AE] bg-[#FAF7F2] px-4 py-2 text-xs font-semibold text-[#5C492A] transition-colors hover:bg-[#F2ECE1] disabled:cursor-wait disabled:opacity-60"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${isLoadingRenumberPreview ? "animate-spin" : ""}`} />
+                  {isLoadingRenumberPreview
+                    ? "Preparing preview…"
+                    : `Assign missing numbers (${missingNumberCount})`}
+                </button>
+              </div>
+            )}
+
             {/* Search & Sort Controls Bar */}
             <div className="bg-white border border-[#E5DDD2] rounded-2xl p-3 sm:p-4 shadow-2xs flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
               {/* Search Box */}
@@ -1159,8 +1250,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 </span>
                               )}
                               {couple.recoveredFromDraft &&
-                                couple.sequenceNumber == null &&
-                                !couple.displayId &&
                                 isRecoveredDraftRestoreWindowOpen(couple, restoreWindowNow) && (
                                   <button
                                     type="button"
@@ -1743,6 +1832,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             }
           }}
           onConfirm={() => void handleReturnRecoveredSubmission()}
+        />
+        <AssignMissingNumbersDialog
+          open={isRenumberDialogOpen}
+          preview={renumberPreview}
+          isLoading={isLoadingRenumberPreview}
+          isApplying={isApplyingRenumberPreview}
+          error={renumberPreviewError}
+          onRefresh={() => void handleLoadRenumberPreview()}
+          onClose={() => {
+            if (!isApplyingRenumberPreview) {
+              setIsRenumberDialogOpen(false);
+              setRenumberPreview(null);
+              setRenumberPreviewError(null);
+            }
+          }}
+          onApply={() => void handleApplyRenumberPreview()}
         />
       </main>
       <ShareLinkMenu

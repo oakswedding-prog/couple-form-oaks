@@ -247,5 +247,176 @@ test(
     });
     assert.equal(stale.status, 409, "Stale previews must not write");
     assert.equal((await db.doc("submissions/numbering-test-c").get()).data()?.displayId, "#002");
+
+    const recoveredDrafts = [
+      {
+        id: "resume-token-recovered-numbering-one",
+        submissionId: "recovered-numbering-one",
+        updatedAt: "2026-11-07T10:00:00.000Z",
+        partner1: "Recovered One",
+        answers: { eventPhoto: "submissions/recovered-numbering-one/photo.png" },
+      },
+      {
+        id: "resume-token-recovered-numbering-two",
+        submissionId: "recovered-numbering-two",
+        updatedAt: "2026-11-08T10:00:00.000Z",
+        partner1: "Recovered Two",
+        answers: { notes: "Kept on the original draft" },
+      },
+    ];
+    const retainedImagePath =
+      "submissions/recovered-numbering-one/photo.png";
+    const retainedImage = getStorage(seedApp)
+      .bucket("oaks-couple-questionnaire.firebasestorage.app")
+      .file(retainedImagePath);
+    await retainedImage.save(originalImageBytes, {
+      metadata: { contentType: "image/png" },
+    });
+
+    for (const draft of recoveredDrafts) {
+      await db.doc(`drafts/${draft.id}`).set({
+        ownerUid: couple.uid,
+        submissionId: draft.submissionId,
+        status: "draft",
+        updatedAt: draft.updatedAt,
+        answers: draft.answers,
+      });
+    }
+
+    const recoveryBody = (draft: (typeof recoveredDrafts)[number]) => ({
+      action: "recover",
+      submissionId: draft.submissionId,
+      draftId: draft.id,
+      sourceDraftUpdatedAt: draft.updatedAt,
+      submission: {
+        id: draft.submissionId,
+        resumeToken: draft.id,
+        recoveredFromDraft: true,
+        ownerUid: couple.uid,
+        partner1: draft.partner1,
+        partner2: "Test Couple",
+        answers: draft.answers,
+      },
+    });
+
+    const unauthorizedRecovery = await handleSubmissionNumberingRequest({
+      authorization: `Bearer ${coupleToken}`,
+      body: recoveryBody(recoveredDrafts[0]),
+    });
+    assert.equal(unauthorizedRecovery.status, 403);
+    assert.equal(
+      (await db.doc(`drafts/${recoveredDrafts[0].id}`).get()).data()?.status,
+      "draft"
+    );
+
+    const concurrentRecoveries = await Promise.all(
+      recoveredDrafts.map((draft) =>
+        handleSubmissionNumberingRequest({
+          authorization: `Bearer ${adminToken}`,
+          body: recoveryBody(draft),
+        })
+      )
+    );
+    assert.ok(
+      concurrentRecoveries.every((result) => result.status === 200),
+      JSON.stringify(concurrentRecoveries.map((result) => result.body))
+    );
+    assert.deepEqual(
+      concurrentRecoveries
+        .map((result) => result.body.number as { sequenceNumber: number })
+        .map((number) => number.sequenceNumber)
+        .sort((left, right) => left - right),
+      [6, 7],
+      "Concurrent draft recoveries receive distinct consecutive numbers"
+    );
+    for (const draft of recoveredDrafts) {
+      const recovered = (await db.doc(`submissions/${draft.submissionId}`).get()).data();
+      const savedDraft = (await db.doc(`drafts/${draft.id}`).get()).data();
+      assert.equal(recovered?.recoveredFromDraft, true);
+      assert.equal(recovered?.resumeToken, draft.id);
+      assert.equal(savedDraft?.status, "submitted");
+      assert.equal(savedDraft?.linkLocked, true);
+    }
+    assert.equal(
+      (await db.doc("counters/submissions").get()).data()?.current,
+      7
+    );
+
+    const restoreNumbered = await handleSubmissionNumberingRequest({
+      authorization: `Bearer ${adminToken}`,
+      body: {
+        action: "restore-recovered",
+        submissionId: recoveredDrafts[0].submissionId,
+        draftId: recoveredDrafts[0].id,
+      },
+    });
+    assert.equal(restoreNumbered.status, 200, JSON.stringify(restoreNumbered.body));
+    assert.equal((await db.doc(`submissions/${recoveredDrafts[0].submissionId}`).get()).exists, false);
+    const restoredDraft = (await db.doc(`drafts/${recoveredDrafts[0].id}`).get()).data();
+    assert.equal(restoredDraft?.status, "draft");
+    assert.equal(restoredDraft?.linkLocked, false);
+    assert.equal(restoredDraft?.revoked, false);
+    assert.deepEqual(restoredDraft?.answers, recoveredDrafts[0].answers);
+    assert.ok(restoredDraft?.linkExpiresAt);
+    assert.equal(
+      (await db.doc(`submissions/${recoveredDrafts[1].submissionId}`).get()).data()?.displayId,
+      "#006",
+      "Removing a numbered recovered record closes the gap atomically"
+    );
+    assert.equal((await retainedImage.exists())[0], true, "Restoring a draft keeps its photo in Storage");
+
+    const missingPhotoDraft = {
+      id: "resume-token-recovered-numbering-missing-photo",
+      submissionId: "recovered-numbering-missing-photo",
+      updatedAt: "2026-11-09T10:00:00.000Z",
+      partner1: "Recovered Missing Photo",
+      answers: {
+        eventPhoto: "submissions/recovered-numbering-missing-photo/not-there.png",
+      },
+    };
+    await db.doc(`drafts/${missingPhotoDraft.id}`).set({
+      ownerUid: couple.uid,
+      submissionId: missingPhotoDraft.submissionId,
+      status: "draft",
+      updatedAt: missingPhotoDraft.updatedAt,
+      answers: missingPhotoDraft.answers,
+    });
+    const missingPhotoRecovery = await handleSubmissionNumberingRequest({
+      authorization: `Bearer ${adminToken}`,
+      body: recoveryBody(missingPhotoDraft),
+    });
+    assert.equal(missingPhotoRecovery.status, 200);
+    const missingPhotoRestore = await handleSubmissionNumberingRequest({
+      authorization: `Bearer ${adminToken}`,
+      body: {
+        action: "restore-recovered",
+        submissionId: missingPhotoDraft.submissionId,
+        draftId: missingPhotoDraft.id,
+      },
+    });
+    assert.equal(missingPhotoRestore.status, 409);
+    assert.match(String(missingPhotoRestore.body.error), /not-there\.png/);
+    assert.equal(
+      (await db.doc(`submissions/${missingPhotoDraft.submissionId}`).get()).exists,
+      true,
+      "A missing photo prevents deleting the recovered submission"
+    );
+    assert.equal(
+      (await db.doc(`drafts/${missingPhotoDraft.id}`).get()).data()?.status,
+      "submitted",
+      "A missing photo leaves the draft unchanged"
+    );
+
+    const recoveredCleanup = db.batch();
+    for (const draft of [...recoveredDrafts, missingPhotoDraft]) {
+      recoveredCleanup.delete(db.doc(`drafts/${draft.id}`));
+      recoveredCleanup.delete(db.doc(`submissions/${draft.submissionId}`));
+    }
+    for (const document of (await db.collection("submissions").get()).docs) {
+      recoveredCleanup.delete(document.ref);
+    }
+    recoveredCleanup.delete(db.doc("counters/submissions"));
+    await recoveredCleanup.commit();
+    await retainedImage.delete();
   }
 );

@@ -26,6 +26,10 @@ export interface DeleteAndRenumberResult extends RenumberResult {
   deletedSequenceNumber: number | null;
 }
 
+export interface RecoveredSubmissionNumberingResult extends RenumberResult {
+  number: { sequenceNumber: number; displayId: string };
+}
+
 interface NumberingResponse<T> {
   success: boolean;
   error?: string;
@@ -72,6 +76,46 @@ export async function assignNumberForSubmission(
   });
   if (!response.number) throw new Error("The numbering service returned no number.");
   return response.number;
+}
+
+export async function recoverDraftWithNumbering(
+  submissionId: string,
+  draftId: string,
+  sourceDraftUpdatedAt: string,
+  submission: Record<string, unknown>
+): Promise<RecoveredSubmissionNumberingResult> {
+  const response = await requestNumbering<RecoveredSubmissionNumberingResult>({
+    action: "recover",
+    submissionId,
+    draftId,
+    sourceDraftUpdatedAt,
+    submission,
+  });
+  if (!response.number) {
+    throw new Error("The numbering service returned no number for the recovered draft.");
+  }
+  return {
+    number: response.number,
+    submissionCount: response.submissionCount ?? 0,
+    changes: response.changes ?? [],
+  };
+}
+
+export async function restoreRecoveredSubmission(
+  submissionId: string,
+  draftId: string
+): Promise<DeleteAndRenumberResult> {
+  const response = await requestNumbering<DeleteAndRenumberResult>({
+    action: "restore-recovered",
+    submissionId,
+    draftId,
+  });
+  return {
+    deletedDisplayId: response.deletedDisplayId ?? null,
+    deletedSequenceNumber: response.deletedSequenceNumber ?? null,
+    submissionCount: response.submissionCount ?? 0,
+    changes: response.changes ?? [],
+  };
 }
 
 export async function getRenumberPreview(): Promise<RenumberPreview> {

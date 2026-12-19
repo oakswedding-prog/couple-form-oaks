@@ -9,7 +9,7 @@ export const RECOVERED_DRAFT_RESTORE_WINDOW_MS = 60 * 60 * 1000;
 
 type RestoreSubmission = Pick<
   SubmissionRecord,
-  "id" | "resumeToken" | "recoveredFromDraft" | "sequenceNumber" | "displayId" | "ownerUid"
+  "id" | "resumeToken" | "recoveredFromDraft" | "ownerUid"
 >;
 
 type RestoreDraft = Pick<
@@ -17,16 +17,13 @@ type RestoreDraft = Pick<
   "id" | "submissionId" | "ownerUid" | "status"
 >;
 
-/** Guardrails for reversing an admin recovery without touching numbered or unrelated records. */
+/** Client-side checks for the recovered submission and its linked draft. */
 export function getRecoveredDraftRestoreError(
   submission: RestoreSubmission | null,
   draft: RestoreDraft | null
 ): string | null {
   if (!submission || submission.recoveredFromDraft !== true) {
     return "Only submissions recovered from a draft can be returned to unfinished.";
-  }
-  if (submission.sequenceNumber != null || submission.displayId) {
-    return "This recovered submission has a number and cannot be returned with this action.";
   }
   if (!submission.resumeToken) {
     return "The original draft link is missing, so this submission cannot be restored.";

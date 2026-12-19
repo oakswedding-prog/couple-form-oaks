@@ -28,7 +28,6 @@ import {
   type StorageReference,
 } from "firebase/storage";
 import { db, storage, auth } from "./firebase.ts";
-import { getRecoveredDraftRestoreError } from "../utils/recoveredDraftRestore.ts";
 import {
   QuestionnaireAnswers,
   SubmissionRecord,
@@ -90,8 +89,7 @@ import {
   resetActiveCoupleSession,
 } from "./coupleSession.ts";
 import { logSubmissionError } from "./errorLogger.ts";
-import { markDraftSubmitted } from "./drafts.ts";
-import { assignNumberForSubmission, checkSubmissionDeletionReady, deleteSubmissionAndRenumber, type SubmissionNumberChange } from "./submissionNumbering.ts";
+import { assignNumberForSubmission, checkSubmissionDeletionReady, deleteSubmissionAndRenumber, recoverDraftWithNumbering, restoreRecoveredSubmission as restoreRecoveredSubmissionWithNumbering, type SubmissionNumberChange } from "./submissionNumbering.ts";
 import { buildNormalizedPhotoReport } from "../utils/photoStatusSummary.ts";
 import {
   runSubmissionDeletionPlan,
@@ -2116,7 +2114,7 @@ export async function recoverOrphanedStorageFolder(
  */
 export async function recoverDraftAsSubmission(
   draft: DraftRecord
-): Promise<SubmissionRecord> {
+): Promise<{ submission: SubmissionRecord; changes: SubmissionNumberChange[] }> {
   const now = new Date().toISOString();
   const sanitized = sanitizeAnswersForFirestore(draft.answers);
   assertNoBase64Images(sanitized.answers);
@@ -2153,21 +2151,41 @@ export async function recoverDraftAsSubmission(
     privateNotes: "Recovered from unfinished online draft by studio admin.",
   });
 
-  await setDoc(doc(db, "submissions", submissionId), {
-    ...record,
-    recoveredAt: serverTimestamp(),
-    createdAt: serverTimestamp(),
-  });
-
-  await markDraftSubmitted(draft.id, submissionId, now);
-
-  if (memorySubmissionsCache) {
-    const withoutOld = memorySubmissionsCache.filter((r) => r.id !== submissionId);
-    memorySubmissionsCache = sortSubmissionsNewestFirst([record, ...withoutOld]);
-    saveToSessionCache(memorySubmissionsCache);
+  let numbering: Awaited<ReturnType<typeof recoverDraftWithNumbering>>;
+  try {
+    numbering = await recoverDraftWithNumbering(
+      submissionId,
+      draft.id,
+      draft.updatedAt,
+      record as unknown as Record<string, unknown>
+    );
+  } catch (error) {
+    await logSubmissionError({
+      step: "draft_recovery_numbering",
+      error,
+      submissionId,
+      extraMessage:
+        error instanceof Error
+          ? error.message
+          : "The trusted numbering service rejected draft recovery.",
+    });
+    throw error;
   }
 
-  return record;
+  const numberedSubmission: SubmissionRecord = {
+    ...record,
+    sequenceNumber: numbering.number.sequenceNumber,
+    displayId: numbering.number.displayId,
+  };
+  const cached = memorySubmissionsCache ?? getCachedSubmissions() ?? [];
+  memorySubmissionsCache = sortSubmissionsNewestFirst([
+    numberedSubmission,
+    ...cached.filter((existing) => existing.id !== submissionId),
+  ]);
+  cacheSubmissionNumberChanges(numbering.changes);
+  saveToSessionCache(memorySubmissionsCache);
+
+  return { submission: numberedSubmission, changes: numbering.changes };
 }
 
 /**
@@ -2176,40 +2194,35 @@ export async function recoverDraftAsSubmission(
  */
 export async function returnRecoveredSubmissionToDraft(
   submission: SubmissionRecord
-): Promise<void> {
+): Promise<{
+  deletedDisplayId: string | null;
+  deletedSequenceNumber: number | null;
+  submissionCount: number;
+  changes: SubmissionNumberChange[];
+}> {
   if (!submission.resumeToken) {
     throw new Error("The original draft link is missing, so this submission cannot be restored.");
   }
-
-  const submissionRef = doc(db, "submissions", submission.id);
-  const draftRef = doc(db, "drafts", submission.resumeToken);
-
-  await runTransaction(db, async (transaction) => {
-    const [submissionSnapshot, draftSnapshot] = await Promise.all([
-      transaction.get(submissionRef),
-      transaction.get(draftRef),
-    ]);
-    const liveSubmission = submissionSnapshot.exists()
-      ? ({ ...submissionSnapshot.data(), id: submissionSnapshot.id } as SubmissionRecord)
-      : null;
-    const liveDraft = draftSnapshot.exists()
-      ? ({ ...draftSnapshot.data(), id: draftSnapshot.id } as DraftRecord)
-      : null;
-    const validationError = getRecoveredDraftRestoreError(liveSubmission, liveDraft);
-    if (validationError) throw new Error(validationError);
-
-    const originalDraftActivity =
-      liveSubmission?.submittedAt || new Date().toISOString();
-    transaction.update(draftRef, {
-      status: "draft",
-      linkLocked: false,
-      submittedAt: deleteField(),
-      updatedAt: originalDraftActivity,
+  try {
+    const result = await restoreRecoveredSubmissionWithNumbering(
+      submission.id,
+      submission.resumeToken
+    );
+    removeFromLocalCache(submission.id);
+    cacheSubmissionNumberChanges(result.changes);
+    return result;
+  } catch (error) {
+    await logSubmissionError({
+      step: "recovered_draft_restore",
+      error,
+      submissionId: submission.id,
+      extraMessage:
+        error instanceof Error
+          ? error.message
+          : "The recovered draft could not be restored safely.",
     });
-    transaction.delete(submissionRef);
-  });
-
-  removeFromLocalCache(submission.id);
+    throw error;
+  }
 }
 
 /**

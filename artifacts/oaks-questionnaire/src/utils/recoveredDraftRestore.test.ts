@@ -25,18 +25,18 @@ const draft = {
   status: "submitted",
 } as const;
 
-test("allows returning the matching unnumbered recovered submission to unfinished", () => {
+test("allows returning a matching recovered submission to unfinished", () => {
   assert.equal(getRecoveredDraftRestoreError(submission, draft), null);
+  assert.equal(
+    getRecoveredDraftRestoreError({ ...submission, displayId: "#025", sequenceNumber: 25 }, draft),
+    null
+  );
 });
 
-test("refuses unrelated, numbered, missing, changed, or mismatched records", () => {
+test("refuses unrelated, missing, changed, or mismatched records", () => {
   assert.match(
     getRecoveredDraftRestoreError({ ...submission, recoveredFromDraft: false }, draft) || "",
     /Only submissions recovered/
-  );
-  assert.match(
-    getRecoveredDraftRestoreError({ ...submission, displayId: "#025" }, draft) || "",
-    /has a number/
   );
   assert.match(getRecoveredDraftRestoreError(submission, null) || "", /could not be found/);
   assert.match(

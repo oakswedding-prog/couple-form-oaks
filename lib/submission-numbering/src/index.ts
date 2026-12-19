@@ -12,6 +12,7 @@ import {
   type DocumentReference,
   type Firestore,
   type Transaction,
+  Timestamp,
 } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 
@@ -40,7 +41,9 @@ export type NumberingAction =
   | "preview-renumber"
   | "check-delete"
   | "renumber"
-  | "delete";
+  | "delete"
+  | "recover"
+  | "restore-recovered";
 
 export interface NumberingChange {
   id: string;
@@ -97,6 +100,9 @@ export interface NumberingRequest {
   action: NumberingAction;
   submissionId?: string;
   expectedRevision?: string;
+  draftId?: string;
+  sourceDraftUpdatedAt?: string;
+  submission?: Record<string, unknown>;
 }
 
 export interface NumberingHttpResult {
@@ -386,12 +392,20 @@ function validateRequest(value: unknown): NumberingRequest {
     "check-delete",
     "renumber",
     "delete",
+    "recover",
+    "restore-recovered",
   ];
   if (!actions.includes(request.action as NumberingAction)) {
     throw new NumberingServiceError(400, "invalid_action", "Unknown numbering action.");
   }
   if (
-    (request.action === "assign" || request.action === "delete" || request.action === "check-delete") &&
+    (
+      request.action === "assign" ||
+      request.action === "delete" ||
+      request.action === "check-delete" ||
+      request.action === "recover" ||
+      request.action === "restore-recovered"
+    ) &&
     (typeof request.submissionId !== "string" ||
       request.submissionId.length === 0 ||
       request.submissionId.length > 200)
@@ -400,6 +414,35 @@ function validateRequest(value: unknown): NumberingRequest {
       400,
       "invalid_submission_id",
       "A valid submission ID is required."
+    );
+  }
+  if (
+    (request.action === "recover" || request.action === "restore-recovered") &&
+    (typeof request.draftId !== "string" ||
+      request.draftId.length < 22 ||
+      request.draftId.length > 256 ||
+      request.draftId.includes("/"))
+  ) {
+    throw new NumberingServiceError(400, "invalid_draft_id", "A valid draft ID is required.");
+  }
+  if (
+    request.action === "recover" &&
+    (typeof request.sourceDraftUpdatedAt !== "string" ||
+      !Number.isFinite(Date.parse(request.sourceDraftUpdatedAt)) ||
+      !request.submission ||
+      typeof request.submission !== "object" ||
+      Array.isArray(request.submission))
+  ) {
+    throw new NumberingServiceError(400, "invalid_recovery", "Recovery details are incomplete.");
+  }
+  if (
+    request.action === "recover" &&
+    new TextEncoder().encode(JSON.stringify(request.submission)).byteLength > 900 * 1024
+  ) {
+    throw new NumberingServiceError(
+      413,
+      "recovery_too_large",
+      "This recovered submission is too large to save safely. No data was changed."
     );
   }
   if (
@@ -538,6 +581,156 @@ export function parseFirebaseMoodboardImageSource(source: string): {
   return { bucket, objectPath };
 }
 
+interface StoredPhotoReference {
+  bucket: string;
+  objectPath: string;
+}
+
+function collectStoredPhotoReferences(value: unknown): StoredPhotoReference[] {
+  const references = new Map<string, StoredPhotoReference>();
+  const visit = (current: unknown): void => {
+    if (typeof current === "string") {
+      const trimmed = current.trim();
+      const isStorageReference =
+        trimmed.startsWith("submissions/") ||
+        /^gs:\/\//i.test(trimmed) ||
+        /^https?:\/\/(?:firebasestorage\.googleapis\.com|storage\.googleapis\.com)\//i.test(trimmed);
+      if (!isStorageReference) return;
+      const parsed = parseFirebaseMoodboardImageSource(trimmed);
+      references.set(`${parsed.bucket}/${parsed.objectPath}`, parsed);
+      return;
+    }
+    if (Array.isArray(current)) {
+      current.forEach(visit);
+      return;
+    }
+    if (current && typeof current === "object") {
+      Object.values(current).forEach(visit);
+    }
+  };
+  visit(value);
+  return [...references.values()];
+}
+
+async function findUnavailableStoredPhotos(
+  app: App,
+  references: StoredPhotoReference[]
+): Promise<string[]> {
+  const results = await Promise.all(
+    references.map(async ({ bucket, objectPath }) => {
+      try {
+        const [metadata] = await getStorage(app).bucket(bucket).file(objectPath).getMetadata();
+        if (
+          !metadata.contentType?.toLowerCase().startsWith("image/") ||
+          Number(metadata.size || 0) <= 0
+        ) {
+          return objectPath.split("/").pop() || "stored photo";
+        }
+        return null;
+      } catch (error) {
+        const code = (error as { code?: number | string })?.code;
+        if (code === 404 || code === "404") {
+          return objectPath.split("/").pop() || "stored photo";
+        }
+        throw new NumberingServiceError(
+          503,
+          "photo_verification_unavailable",
+          "Could not verify the saved photos in Storage. No records were changed."
+        );
+      }
+    })
+  );
+  return [...new Set(results.filter((value): value is string => value !== null))];
+}
+
+function canonicalizeForFingerprint(value: unknown): unknown {
+  if (
+    value &&
+    typeof value === "object" &&
+    "toDate" in value &&
+    typeof value.toDate === "function"
+  ) {
+    return { __timestamp: (value.toDate as () => Date)().getTime() };
+  }
+  if (Array.isArray(value)) return value.map(canonicalizeForFingerprint);
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return Object.fromEntries(
+      Object.keys(record)
+        .sort()
+        .map((key) => [key, canonicalizeForFingerprint(record[key])])
+    );
+  }
+  return value;
+}
+
+function firestoreDataFingerprint(value: unknown): string {
+  return createHash("sha256")
+    .update(JSON.stringify(canonicalizeForFingerprint(value)))
+    .digest("hex");
+}
+
+function validateRecoveredSubmissionPair(
+  submissionId: string,
+  draftId: string,
+  submission: DocumentData | undefined,
+  draft: DocumentData | undefined
+): void {
+  if (!submission || submission.recoveredFromDraft !== true) {
+    throw new NumberingServiceError(
+      404,
+      "recovered_submission_not_found",
+      "This recovered submission could not be found. No data was changed."
+    );
+  }
+  if (submission.resumeToken !== draftId) {
+    throw new NumberingServiceError(
+      409,
+      "recovered_draft_mismatch",
+      "The recovered submission does not point to this draft. No data was changed."
+    );
+  }
+  if (
+    !draft ||
+    draft.submissionId !== submissionId ||
+    draft.status !== "submitted" ||
+    (submission.ownerUid && draft.ownerUid && submission.ownerUid !== draft.ownerUid)
+  ) {
+    throw new NumberingServiceError(
+      409,
+      "recovered_draft_mismatch",
+      "The linked draft is missing or no longer matches this submission. No data was changed."
+    );
+  }
+  if (
+    !draft.answers ||
+    typeof draft.answers !== "object" ||
+    Array.isArray(draft.answers) ||
+    !submission.answers ||
+    typeof submission.answers !== "object" ||
+    Array.isArray(submission.answers)
+  ) {
+    throw new NumberingServiceError(
+      409,
+      "recovered_answers_missing",
+      "The linked draft or submission is missing saved answers. No data was changed."
+    );
+  }
+  const recoveredAt =
+    parseSubmittedAt(submission.recoveredAt) ||
+    parseSubmittedAt(submission.updatedAt);
+  if (
+    recoveredAt !== null &&
+    Date.now() > recoveredAt + 60 * 60 * 1000
+  ) {
+    throw new NumberingServiceError(
+      410,
+      "restore_window_expired",
+      "The one-hour return window has expired. No data was changed."
+    );
+  }
+}
+
 export async function readAdminMoodboardImage(input: {
   authorization?: string;
   source: string;
@@ -624,16 +817,320 @@ export async function readCoupleDraftPhotoPreview(input: {
   }
 }
 
+async function recoverDraftWithNumbering(
+  db: Firestore,
+  request: NumberingRequest
+): Promise<{
+  number: { sequenceNumber: number; displayId: string };
+  changes: NumberingChange[];
+  submissionCount: number;
+}> {
+  const submissionId = request.submissionId!;
+  const draftId = request.draftId!;
+  const suppliedRecord = request.submission!;
+  const submissionRef = db.collection("submissions").doc(submissionId);
+  const draftRef = db.collection("drafts").doc(draftId);
+  const counterRef = db.collection("counters").doc("submissions");
+  const recoveryNow = new Date().toISOString();
+  const recoveryNowMs = Date.now();
+
+  if (
+    suppliedRecord.id !== submissionId ||
+    suppliedRecord.resumeToken !== draftId ||
+    suppliedRecord.recoveredFromDraft !== true
+  ) {
+    throw new NumberingServiceError(
+      400,
+      "invalid_recovery",
+      "The recovery details do not match the selected draft."
+    );
+  }
+  if (
+    !suppliedRecord.answers ||
+    typeof suppliedRecord.answers !== "object" ||
+    Array.isArray(suppliedRecord.answers) ||
+    /^data:image\//i.test(JSON.stringify(suppliedRecord))
+  ) {
+    throw new NumberingServiceError(
+      400,
+      "invalid_recovery",
+      "Recovery data must contain saved answers and uploaded photo references only."
+    );
+  }
+
+  return db.runTransaction(async (transaction) => {
+    const [records, counter, draftSnapshot, existingSubmission] = await Promise.all([
+      readSubmissionRecords(db, transaction),
+      transaction.get(counterRef),
+      transaction.get(draftRef),
+      transaction.get(submissionRef),
+    ]);
+    const draft = draftSnapshot.data();
+    if (existingSubmission.exists) {
+      const existing = existingSubmission.data();
+      if (
+        existing?.recoveredFromDraft === true &&
+        existing?.resumeToken === draftId &&
+        draft?.submissionId === submissionId &&
+        draft?.status === "submitted" &&
+        typeof existing?.sequenceNumber === "number" &&
+        typeof existing?.displayId === "string"
+      ) {
+        return {
+          number: {
+            sequenceNumber: existing.sequenceNumber,
+            displayId: existing.displayId,
+          },
+          changes: [],
+          submissionCount: records.length,
+        };
+      }
+      throw new NumberingServiceError(
+        409,
+        "submission_already_exists",
+        "A submission with this ID already exists. Refresh the dashboard before trying again."
+      );
+    }
+    if (!draft || draft.submissionId !== submissionId || draft.status === "submitted") {
+      throw new NumberingServiceError(
+        409,
+        "draft_changed",
+        "The draft changed before recovery. Refresh the Missing or Unfinished list and try again."
+      );
+    }
+    if (
+      typeof draft.updatedAt !== "string" ||
+      draft.updatedAt !== request.sourceDraftUpdatedAt
+    ) {
+      throw new NumberingServiceError(
+        409,
+        "draft_changed",
+        "The draft changed while recovery was being prepared. Refresh it and try again."
+      );
+    }
+    if (
+      typeof draft.ownerUid !== "string" ||
+      (suppliedRecord.ownerUid && suppliedRecord.ownerUid !== draft.ownerUid)
+    ) {
+      throw new NumberingServiceError(
+        409,
+        "draft_owner_mismatch",
+        "The selected draft no longer matches its owner. No data was changed."
+      );
+    }
+    const submittedAt = parseSubmittedAt(draft.updatedAt);
+    if (submittedAt === null) {
+      throw new NumberingServiceError(
+        409,
+        "submission_timestamp_missing",
+        "The draft has no valid saved time and cannot be numbered. No data was changed."
+      );
+    }
+
+    const submissionData: DocumentData = { ...suppliedRecord };
+    delete submissionData.sequenceNumber;
+    delete submissionData.displayId;
+    submissionData.ownerUid = draft.ownerUid;
+    submissionData.resumeToken = draftId;
+    submissionData.submittedAt = draft.updatedAt;
+    submissionData.updatedAt = recoveryNow;
+    submissionData.recoveredAt = FieldValue.serverTimestamp();
+    submissionData.recoveredFromDraft = true;
+    submissionData.createdAt = FieldValue.serverTimestamp();
+
+    const targetRecord: NumberingRecord = {
+      id: submissionId,
+      ref: submissionRef,
+      data: submissionData,
+      submittedAtMs: submittedAt,
+      createTimeMs: recoveryNowMs,
+    };
+    const plan = buildNumberingPlan([...records, targetRecord]);
+    const number = plan.numberById.get(submissionId);
+    if (!number) {
+      throw new NumberingServiceError(
+        409,
+        "submission_timestamp_missing",
+        "The draft could not be placed in the submission order. No data was changed."
+      );
+    }
+    const counterNeedsWrite =
+      !counter.exists || Number(counter.data()?.current || 0) !== plan.count;
+    assertAtomicWriteLimit(
+      plan.changes.length + 1 + (counterNeedsWrite ? 1 : 0)
+    );
+
+    applyNumberingChanges(transaction, records, plan);
+    transaction.set(submissionRef, {
+      ...submissionData,
+      ...number,
+    });
+    transaction.update(draftRef, {
+      status: "submitted",
+      linkLocked: true,
+      submissionId,
+      submittedAt: recoveryNow,
+      updatedAt: recoveryNow,
+    });
+    if (counterNeedsWrite) {
+      transaction.set(counterRef, { current: plan.count }, { merge: true });
+    }
+    return {
+      number,
+      changes: plan.changes,
+      submissionCount: plan.count,
+    };
+  });
+}
+
+async function restoreRecoveredSubmission(
+  app: App,
+  db: Firestore,
+  request: NumberingRequest
+): Promise<{
+  deletedDisplayId: string | null;
+  deletedSequenceNumber: number | null;
+  submissionCount: number;
+  changes: NumberingChange[];
+}> {
+  const submissionId = request.submissionId!;
+  const draftId = request.draftId!;
+  const submissionRef = db.collection("submissions").doc(submissionId);
+  const draftRef = db.collection("drafts").doc(draftId);
+  const counterRef = db.collection("counters").doc("submissions");
+
+  const [submissionSnapshot, draftSnapshot] = await Promise.all([
+    submissionRef.get(),
+    draftRef.get(),
+  ]);
+  const submission = submissionSnapshot.data();
+  const draft = draftSnapshot.data();
+  validateRecoveredSubmissionPair(submissionId, draftId, submission, draft);
+
+  const references = collectStoredPhotoReferences({
+    draftAnswers: draft!.answers,
+    draftPhotoStatuses: draft!.photoStatuses,
+    submissionAnswers: submission!.answers,
+    submissionPhotoStatuses: submission!.photoStatuses,
+  });
+  const missingPhotos = await findUnavailableStoredPhotos(app, references);
+  if (missingPhotos.length > 0) {
+    throw new NumberingServiceError(
+      409,
+      "stored_photos_missing",
+      `Restore stopped because these saved photos are missing or unreadable in Storage: ${missingPhotos.join(", ")}. No data was changed.`
+    );
+  }
+
+  const draftFingerprint = firestoreDataFingerprint(draft);
+  const submissionFingerprint = firestoreDataFingerprint(submission);
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const linkExpiryMs = nowMs + 90 * 24 * 60 * 60 * 1000;
+
+  return db.runTransaction(async (transaction) => {
+    const [records, counter, currentSubmissionSnapshot, currentDraftSnapshot] =
+      await Promise.all([
+        readSubmissionRecords(db, transaction),
+        transaction.get(counterRef),
+        transaction.get(submissionRef),
+        transaction.get(draftRef),
+      ]);
+    const currentSubmission = currentSubmissionSnapshot.data();
+    const currentDraft = currentDraftSnapshot.data();
+    validateRecoveredSubmissionPair(
+      submissionId,
+      draftId,
+      currentSubmission,
+      currentDraft
+    );
+    if (
+      firestoreDataFingerprint(currentDraft) !== draftFingerprint ||
+      firestoreDataFingerprint(currentSubmission) !== submissionFingerprint
+    ) {
+      throw new NumberingServiceError(
+        409,
+        "restore_data_changed",
+        "The draft or submission changed during photo verification. Refresh and verify again; no data was changed."
+      );
+    }
+
+    const remaining = records.filter((record) => record.id !== submissionId);
+    const plan = buildNumberingPlan(remaining);
+    const counterNeedsWrite =
+      !counter.exists || Number(counter.data()?.current || 0) !== plan.count;
+    assertAtomicWriteLimit(
+      plan.changes.length + 2 + (counterNeedsWrite ? 1 : 0)
+    );
+    applyNumberingChanges(transaction, remaining, plan);
+    transaction.delete(submissionRef);
+    transaction.update(draftRef, {
+      status: "draft",
+      linkLocked: false,
+      revoked: false,
+      submittedAt: FieldValue.delete(),
+      updatedAt: nowIso,
+      linkExpiresAt: Timestamp.fromMillis(linkExpiryMs),
+      linkExpiresAtIso: new Date(linkExpiryMs).toISOString(),
+      linkExpiryPolicyVersion: 2,
+    });
+    if (counterNeedsWrite) {
+      transaction.set(counterRef, { current: plan.count }, { merge: true });
+    }
+    return {
+      deletedDisplayId:
+        typeof currentSubmission!.displayId === "string"
+          ? currentSubmission!.displayId
+          : null,
+      deletedSequenceNumber: currentNumber(currentSubmission!.sequenceNumber),
+      submissionCount: plan.count,
+      changes: plan.changes,
+    };
+  });
+}
+
 export async function handleSubmissionNumberingRequest(input: {
   authorization?: string;
   body: unknown;
 }): Promise<NumberingHttpResult> {
   try {
     const request = validateRequest(input.body);
-    const { db, decoded } = await getAuthorizedContext(input.authorization);
+    const { app, db, decoded } = await getAuthorizedContext(input.authorization);
     const admin = await isAdminIdentity(db, decoded);
     const collection = db.collection("submissions");
     const counterRef = db.collection("counters").doc("submissions");
+
+    if (request.action === "recover") {
+      if (!admin) {
+        throw new NumberingServiceError(403, "admin_required", "Admin access is required.");
+      }
+      const result = await recoverDraftWithNumbering(db, request);
+      return {
+        status: 200,
+        body: {
+          success: true,
+          action: request.action,
+          number: result.number,
+          changes: result.changes,
+          submissionCount: result.submissionCount,
+        },
+      };
+    }
+
+    if (request.action === "restore-recovered") {
+      if (!admin) {
+        throw new NumberingServiceError(403, "admin_required", "Admin access is required.");
+      }
+      const result = await restoreRecoveredSubmission(app, db, request);
+      return {
+        status: 200,
+        body: {
+          success: true,
+          action: request.action,
+          ...result,
+        },
+      };
+    }
 
     if (request.action === "check-delete") {
       if (!admin) {

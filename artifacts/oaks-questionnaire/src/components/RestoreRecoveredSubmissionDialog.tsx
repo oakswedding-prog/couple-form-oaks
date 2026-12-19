@@ -73,9 +73,11 @@ export const RestoreRecoveredSubmissionDialog: React.FC<
             <strong className="text-[#1A1A1A]">
               {submission.partner1} &amp; {submission.partner2}
             </strong>{" "}
-            and returns its original draft to Missing or Unfinished. Their saved
-            answers and photos stay there. Any existing resume-link expiry remains
-            unchanged. No email will be sent and no submission number will be assigned.
+            and returns its original draft to Missing or Unfinished. The server
+            checks the saved answers and every linked photo before changing anything.
+            If a photo is missing, the restore stops without changing the submission
+            or draft. The resume link is reactivated for 90 days. If this row has a
+            number, later numbers may shift to close the gap. No email will be sent.
           </p>
         </div>
 
