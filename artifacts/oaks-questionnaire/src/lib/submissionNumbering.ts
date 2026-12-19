@@ -27,6 +27,8 @@ export interface DeleteAndRenumberResult extends RenumberResult {
 }
 
 export interface RecoveredSubmissionNumberingResult extends RenumberResult {
+  submissionId: string;
+  submittedAt?: string;
   number: { sequenceNumber: number; displayId: string };
 }
 
@@ -36,6 +38,8 @@ interface NumberingResponse<T> {
   error?: string;
   diagnostic?: string;
   revision?: string;
+  submissionId?: string;
+  submittedAt?: string;
   number?: { sequenceNumber: number; displayId: string };
   result?: T;
   submissionCount?: number;
@@ -86,20 +90,22 @@ export async function assignNumberForSubmission(
 export async function recoverDraftWithNumbering(
   submissionId: string,
   draftId: string,
-  sourceDraftUpdatedAt: string,
+  sourceDraftUpdatedAt: string | undefined,
   submission: Record<string, unknown>
 ): Promise<RecoveredSubmissionNumberingResult> {
   const response = await requestNumbering<RecoveredSubmissionNumberingResult>({
     action: "recover",
     submissionId,
     draftId,
-    sourceDraftUpdatedAt,
+    ...(sourceDraftUpdatedAt ? { sourceDraftUpdatedAt } : {}),
     submission,
   });
   if (!response.number) {
     throw new Error("The numbering service returned no number for the recovered draft.");
   }
   return {
+    submissionId: response.submissionId || submissionId,
+    submittedAt: response.submittedAt,
     number: response.number,
     submissionCount: response.submissionCount ?? 0,
     changes: response.changes ?? [],

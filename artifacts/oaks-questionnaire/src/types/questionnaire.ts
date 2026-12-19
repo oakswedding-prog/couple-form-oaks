@@ -476,6 +476,10 @@ export interface SubmissionRecord {
   recoveredFromDraft?: boolean;
   /** Server timestamp written when the admin converts a draft into a submission. */
   recoveredAt?: unknown;
+  /** Neutral completeness note for drafts recovered before completion (e.g. "Incomplete: 3 of 24 steps answered"). */
+  recoveryCompletenessNote?: string;
+  /** Original draft updatedAt timestamp preserved when recovered. */
+  draftUpdatedAt?: string;
   partner1: string;
   partner2: string;
   weddingDate: string;

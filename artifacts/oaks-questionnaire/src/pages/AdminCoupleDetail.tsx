@@ -26,6 +26,7 @@ import {
   AlertCircle,
   CircleDashed,
   RotateCcw,
+  Mail,
 } from "lucide-react";
 import {
   DraftRecord,
@@ -51,7 +52,12 @@ import {
   recheckSubmissionPhotos,
   lockSubmissionLinkNow,
   resetSubmissionResumeLink,
+  resendSubmissionEmails,
 } from "../lib/submissions.ts";
+import {
+  formatSubmissionCoupleNames,
+  getSubmissionCompletenessNote,
+} from "../utils/draftRecovery.ts";
 import { getSubmissionErrors } from "../lib/errorLogger.ts";
 import { getAllAdminDrafts } from "../lib/drafts.ts";
 import { isPrivatePreviewOrigin } from "../lib/coupleSession.ts";
@@ -193,6 +199,9 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
   const [showAllPhotoStatuses, setShowAllPhotoStatuses] = useState<boolean>(true);
   const [recheckingPhotos, setRecheckingPhotos] = useState<boolean>(false);
   const [photoRecheckNotice, setPhotoRecheckNotice] = useState<string | null>(null);
+  const [resendMenuOpen, setResendMenuOpen] = useState<boolean>(false);
+  const [resendingEmailType, setResendingEmailType] = useState<"studio" | "couple" | "both" | null>(null);
+  const [resendEmailNotice, setResendEmailNotice] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
 
   // Load submission fast without blocking UI on Firebase Storage getDownloadURL calls
   useEffect(() => {
@@ -620,10 +629,57 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
   const effectiveSubmission = adminSubmission || submission;
   const ans = effectiveSubmission.answers;
   const legacyQuestionnaire = isLegacyQuestionnaire(ans);
-  const p1 = effectiveSubmission.partner1 || "Partner 1";
-  const p2 = effectiveSubmission.partner2 || "Partner 2";
+  const p1 = effectiveSubmission.partner1 || "Not provided";
+  const p2 = effectiveSubmission.partner2 || "Not provided";
+  const coupleDisplayName = formatSubmissionCoupleNames(
+    effectiveSubmission.partner1,
+    effectiveSubmission.partner2
+  );
+  const completenessNote = getSubmissionCompletenessNote(submission);
   const deliveryState = getSubmissionDeliveryState(submission, errorLogs);
   const attentionReasons = getSubmissionAttentionReasons(submission, errorLogs);
+
+  const handleResendEmails = async (resendType: "studio" | "couple" | "both") => {
+    setResendMenuOpen(false);
+    if (resendType === "couple" || resendType === "both") {
+      const targetEmail = (submission.email || submission.answers?.email || "").trim() || "the couple's saved email";
+      const label = resendType === "both" ? "both the studio alert and the couple receipt" : "the couple confirmation receipt";
+      if (!window.confirm(`Send ${label} now? This will email ${targetEmail}.`)) {
+        return;
+      }
+    }
+    setResendingEmailType(resendType);
+    setResendEmailNotice(null);
+    try {
+      await resendSubmissionEmails(submission.id, resendType);
+      const refreshed = await getSubmissionRecordFast(submission.id).catch(() => null);
+      if (refreshed) {
+        setSubmission((prev) =>
+          prev ? { ...prev, ...refreshed, emailNotificationStatus: "sent" } : refreshed
+        );
+      } else {
+        setSubmission((prev) =>
+          prev ? { ...prev, emailNotificationStatus: "sent" } : prev
+        );
+      }
+      setResendEmailNotice({
+        kind: "ok",
+        text:
+          resendType === "studio"
+            ? "Studio alert sent."
+            : resendType === "couple"
+            ? "Couple receipt sent."
+            : "Studio alert and couple receipt sent.",
+      });
+    } catch (err: any) {
+      setResendEmailNotice({
+        kind: "error",
+        text: err?.message || "Could not resend email.",
+      });
+    } finally {
+      setResendingEmailType(null);
+    }
+  };
   const linkedDraft = submission.resumeToken
     ? allDrafts.find((d) => d.id === submission.resumeToken)
     : allDrafts.find((d) => d.submissionId === submission.id);
@@ -711,7 +767,7 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
                 {submission.displayId || "Unnumbered"}
               </span>
               <h1 className="font-cormorant text-2xl font-semibold text-[#1A1A1A] truncate">
-                {p1} &amp; {p2}
+                {coupleDisplayName}
               </h1>
               <span
                 className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border shrink-0 ${
@@ -728,6 +784,16 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
                   ? "Photos pending"
                   : "Submitted"}
               </span>
+              {submission.recoveredFromDraft && (
+                <span className="text-[10px] font-medium px-2 py-0.5 rounded-full border bg-[#FAF7F2] text-[#8C7043] border-[#E8DFD3] shrink-0">
+                  Recovered from draft
+                </span>
+              )}
+              {completenessNote && (
+                <span className="text-[10px] font-medium px-2 py-0.5 rounded-full border bg-[#F4F2EE] text-[#6B655D] border-[#E2DDD5] shrink-0">
+                  {completenessNote}
+                </span>
+              )}
             </div>
           </div>
 
@@ -749,6 +815,45 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
               <option value="reviewed">Reviewed</option>
               <option value="shared">Shared with team</option>
             </select>
+
+            {/* Resend Emails Dropdown */}
+            <div className="relative">
+              <button
+                type="button"
+                disabled={resendingEmailType !== null}
+                onClick={() => setResendMenuOpen((open) => !open)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium text-[#5C492A] bg-[#FAF7F2] hover:bg-[#F2ECE1] border border-[#E5DDD2] transition-colors cursor-pointer disabled:opacity-60"
+                title="Resend studio alert or couple confirmation receipt"
+              >
+                <Mail className="w-3.5 h-3.5 text-[#8C7043]" />
+                <span>{resendingEmailType ? "Sending…" : "Resend emails"}</span>
+              </button>
+              {resendMenuOpen && (
+                <div className="absolute right-0 mt-1.5 w-48 rounded-xl border border-[#E5DDD2] bg-white p-1.5 shadow-lg z-40">
+                  <button
+                    type="button"
+                    onClick={() => void handleResendEmails("studio")}
+                    className="w-full rounded-lg px-3 py-2 text-left text-xs font-medium text-[#1A1A1A] hover:bg-[#FAF7F2] cursor-pointer"
+                  >
+                    Studio alert
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleResendEmails("couple")}
+                    className="w-full rounded-lg px-3 py-2 text-left text-xs font-medium text-[#1A1A1A] hover:bg-[#FAF7F2] cursor-pointer"
+                  >
+                    Couple receipt
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleResendEmails("both")}
+                    className="w-full rounded-lg px-3 py-2 text-left text-xs font-medium text-[#1A1A1A] hover:bg-[#FAF7F2] cursor-pointer"
+                  >
+                    Both emails
+                  </button>
+                </div>
+              )}
+            </div>
 
             {/* Admin-only Copy Resume Link */}
             <button
@@ -1069,6 +1174,26 @@ export const AdminCoupleDetail: React.FC<AdminCoupleDetailProps> = ({
             </button>
           </div>
         </div>
+
+        {resendEmailNotice && (
+          <div
+            role="status"
+            className={`rounded-2xl border px-4 py-3 text-xs font-medium flex items-center justify-between gap-3 print:hidden ${
+              resendEmailNotice.kind === "ok"
+                ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                : "bg-red-50 border-red-200 text-red-800"
+            }`}
+          >
+            <span>{resendEmailNotice.text}</span>
+            <button
+              type="button"
+              onClick={() => setResendEmailNotice(null)}
+              className="text-xs underline cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
         {/* Needs Attention / Pending Photos Diagnostic Banner */}
         {deliveryState === "needs_attention" && attentionReasons.length > 0 && (

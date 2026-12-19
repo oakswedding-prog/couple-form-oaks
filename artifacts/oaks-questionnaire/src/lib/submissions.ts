@@ -110,6 +110,7 @@ import {
   saveAdminMetaNotes,
   saveAdminMetaStatus,
 } from "./adminMeta.ts";
+import { prepareRecoveredDraftMetadata } from "../utils/draftRecovery.ts";
 
 /**
  * In-memory + sessionStorage cache for resolved Firebase Storage download URLs
@@ -1205,8 +1206,16 @@ export async function executeBulletproofSubmit(
     if (deps.notifyStudioAndCouple && !notificationsAlreadySent) {
       const notifyPayload = {
         submissionId,
+        displayId: assignedDisplayId,
         activePartner,
         notificationRunId: `${submissionId}-${activePartner || "together"}-${submittedAt}`,
+        uploadedPhotoCount: photoReport.uploadedCount,
+        notAddedPhotoSlotCount: photoReport.notAddedCount,
+        failedPhotoCount: photoReport.failedCount + photoReport.lostCount,
+        lostPhotoCount: photoReport.lostCount,
+        uploadingPhotoCount: photoReport.uploadingCount,
+        totalPhotoCount: sanitized.totalCount,
+        pendingPhotoCount: photoReport.uploadingCount,
       };
       const emailTask = (async () => {
         if (!numberingConfirmed) {
@@ -2167,54 +2176,126 @@ export async function recoverOrphanedStorageFolder(
 }
 
 /**
- * Admin: atomically converts an unfinished online draft into a numbered
- * SubmissionRecord through the trusted numbering service.
+ * Admin: resend selected email notification(s) for a submission.
+ */
+export async function resendSubmissionEmails(
+  submissionId: string,
+  resendType: "studio" | "couple" | "both"
+): Promise<{
+  notified: boolean;
+  coupleReceiptSent: boolean;
+  success?: boolean;
+  results?: Array<{
+    kind: "studio" | "couple";
+    recipient: string;
+    status: "sent" | "delivered" | "bounced" | "failed" | "skipped";
+    attemptedAt: string;
+    attempts: number;
+    httpStatus?: number;
+    messageId?: string;
+    error?: string;
+    runId: string;
+  }>;
+  errors?: string[];
+}> {
+  const idToken = await auth.currentUser?.getIdToken();
+  if (!idToken) {
+    throw new Error("A signed-in studio admin session is required to resend emails.");
+  }
+  const res = await fetch(`${import.meta.env.BASE_URL}api/notify`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({
+      submissionId,
+      resendType,
+      notificationRunId: `resend-${resendType}-${submissionId}-${Date.now()}`,
+    }),
+  });
+  return parseNotifyApiResponse(res);
+}
+
+/**
+ * Admin: atomically converts ANY unfinished online draft into a numbered
+ * SubmissionRecord through the trusted numbering service, without requiring
+ * completeness and without auto-emailing the couple.
  */
 export async function recoverDraftAsSubmission(
   draft: DraftRecord
-): Promise<{ submission: SubmissionRecord; changes: SubmissionNumberChange[] }> {
+): Promise<{
+  submission: SubmissionRecord;
+  changes: SubmissionNumberChange[];
+  studioEmailWarning?: string;
+}> {
   const now = new Date().toISOString();
-  const sanitized = sanitizeAnswersForFirestore(draft.answers);
-  assertNoBase64Images(sanitized.answers);
+  const initialSubmissionId =
+    (typeof draft.submissionId === "string" && draft.submissionId.trim()) ||
+    `rec_${Date.now()}_${draft.id.slice(0, 8)}`;
 
-  const submissionId = draft.submissionId || `rec_${Date.now()}`;
-  const editorialBrief = synthesizeEditorialBrief(sanitized.answers);
-  const interviewQuestions = synthesizeInterviewQuestions(sanitized.answers);
-  const cheatSheet = synthesizeCheatSheet(sanitized.answers);
-  const coupleLetter = synthesizeCoupleLetter(sanitized.answers);
-
-  const record: SubmissionRecord = stripUndefinedDeep({
-    id: submissionId,
-    ownerUid: draft.ownerUid,
-    resumeToken: draft.id,
-    submittedAt: draft.updatedAt || now,
-    updatedAt: now,
-    status: "new",
-    submissionState: "needs_attention",
-    recoveredFromDraft: true,
-    recoveredAt: now,
-    finalized: true,
-    partner1: (draft.partner1 || draft.answers.partner1 || "Partner 1").trim(),
-    partner2: (draft.partner2 || draft.answers.partner2 || "Partner 2").trim(),
-    weddingDate: draft.weddingDate || draft.answers.weddingDate || "",
-    phone: draft.phone || draft.answers.phone || "",
-    email: draft.email || draft.answers.email || "",
-    answers: sanitized.answers,
-    photoStatuses: draft.photoStatuses || sanitized.photoStatuses,
-    pendingPhotoCount: 0,
-    coupleLetter,
-    editorialBrief,
-    interviewQuestions,
-    cheatSheet,
-    privateNotes: "Recovered from unfinished online draft by studio admin.",
-  });
-
+  let record: SubmissionRecord;
   let numbering: Awaited<ReturnType<typeof recoverDraftWithNumbering>>;
+
   try {
+    const rawAnswers = (draft.answers && typeof draft.answers === "object"
+      ? draft.answers
+      : {}) as QuestionnaireAnswers;
+    const sanitized = sanitizeAnswersForFirestore(rawAnswers);
+    assertNoBase64Images(sanitized.answers);
+
+    const meta = prepareRecoveredDraftMetadata(draft, sanitized.answers);
+    const editorialBrief = synthesizeEditorialBrief(sanitized.answers);
+    const interviewQuestions = synthesizeInterviewQuestions(sanitized.answers);
+    const cheatSheet = synthesizeCheatSheet(sanitized.answers);
+    const coupleLetter = synthesizeCoupleLetter(sanitized.answers);
+    const photoStatuses = draft.photoStatuses || sanitized.photoStatuses;
+    const photoReport = buildNormalizedPhotoReport(sanitized.answers, photoStatuses);
+    const hasPhotoProblems = photoReport.failedCount > 0 || photoReport.lostCount > 0;
+
+    record = stripUndefinedDeep({
+      id: initialSubmissionId,
+      ...(draft.ownerUid ? { ownerUid: draft.ownerUid } : {}),
+      ...(meta.participantUids ? { participantUids: meta.participantUids } : {}),
+      resumeToken: draft.id,
+      submittedAt: now,
+      ...(typeof draft.updatedAt === "string" && draft.updatedAt
+        ? { draftUpdatedAt: draft.updatedAt }
+        : {}),
+      updatedAt: now,
+      status: "new",
+      submissionState: hasPhotoProblems ? "needs_attention" : "submitted",
+      recoveredFromDraft: true,
+      recoveredAt: now,
+      ...(meta.recoveryCompletenessNote
+        ? { recoveryCompletenessNote: meta.recoveryCompletenessNote }
+        : {}),
+      ...(meta.fillMode ? { fillMode: meta.fillMode } : {}),
+      ...(meta.partnerProgress ? { partnerProgress: meta.partnerProgress } : {}),
+      ...(meta.submittedIncompletePartner
+        ? { submittedIncompletePartner: meta.submittedIncompletePartner }
+        : {}),
+      ...(meta.missingSummary ? { missingSummary: meta.missingSummary } : {}),
+      finalized: true,
+      partner1: meta.partner1,
+      partner2: meta.partner2,
+      weddingDate: meta.weddingDate,
+      phone: meta.phone,
+      email: meta.email,
+      answers: sanitized.answers,
+      photoStatuses,
+      pendingPhotoCount: 0,
+      coupleLetter,
+      editorialBrief,
+      interviewQuestions,
+      cheatSheet,
+      privateNotes: "Recovered from unfinished online draft by studio admin.",
+    });
+
     numbering = await recoverDraftWithNumbering(
-      submissionId,
+      initialSubmissionId,
       draft.id,
-      draft.updatedAt,
+      typeof draft.updatedAt === "string" ? draft.updatedAt : undefined,
       record as unknown as Record<string, unknown>
     );
   } catch (error) {
@@ -2225,7 +2306,7 @@ export async function recoverDraftAsSubmission(
     await logSubmissionError({
       step: "draft_recovery_numbering",
       error,
-      submissionId,
+      submissionId: initialSubmissionId,
       extraMessage: [
         error instanceof Error
           ? error.message
@@ -2238,20 +2319,46 @@ export async function recoverDraftAsSubmission(
     throw error;
   }
 
+  const finalSubmissionId = numbering.submissionId || initialSubmissionId;
+  const finalSubmittedAt = numbering.submittedAt || now;
   const numberedSubmission: SubmissionRecord = {
     ...record,
+    id: finalSubmissionId,
+    submittedAt: finalSubmittedAt,
     sequenceNumber: numbering.number.sequenceNumber,
     displayId: numbering.number.displayId,
   };
+
+  // Send ONLY the studio alert marked "Recovered from draft" — never email the couple automatically.
+  let studioEmailWarning: string | undefined;
+  try {
+    await resendSubmissionEmails(finalSubmissionId, "studio");
+    numberedSubmission.emailNotificationStatus = "sent";
+  } catch (emailErr) {
+    studioEmailWarning =
+      emailErr instanceof Error ? emailErr.message : "Studio alert email could not be sent.";
+    numberedSubmission.emailNotificationStatus = "failed";
+    await logSubmissionError({
+      step: "post_save_notify_email",
+      error: emailErr,
+      submissionId: finalSubmissionId,
+      extraMessage: `Recovered draft studio alert failed: ${studioEmailWarning}`,
+    });
+  }
+
   const cached = memorySubmissionsCache ?? getCachedSubmissions() ?? [];
   memorySubmissionsCache = sortSubmissionsNewestFirst([
     numberedSubmission,
-    ...cached.filter((existing) => existing.id !== submissionId),
+    ...cached.filter((existing) => existing.id !== finalSubmissionId),
   ]);
   cacheSubmissionNumberChanges(numbering.changes);
   saveToSessionCache(memorySubmissionsCache);
 
-  return { submission: numberedSubmission, changes: numbering.changes };
+  return {
+    submission: numberedSubmission,
+    changes: numbering.changes,
+    ...(studioEmailWarning ? { studioEmailWarning } : {}),
+  };
 }
 
 /**

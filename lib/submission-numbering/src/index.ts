@@ -429,9 +429,7 @@ function validateRequest(value: unknown): NumberingRequest {
   }
   if (
     request.action === "recover" &&
-    (typeof request.sourceDraftUpdatedAt !== "string" ||
-      !Number.isFinite(Date.parse(request.sourceDraftUpdatedAt)) ||
-      !request.submission ||
+    (!request.submission ||
       typeof request.submission !== "object" ||
       Array.isArray(request.submission))
   ) {
@@ -903,25 +901,23 @@ export async function readCoupleDraftPhotoPreview(input: {
   }
 }
 
-async function recoverDraftWithNumbering(
+export async function recoverDraftWithNumbering(
   db: Firestore,
   request: NumberingRequest
 ): Promise<{
+  submissionId: string;
+  submittedAt: string;
   number: { sequenceNumber: number; displayId: string };
   changes: NumberingChange[];
   submissionCount: number;
 }> {
-  const submissionId = request.submissionId!;
+  const requestedSubmissionId = request.submissionId!;
   const draftId = request.draftId!;
   const suppliedRecord = request.submission!;
-  const submissionRef = db.collection("submissions").doc(submissionId);
   const draftRef = db.collection("drafts").doc(draftId);
   const counterRef = db.collection("counters").doc("submissions");
-  const recoveryNow = new Date().toISOString();
-  const recoveryNowMs = Date.now();
 
   if (
-    suppliedRecord.id !== submissionId ||
     suppliedRecord.resumeToken !== draftId ||
     suppliedRecord.recoveredFromDraft !== true
   ) {
@@ -945,24 +941,45 @@ async function recoverDraftWithNumbering(
   }
 
   return db.runTransaction(async (transaction) => {
+    const recoveryNowMs = Date.now();
+    const recoveryNow = new Date(recoveryNowMs).toISOString();
+    const initialSubmissionRef = db.collection("submissions").doc(requestedSubmissionId);
     const [records, counter, draftSnapshot, existingSubmission] = await Promise.all([
       readSubmissionRecords(db, transaction),
       transaction.get(counterRef),
       transaction.get(draftRef),
-      transaction.get(submissionRef),
+      transaction.get(initialSubmissionRef),
     ]);
     const draft = draftSnapshot.data();
+    if (!draft) {
+      throw new NumberingServiceError(
+        404,
+        "draft_not_found",
+        "This draft could not be found. Refresh Missing or Unfinished and try again."
+      );
+    }
+
+    // Idempotent return if this exact draft was already recovered as a numbered submission.
     if (existingSubmission.exists) {
       const existing = existingSubmission.data();
       if (
         existing?.recoveredFromDraft === true &&
         existing?.resumeToken === draftId &&
-        draft?.submissionId === submissionId &&
-        draft?.status === "submitted" &&
         typeof existing?.sequenceNumber === "number" &&
         typeof existing?.displayId === "string"
       ) {
+        if (draft.status !== "submitted") {
+          transaction.update(draftRef, {
+            status: "submitted",
+            linkLocked: true,
+            submissionId: requestedSubmissionId,
+            submittedAt: existing.submittedAt || recoveryNow,
+            updatedAt: recoveryNow,
+          });
+        }
         return {
+          submissionId: requestedSubmissionId,
+          submittedAt: typeof existing.submittedAt === "string" ? existing.submittedAt : recoveryNow,
           number: {
             sequenceNumber: existing.sequenceNumber,
             displayId: existing.displayId,
@@ -971,68 +988,93 @@ async function recoverDraftWithNumbering(
           submissionCount: records.length,
         };
       }
+    }
+
+    if (draft.status === "submitted") {
+      const alreadyRecovered = records.find(
+        (record) =>
+          record.data.resumeToken === draftId ||
+          (typeof draft.submissionId === "string" && record.id === draft.submissionId)
+      );
+      if (
+        alreadyRecovered &&
+        typeof alreadyRecovered.data.sequenceNumber === "number" &&
+        typeof alreadyRecovered.data.displayId === "string"
+      ) {
+        return {
+          submissionId: alreadyRecovered.id,
+          submittedAt:
+            typeof alreadyRecovered.data.submittedAt === "string"
+              ? alreadyRecovered.data.submittedAt
+              : recoveryNow,
+          number: {
+            sequenceNumber: alreadyRecovered.data.sequenceNumber,
+            displayId: alreadyRecovered.data.displayId,
+          },
+          changes: [],
+          submissionCount: records.length,
+        };
+      }
       throw new NumberingServiceError(
         409,
-        "submission_already_exists",
-        "A submission with this ID already exists. Refresh the dashboard before trying again."
+        "draft_already_submitted",
+        "This draft is already marked as submitted. Refresh the dashboard to see it."
       );
     }
-    if (!draft || draft.submissionId !== submissionId || draft.status === "submitted") {
-      throw new NumberingServiceError(
-        409,
-        "draft_changed",
-        "The draft changed before recovery. Refresh the Missing or Unfinished list and try again."
-      );
+
+    // If the draft's submissionId already belongs to another submission, allocate a fresh
+    // unique submission ID instead of colliding or refusing recovery.
+    const existingIds = new Set(records.map((record) => record.id));
+    let targetSubmissionId =
+      typeof draft.submissionId === "string" && draft.submissionId.trim().length > 0
+        ? draft.submissionId.trim()
+        : requestedSubmissionId;
+    if (existingSubmission.exists || existingIds.has(targetSubmissionId)) {
+      const safeDraftFragment = draftId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 10) || "draft";
+      targetSubmissionId = `rec_${recoveryNowMs}_${safeDraftFragment}`;
+      let suffix = 1;
+      while (existingIds.has(targetSubmissionId)) {
+        targetSubmissionId = `rec_${recoveryNowMs}_${safeDraftFragment}_${suffix++}`;
+      }
     }
-    if (
-      typeof draft.updatedAt !== "string" ||
-      draft.updatedAt !== request.sourceDraftUpdatedAt
-    ) {
-      throw new NumberingServiceError(
-        409,
-        "draft_changed",
-        "The draft changed while recovery was being prepared. Refresh it and try again."
-      );
-    }
-    if (
-      typeof draft.ownerUid !== "string" ||
-      (suppliedRecord.ownerUid && suppliedRecord.ownerUid !== draft.ownerUid)
-    ) {
-      throw new NumberingServiceError(
-        409,
-        "draft_owner_mismatch",
-        "The selected draft no longer matches its owner. No data was changed."
-      );
-    }
-    const submittedAt = parseSubmittedAt(draft.updatedAt);
-    if (submittedAt === null) {
-      throw new NumberingServiceError(
-        409,
-        "submission_timestamp_missing",
-        "The draft has no valid saved time and cannot be numbered. No data was changed."
-      );
-    }
+    const targetSubmissionRef = db.collection("submissions").doc(targetSubmissionId);
+
+    // Ensure recovered submission gets the next gap-free number at the end of the sequence.
+    const maxSubmittedAtMs = records.reduce(
+      (max, record) => (record.submittedAtMs !== null && record.submittedAtMs > max ? record.submittedAtMs : max),
+      0
+    );
+    const effectiveSubmittedAtMs = Math.max(recoveryNowMs, maxSubmittedAtMs + 1);
+    const effectiveSubmittedAtIso = new Date(effectiveSubmittedAtMs).toISOString();
 
     const submissionData: DocumentData = { ...suppliedRecord };
     delete submissionData.sequenceNumber;
     delete submissionData.displayId;
-    submissionData.ownerUid = draft.ownerUid;
+    submissionData.id = targetSubmissionId;
+    if (typeof draft.ownerUid === "string" && draft.ownerUid.trim()) {
+      submissionData.ownerUid = draft.ownerUid;
+    } else if (typeof submissionData.ownerUid !== "string" || !submissionData.ownerUid.trim()) {
+      delete submissionData.ownerUid;
+    }
     submissionData.resumeToken = draftId;
-    submissionData.submittedAt = draft.updatedAt;
+    submissionData.submittedAt = effectiveSubmittedAtIso;
     submissionData.updatedAt = recoveryNow;
     submissionData.recoveredAt = FieldValue.serverTimestamp();
     submissionData.recoveredFromDraft = true;
     submissionData.createdAt = FieldValue.serverTimestamp();
+    if (typeof draft.updatedAt === "string" && draft.updatedAt.trim()) {
+      submissionData.draftUpdatedAt = draft.updatedAt;
+    }
 
     const targetRecord: NumberingRecord = {
-      id: submissionId,
-      ref: submissionRef,
+      id: targetSubmissionId,
+      ref: targetSubmissionRef,
       data: submissionData,
-      submittedAtMs: submittedAt,
+      submittedAtMs: effectiveSubmittedAtMs,
       createTimeMs: recoveryNowMs,
     };
     const plan = buildNumberingPlan([...records, targetRecord]);
-    const number = plan.numberById.get(submissionId);
+    const number = plan.numberById.get(targetSubmissionId);
     if (!number) {
       throw new NumberingServiceError(
         409,
@@ -1043,25 +1085,27 @@ async function recoverDraftWithNumbering(
     const counterNeedsWrite =
       !counter.exists || Number(counter.data()?.current || 0) !== plan.count;
     assertAtomicWriteLimit(
-      plan.changes.length + 1 + (counterNeedsWrite ? 1 : 0)
+      plan.changes.length + 2 + (counterNeedsWrite ? 1 : 0)
     );
 
     applyNumberingChanges(transaction, records, plan);
-    transaction.set(submissionRef, {
+    transaction.set(targetSubmissionRef, {
       ...submissionData,
       ...number,
     });
     transaction.update(draftRef, {
       status: "submitted",
       linkLocked: true,
-      submissionId,
-      submittedAt: recoveryNow,
+      submissionId: targetSubmissionId,
+      submittedAt: effectiveSubmittedAtIso,
       updatedAt: recoveryNow,
     });
     if (counterNeedsWrite) {
       transaction.set(counterRef, { current: plan.count }, { merge: true });
     }
     return {
+      submissionId: targetSubmissionId,
+      submittedAt: effectiveSubmittedAtIso,
       number,
       changes: plan.changes,
       submissionCount: plan.count,
@@ -1205,6 +1249,8 @@ export async function handleSubmissionNumberingRequest(input: {
         body: {
           success: true,
           action: request.action,
+          submissionId: result.submissionId,
+          submittedAt: result.submittedAt,
           number: result.number,
           changes: result.changes,
           submissionCount: result.submissionCount,

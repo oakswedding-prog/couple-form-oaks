@@ -47,6 +47,8 @@ interface SubmissionForEmail {
   phone?: string;
   email?: string;
   submittedAt?: string;
+  recoveredFromDraft?: boolean;
+  recoveryCompletenessNote?: string;
   answers?: Record<string, unknown>;
   fillMode?: string;
   submittedIncompletePartner?: string | null;
@@ -337,16 +339,21 @@ export async function sendOaksEmails(options: SendOptions): Promise<NotifyRespon
   const coupleRecipients = selectedRecipients && options.sendOnly === "couple"
     ? selectedRecipients as string[]
     : allCoupleRecipients;
-  const coupleRecipients = options.testOnly
-    ? [options.onlyRecipient || ""]
-    : getCoupleRecipients(options.record);
+  const recoveredLabel = options.record.recoveredFromDraft ? " (Recovered from draft)" : "";
+  const recoveredHtmlNote = options.record.recoveredFromDraft
+    ? `<p><strong>Source:</strong> Recovered from draft${options.record.recoveryCompletenessNote ? ` · ${escapeHtml(options.record.recoveryCompletenessNote)}` : ""}</p>`
+    : "";
+  const recoveredTextNote = options.record.recoveredFromDraft
+    ? [`Source: Recovered from draft${options.record.recoveryCompletenessNote ? ` · ${options.record.recoveryCompletenessNote}` : ""}`]
+    : [];
   const messages: Record<EmailKind, { subject: string; html: string; text: string }> = {
     studio: {
-      subject: `${options.testOnly ? "TEST — " : ""}New Questionnaire: ${base.partner1} & ${base.partner2}${base.displayId ? ` (${base.displayId})` : ""}`,
+      subject: `${options.testOnly ? "TEST — " : ""}New Questionnaire${recoveredLabel}: ${base.partner1} & ${base.partner2}${base.displayId ? ` (${base.displayId})` : ""}`,
       html: `
         <div style="font-family: Georgia, serif; max-width: 600px; margin: 0 auto; padding: 24px; color: #1a1a1a;">
           <h2 style="color: #b08d57; margin-bottom: 4px;">OAKS Wedding Photography &amp; Films</h2>
-          <h3 style="margin-top: 0; font-size: 22px;">${options.testOnly ? "Email delivery test" : `New Couple Submission: ${escapeHtml(base.partner1)} &amp; ${escapeHtml(base.partner2)} (${escapeHtml(base.displayId)})`}</h3>
+          <h3 style="margin-top: 0; font-size: 22px;">${options.testOnly ? "Email delivery test" : `New Couple Submission${escapeHtml(recoveredLabel)}: ${escapeHtml(base.partner1)} &amp; ${escapeHtml(base.partner2)} (${escapeHtml(base.displayId)})`}</h3>
+          ${recoveredHtmlNote}
           ${base.detailsHtml}
           ${options.testOnly ? "<p>This is a safe email-delivery test; it did not create a Firebase submission.</p>" : ""}
           <div style="margin-top: 30px;">
@@ -358,7 +365,8 @@ export async function sendOaksEmails(options: SendOptions): Promise<NotifyRespon
         "OAKS Wedding Photography & Films",
         options.testOnly
           ? "Email delivery test (no Firebase submission was created)."
-          : `New Couple Submission: ${base.partner1} & ${base.partner2} (${base.displayId})`,
+          : `New Couple Submission${recoveredLabel}: ${base.partner1} & ${base.partner2} (${base.displayId})`,
+        ...recoveredTextNote,
         base.detailsText,
         ...(options.testOnly ? ["This test did not create a Firebase submission."] : []),
       ].join("\n\n"),
@@ -685,9 +693,15 @@ export function createNotifyHandler(dependencies: HandlerDependencies = {}) {
   };
 }
 
+export interface ResendWebhookPayload {
+  type?: unknown;
+  created_at?: unknown;
+  data?: Record<string, unknown>;
+}
+
 export async function applyResendWebhookEvent(
-  event: { type?: unknown; created_at?: unknown; data?: Record<string, unknown> },
-  persistWebhook?: (event: typeof event) => Promise<"updated" | "ignored">,
+  event: ResendWebhookPayload,
+  persistWebhook?: (event: ResendWebhookPayload) => Promise<"updated" | "ignored">,
 ): Promise<"updated" | "ignored"> {
   if (persistWebhook) return persistWebhook(event);
   const eventType = trimText(event.type, 100);

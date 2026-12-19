@@ -40,7 +40,7 @@ export default async function resendWebhookHandler(req: any, res: any) {
   };
   let event: { type?: unknown; created_at?: unknown; data?: Record<string, unknown> };
   try {
-    event = new Webhook(secret).verify(body, headers) as typeof event;
+    event = new Webhook(secret).verify(body, headers) as unknown as typeof event;
   } catch {
     return res.status(400).json({ received: false, error: "Webhook signature is invalid." });
   }
