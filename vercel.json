@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "installCommand": "pnpm install --frozen-lockfile",
-  "buildCommand": "pnpm run typecheck:libs && pnpm --filter @workspace/oaks-questionnaire run build",
+  "buildCommand": "pnpm run typecheck:libs && pnpm --filter @workspace/api-server run build && pnpm --filter @workspace/oaks-questionnaire run build",
   "outputDirectory": "artifacts/oaks-questionnaire/dist/public",
   "functions": {
     "api/numbering.ts": {
@@ -12,6 +12,12 @@
     },
     "api/couple-photo-preview.ts": {
       "includeFiles": "lib/submission-numbering/dist/**"
+    },
+    "api/notify.ts": {
+      "includeFiles": "artifacts/api-server/dist/vercel/**"
+    },
+    "api/resend-webhook.ts": {
+      "includeFiles": "artifacts/api-server/dist/vercel/**"
     }
   },
   "rewrites": [

@@ -118,6 +118,22 @@ globalThis.__dirname = __bannerPath.dirname(globalThis.__filename);
     `,
     },
   });
+
+  // Bundle standalone Vercel serverless function handlers so they run cleanly
+  // without crossing workspace TypeScript/ESM boundaries.
+  await esbuild({
+    entryPoints: [
+      path.resolve(artifactDir, "src/lib/email-notifications.ts"),
+      path.resolve(artifactDir, "src/lib/resend-webhook.ts"),
+    ],
+    platform: "node",
+    bundle: true,
+    format: "esm",
+    outdir: path.resolve(distDir, "vercel"),
+    outExtension: { ".js": ".mjs" },
+    logLevel: "info",
+    external: ["firebase-admin", "firebase-admin/*", "jose", "svix"],
+  });
 }
 
 buildAll().catch((err) => {
