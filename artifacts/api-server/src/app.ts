@@ -5,6 +5,7 @@ import router from "./routes";
 import { logger } from "./lib/logger";
 import registerAiRoutes from "./routes/ai";
 import { createAiProtection } from "./lib/ai-security";
+import resendWebhookHandler from "./routes/resendWebhook";
 
 const app: Express = express();
 
@@ -28,6 +29,11 @@ app.use(
   }),
 );
 app.use(cors());
+app.post(
+  "/api/resend-webhook",
+  express.raw({ type: "application/json", limit: "256kb" }),
+  resendWebhookHandler,
+);
 app.use(express.json({ limit: "256kb" }));
 app.use(express.urlencoded({ extended: true }));
 app.use(createAiProtection());

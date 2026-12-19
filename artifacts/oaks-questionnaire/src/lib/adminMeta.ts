@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { doc, getDoc, setDoc } from "firebase/firestore";
+import { doc, getDoc, runTransaction, setDoc } from "firebase/firestore";
 import { auth, db } from "./firebase.ts";
 import type {
   AdminMetaRecord,
@@ -37,7 +37,49 @@ export function mergeAdminMetaIntoSubmission(
       ? { privateNotes: adminMeta.privateNotes }
       : {}),
     ...(adminMeta.status ? { status: adminMeta.status } : {}),
+    ...(Array.isArray(adminMeta.emailDelivery)
+      ? { emailDelivery: adminMeta.emailDelivery }
+      : {}),
+    ...(adminMeta.emailWarningClearedAt
+      ? { emailWarningClearedAt: adminMeta.emailWarningClearedAt }
+      : {}),
+    ...(adminMeta.emailWarningClearedByEmail
+      ? { emailWarningClearedByEmail: adminMeta.emailWarningClearedByEmail }
+      : {}),
   };
+}
+
+export async function clearSubmissionEmailWarning(
+  submissionId: string
+): Promise<{ clearedAt: string; clearedByEmail: string }> {
+  const clearedAt = new Date().toISOString();
+  const clearedByEmail = auth.currentUser?.email?.trim() || "Studio admin";
+  const metaRef = doc(db, "submissions", submissionId, "adminMeta", ADMIN_META_DOC_ID);
+  await runTransaction(db, async (transaction) => {
+    const snapshot = await transaction.get(metaRef);
+    const current = snapshot.exists()
+      ? (snapshot.data() as Partial<AdminMetaRecord>)
+      : {};
+    const priorAudit = Array.isArray(current.emailWarningClearAudit)
+      ? current.emailWarningClearAudit
+      : [];
+    const emailWarningClearAudit = [
+      ...priorAudit,
+      { submissionId, clearedAt, clearedByEmail },
+    ].slice(-25);
+    transaction.set(
+      metaRef,
+      {
+        emailWarningClearedAt: clearedAt,
+        emailWarningClearedByEmail: clearedByEmail,
+        emailWarningClearAudit,
+        updatedAt: clearedAt,
+        updatedByEmail: clearedByEmail,
+      },
+      { merge: true }
+    );
+  });
+  return { clearedAt, clearedByEmail };
 }
 
 /**

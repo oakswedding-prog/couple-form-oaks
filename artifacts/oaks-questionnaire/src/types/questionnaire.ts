@@ -127,9 +127,41 @@ export interface PartnerProgressMap {
   partnerB: PartnerProgressEntry;
 }
 
+export type EmailDeliveryKind = "studio" | "couple";
+export type EmailDeliveryStatus =
+  | "sent"
+  | "delivered"
+  | "bounced"
+  | "failed"
+  | "skipped";
+
+export interface EmailDeliveryRecord {
+  kind: EmailDeliveryKind;
+  recipient: string;
+  status: EmailDeliveryStatus;
+  attemptedAt: string;
+  attempts: number;
+  httpStatus?: number;
+  messageId?: string;
+  error?: string;
+  runId: string;
+  deliveryEventAt?: string;
+  bounceType?: string;
+}
+
+export interface EmailWarningClearAudit {
+  submissionId: string;
+  clearedAt: string;
+  clearedByEmail: string;
+}
+
 export interface AdminMetaRecord {
   privateNotes?: string;
   status?: SubmissionStatus;
+  emailDelivery?: EmailDeliveryRecord[];
+  emailWarningClearedAt?: string;
+  emailWarningClearedByEmail?: string;
+  emailWarningClearAudit?: EmailWarningClearAudit[];
   updatedAt: string;
   updatedByEmail?: string;
 }
@@ -163,6 +195,8 @@ export interface QuestionnaireAnswers {
   weddingDate?: string;
   phone?: string;
   email?: string;
+  /** Optional per-partner receipts collected when a person edits the existing email field in separate mode. */
+  partnerEmails?: Partial<Record<PartnerSlot, string>>;
   couplePhotoUrl?: string;
   coupleAddress?: string;
   partnerInstagrams?: { partnerA?: string; partnerB?: string };
@@ -429,6 +463,11 @@ export interface SubmissionRecord {
   /** e.g. "Waiting for Leo: 3 more VIP people with photos, wardrobe photos" (early-sent couples only). */
   missingSummary?: string | null;
   emailNotificationStatus?: "sent" | "failed";
+  emailNotificationUpdatedAt?: string;
+  emailNotificationPartnerSlot?: PartnerSlot;
+  emailDelivery?: EmailDeliveryRecord[];
+  emailWarningClearedAt?: string;
+  emailWarningClearedByEmail?: string;
   finalized?: boolean;
   submissionState?: SubmissionDeliveryState;
   photoStatuses?: Record<string, PhotoStatusEntry>;

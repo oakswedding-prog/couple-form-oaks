@@ -25,7 +25,7 @@ export async function verifyFirebaseToken(token: string): Promise<JWTPayload> {
   return payload;
 }
 
-async function isStudioAdmin(identity: JWTPayload, token: string): Promise<boolean> {
+export async function isStudioAdmin(identity: JWTPayload, token: string): Promise<boolean> {
   const provider = (identity.firebase as { sign_in_provider?: string } | undefined)?.sign_in_provider;
   if (provider === "anonymous" || typeof identity.email !== "string") return false;
   const email = identity.email.trim().toLowerCase();

@@ -459,7 +459,21 @@ export function getSubmissionAttentionReasons(
         (err) => err.submissionId === record.id && err.step === "post_save_notify_email"
       )
   );
+  const clearedAt = Date.parse(record.emailWarningClearedAt || "");
+  const latestEmailFailureAt = Math.max(
+    Date.parse(record.emailNotificationUpdatedAt || "") || 0,
+    ...(Array.isArray(submissionErrors)
+      ? submissionErrors
+          .filter((err) => err.submissionId === record.id && err.step === "post_save_notify_email")
+          .map((err) => Date.parse(err.timestamp || "") || 0)
+      : [0])
+  );
+  const emailWarningWasCleared =
+    Number.isFinite(clearedAt) &&
+    clearedAt > 0 &&
+    latestEmailFailureAt <= clearedAt;
   if (
+    !emailWarningWasCleared &&
     record.emailNotificationStatus !== "sent" &&
     (record.emailNotificationStatus === "failed" || hasLoggedEmailError)
   ) {

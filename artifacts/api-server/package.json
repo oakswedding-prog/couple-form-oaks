@@ -22,7 +22,8 @@
     "firebase-admin": "^14.5.1",
     "jose": "^6.2.18",
     "pino": "^9.14.0",
-    "pino-http": "^10.5.0"
+    "pino-http": "^10.5.0",
+    "svix": "^2.11.2"
   },
   "devDependencies": {
     "@types/cookie-parser": "^1.4.10",
