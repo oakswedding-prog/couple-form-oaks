@@ -153,6 +153,7 @@ export interface EmailWarningClearAudit {
   submissionId: string;
   clearedAt: string;
   clearedByEmail: string;
+  clearedReasons?: string[];
 }
 
 export interface AdminMetaRecord {

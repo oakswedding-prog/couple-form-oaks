@@ -463,6 +463,13 @@ export function getSubmissionAttentionReasons(
   const clearedAt = Date.parse(record.emailWarningClearedAt || "");
   const latestEmailFailureAt = Math.max(
     Date.parse(record.emailNotificationUpdatedAt || "") || 0,
+    ...(Array.isArray(record.emailDelivery)
+      ? record.emailDelivery
+          .filter((entry) =>
+            entry.status === "failed" || entry.status === "skipped" || entry.status === "bounced"
+          )
+          .map((entry) => Date.parse(entry.attemptedAt || "") || 0)
+      : [0]),
     ...(Array.isArray(submissionErrors)
       ? submissionErrors
           .filter((err) => err.submissionId === record.id && err.step === "post_save_notify_email")
@@ -1772,18 +1779,8 @@ export async function createSubmission(
         });
         await parseNotifyApiResponse(res);
       },
-      updateEmailStatus: async (id, emailNotificationStatus) => {
-        const statusRef = doc(db, "submissions", id);
-        await runTransaction(db, async (transaction) => {
-          const current = await transaction.get(statusRef);
-          if (!current.exists()) return;
-          transaction.update(statusRef, {
-            emailNotificationStatus,
-            emailNotificationUpdatedAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-          });
-        });
-      },
+      // Email delivery results are saved exclusively by the trusted server (/api/notify)
+      // using the Firebase Admin credential — never from the couple's browser.
       completeSubmission: async (token, id, submittedAt) => {
         const submissionRef = doc(db, "submissions", id);
         const draftRef = isValidResumeToken(token)

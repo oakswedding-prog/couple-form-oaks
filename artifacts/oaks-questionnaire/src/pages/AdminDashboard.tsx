@@ -848,6 +848,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         getSubmissionAttentionReasons(submission, errorLogs).some(
           (reason) =>
             reason === "Email not sent" ||
+            reason.startsWith("Email:") ||
             reason.startsWith("Studio alert:") ||
             reason.startsWith("Couple receipt:")
         )
@@ -872,7 +873,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     let cleared = 0;
     const clearResults = await Promise.allSettled(
       targets.map(async (submission) => {
-        const audit = await clearSubmissionEmailWarning(submission.id);
+        const emailReasons = getSubmissionAttentionReasons(submission, errorLogs).filter(
+          (reason) =>
+            reason === "Email not sent" ||
+            reason.startsWith("Email:") ||
+            reason.startsWith("Studio alert:") ||
+            reason.startsWith("Couple receipt:")
+        );
+        const audit = await clearSubmissionEmailWarning(submission.id, emailReasons);
         return { id: submission.id, ...audit };
       })
     );

@@ -50,7 +50,8 @@ export function mergeAdminMetaIntoSubmission(
 }
 
 export async function clearSubmissionEmailWarning(
-  submissionId: string
+  submissionId: string,
+  clearedReasons?: string[]
 ): Promise<{ clearedAt: string; clearedByEmail: string }> {
   const clearedAt = new Date().toISOString();
   const clearedByEmail = auth.currentUser?.email?.trim() || "Studio admin";
@@ -65,7 +66,14 @@ export async function clearSubmissionEmailWarning(
       : [];
     const emailWarningClearAudit = [
       ...priorAudit,
-      { submissionId, clearedAt, clearedByEmail },
+      {
+        submissionId,
+        clearedAt,
+        clearedByEmail,
+        ...(Array.isArray(clearedReasons) && clearedReasons.length > 0
+          ? { clearedReasons }
+          : {}),
+      },
     ].slice(-25);
     transaction.set(
       metaRef,

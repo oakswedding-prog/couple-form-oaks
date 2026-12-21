@@ -30,6 +30,8 @@ export interface NotifyResponseBody {
   success: boolean;
   notified: boolean;
   coupleReceiptSent: boolean;
+  resultSaved?: boolean;
+  resultSaveWarning?: string;
   studio: EmailAttemptGroup;
   couple: EmailAttemptGroup;
   results: EmailDeliveryResult[];
@@ -288,7 +290,6 @@ async function sendOneEmail(
           status: "sent",
           httpStatus: response.status,
           messageId: responseBody.id,
-          error: undefined,
         };
       }
       lastError =
@@ -489,6 +490,44 @@ function isAuthorizedParticipant(identity: JWTPayload, record: SubmissionForEmai
   return Array.isArray(record.participantUids) && record.participantUids.includes(uid);
 }
 
+function sanitizeDeliveryResult(entry: EmailDeliveryResult): EmailDeliveryResult {
+  const clean: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(entry)) {
+    if (value !== undefined) clean[key] = value;
+  }
+  return clean as unknown as EmailDeliveryResult;
+}
+
+export async function persistEmailResultsWithRetry(
+  persist: (
+    submissionId: string,
+    results: EmailDeliveryResult[],
+    activePartner?: string,
+  ) => Promise<void>,
+  submissionId: string,
+  results: EmailDeliveryResult[],
+  activePartner?: string,
+  retryDelaysMs: readonly number[] = [200, 600],
+): Promise<{ saved: boolean; error?: string }> {
+  const cleanResults = results.map(sanitizeDeliveryResult);
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
+    try {
+      await persist(submissionId, cleanResults, activePartner);
+      return { saved: true };
+    } catch (error) {
+      lastError = error;
+      if (attempt < retryDelaysMs.length) {
+        await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]));
+      }
+    }
+  }
+  return {
+    saved: false,
+    error: lastError instanceof Error ? lastError.message : "Could not save email delivery receipt.",
+  };
+}
+
 async function persistEmailResults(
   submissionId: string,
   results: EmailDeliveryResult[],
@@ -498,6 +537,7 @@ async function persistEmailResults(
   const submissionRef = db.collection("submissions").doc(submissionId);
   const metaRef = submissionRef.collection("adminMeta").doc("main");
   const changedAt = new Date().toISOString();
+  const cleanResults = results.map(sanitizeDeliveryResult);
 
   await db.runTransaction(async (transaction) => {
     const [submissionSnap, metaSnap] = await Promise.all([
@@ -510,9 +550,9 @@ async function persistEmailResults(
     const byKey = new Map<string, EmailDeliveryResult>();
     for (const entry of prior) {
       if (!entry || typeof entry !== "object") continue;
-      byKey.set(`${entry.kind}|${normalizeEmail(entry.recipient)}`, entry);
+      byKey.set(`${entry.kind}|${normalizeEmail(entry.recipient)}`, sanitizeDeliveryResult(entry));
     }
-    for (const entry of results) {
+    for (const entry of cleanResults) {
       byKey.set(`${entry.kind}|${normalizeEmail(entry.recipient)}`, entry);
     }
     const latest = Array.from(byKey.values()).slice(-100);
@@ -527,7 +567,7 @@ async function persistEmailResults(
     const priorLookupIds = Array.isArray(submissionSnap.data()?.emailDeliveryLookupIds)
       ? submissionSnap.data()!.emailDeliveryLookupIds as string[]
       : [];
-    const lookupIds = results
+    const lookupIds = cleanResults
       .map((result) => result.messageId)
       .filter((value): value is string => Boolean(value));
     transaction.update(submissionRef, {
@@ -539,7 +579,7 @@ async function persistEmailResults(
     });
   });
 
-  const failures = results.filter((entry) =>
+  const failures = cleanResults.filter((entry) =>
     entry.status === "failed" || entry.status === "skipped" || entry.status === "bounced"
   );
   if (failures.length > 0) {
@@ -676,20 +716,26 @@ export function createNotifyHandler(dependencies: HandlerDependencies = {}) {
       sendOnly: resendKind,
       onlyRecipient,
     });
-    try {
-      await persist(
-        submissionId,
-        result.results,
-        trimText(body.activePartner, 24) || undefined,
-      );
-    } catch {
-      return res.status(503).json({
+    const saveOutcome = await persistEmailResultsWithRetry(
+      persist,
+      submissionId,
+      result.results,
+      trimText(body.activePartner, 24) || undefined,
+    );
+    if (!saveOutcome.saved) {
+      // Emails were already attempted (and may have succeeded). Do not convert a successful
+      // send into a false "Needs attention" email failure — return a neutral warning instead.
+      const status = result.success ? 200 : 207;
+      return res.status(status).json({
         ...result,
-        success: false,
-        errors: [...result.errors, "Email results could not be saved to the submission."],
+        resultSaved: false,
+        resultSaveWarning: "Email sent, but the delivery receipt could not be saved yet.",
       });
     }
-    return res.status(result.success ? 200 : 207).json(result);
+    return res.status(result.success ? 200 : 207).json({
+      ...result,
+      resultSaved: true,
+    });
   };
 }
 

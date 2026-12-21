@@ -6,7 +6,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { recoverDraftWithNumbering } from "@workspace/submission-numbering";
-import { sendOaksEmails } from "./email-notifications.js";
+import {
+  createNotifyHandler,
+  persistEmailResultsWithRetry,
+  sendOaksEmails,
+} from "./email-notifications.js";
 
 interface StoredDoc {
   data: Record<string, unknown>;
@@ -320,6 +324,12 @@ test("recovered draft studio alert emails ONLY the studio marked 'Recovered from
     assert.ok(sent[0].subject.includes("Recovered from draft"));
     assert.ok(sent[0].html.includes("Recovered from draft"));
     assert.ok(sent[0].html.includes("Incomplete: 0 of 24 steps answered"));
+    // Every returned delivery entry must be free of undefined fields so Firestore never throws
+    for (const entry of result.results) {
+      for (const [k, v] of Object.entries(entry)) {
+        assert.notEqual(v, undefined, `EmailDeliveryResult.${k} must not be undefined`);
+      }
+    }
   } finally {
     globalThis.fetch = originalFetch;
     if (savedKey === undefined) delete process.env.RESEND_API_KEY;
@@ -327,4 +337,98 @@ test("recovered draft studio alert emails ONLY the studio marked 'Recovered from
     if (savedNotify === undefined) delete process.env.NOTIFY_EMAILS;
     else process.env.NOTIFY_EMAILS = savedNotify;
   }
+});
+
+test("persistEmailResultsWithRetry retries transient errors and strips undefined fields", async () => {
+  let attempts = 0;
+  let captured: any[] = [];
+  const outcome = await persistEmailResultsWithRetry(
+    async (_id, results) => {
+      attempts += 1;
+      captured = results;
+      if (attempts < 2) throw new Error("transient Firestore contention");
+    },
+    "sub_retry_test",
+    [
+      {
+        kind: "studio",
+        recipient: "mywedding@oakswedding.com",
+        status: "sent",
+        attemptedAt: "2026-12-21T10:00:00.000Z",
+        attempts: 1,
+        httpStatus: 200,
+        messageId: "msg_1",
+        error: undefined,
+        runId: "run_1",
+      },
+    ],
+    undefined,
+    [0, 0],
+  );
+  assert.equal(outcome.saved, true);
+  assert.equal(attempts, 2);
+  assert.equal("error" in captured[0], false);
+});
+
+test("sent email whose receipt could not be saved returns HTTP 200 neutral warning instead of false email failure", async () => {
+  const handler = createNotifyHandler({
+    verifyToken: async () => ({ sub: "couple_uid_1" }),
+    authorizeAdmin: async () => false,
+    loadSubmission: async () => ({
+      id: "sub_025_test",
+      ownerUid: "couple_uid_1",
+      partner1: "Test",
+      partner2: "Couple",
+      email: "couple@example.com",
+    }),
+    send: async () => ({
+      success: true,
+      notified: true,
+      coupleReceiptSent: true,
+      studio: { sent: true, recipients: [] },
+      couple: { sent: true, recipients: [] },
+      results: [
+        {
+          kind: "studio",
+          recipient: "mywedding@oakswedding.com",
+          status: "sent",
+          attemptedAt: "2026-12-21T10:00:00.000Z",
+          attempts: 1,
+          httpStatus: 200,
+          messageId: "msg_studio",
+          runId: "run_2",
+        },
+      ],
+      errors: [],
+    }),
+    persistResults: async () => {
+      throw new Error("Firestore temporarily unavailable");
+    },
+  });
+
+  let statusCode = 0;
+  let body: any = null;
+  await handler(
+    {
+      method: "POST",
+      headers: { authorization: "Bearer token", host: "coupleform-oaks.vercel.app" },
+      body: { submissionId: "sub_025_test" },
+    },
+    {
+      status(code: number) {
+        statusCode = code;
+        return this;
+      },
+      json(payload: any) {
+        body = payload;
+        return this;
+      },
+    },
+  );
+
+  assert.equal(statusCode, 200);
+  assert.equal(body.success, true);
+  assert.equal(body.notified, true);
+  assert.equal(body.resultSaved, false);
+  assert.match(body.resultSaveWarning || "", /delivery receipt could not be saved/i);
 });
