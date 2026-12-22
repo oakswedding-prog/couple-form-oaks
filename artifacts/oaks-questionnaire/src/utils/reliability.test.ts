@@ -202,7 +202,6 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
         notifyStudioAndCouple: async () => {
           notificationAttempts += 1;
         },
-        updateEmailStatus: async () => {},
         markDraftDone: async () => {},
         finalizeSubmission: async () => {
           finalizeAttempts += 1;
@@ -220,9 +219,8 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
     assert.equal(finalizeAttempts, 1);
   });
 
-  it("retries transient notification failures using the same submission payload", async () => {
+  it("retries transient notification failures without client-side email-status writes", async () => {
     const attempts: string[] = [];
-    const statuses: string[] = [];
     const submissionId = generateStableSubmissionId();
 
     await executeBulletproofSubmit(
@@ -242,9 +240,6 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
             });
           }
         },
-        updateEmailStatus: async (_id, status) => {
-          statuses.push(status);
-        },
         markDraftDone: async () => {},
         finalizeSubmission: async () => {},
         retryDelaysMs: [0, 0],
@@ -254,7 +249,6 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
 
     await new Promise((resolve) => setTimeout(resolve, 25));
     assert.deepEqual(attempts, [submissionId, submissionId, submissionId]);
-    assert.deepEqual(statuses, ["sent"]);
   });
 
   it("does not send a second notification when the saved record already says sent", async () => {
@@ -272,7 +266,6 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
         notifyStudioAndCouple: async () => {
           notificationAttempts += 1;
         },
-        updateEmailStatus: async () => {},
         markDraftDone: async () => {},
         retryDelaysMs: [0, 0],
       }
@@ -1083,8 +1076,8 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
     }
   });
 
-  // Scenario 14 (Fix 2): "Needs attention" lists every plain-English reason and auto-clears once resolved
-  it("14. Fix 2 (Needs attention badge): explains exact reasons, checks submissionErrors for email failure, and clears back to Submitted when resolved", () => {
+  // Scenario 14: only a persisted Resend failure can add an email badge reason.
+  it("14. Needs attention ignores email-result save errors and only flags persisted Resend delivery failures", () => {
     const brokenRecord: SubmissionRecord = {
       id: "sub_broken_22",
       submittedAt: "2026-11-21T10:00:00.000Z",
@@ -1119,7 +1112,6 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
       "2 photos failed to upload",
       "Missing submission number",
       "Missing status",
-      "Email: Notify endpoint returned non-JSON response",
     ]);
     assert.equal(getSubmissionDeliveryState(brokenRecord, errorLogs), "needs_attention");
 
@@ -1139,6 +1131,51 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
 
     assert.deepEqual(getSubmissionAttentionReasons(fixedRecord, errorLogs), []);
     assert.equal(getSubmissionDeliveryState(fixedRecord, errorLogs), "submitted");
+
+    const emailSaveFailureRecord: SubmissionRecord = {
+      ...fixedRecord,
+      id: "sub_email_save_failure",
+      emailNotificationStatus: "failed",
+    };
+    const emailSaveErrors = [
+      {
+        ...errorLogs[0],
+        id: "err_result_not_saved",
+        submissionId: "sub_email_save_failure",
+        errorCode: "email/http-503",
+        message: "Email results could not be saved to the submission.",
+      },
+      {
+        ...errorLogs[0],
+        id: "err_permission",
+        submissionId: "sub_email_save_failure",
+        errorCode: "permission-denied",
+        message: "Missing or insufficient permissions.",
+      },
+    ];
+    assert.deepEqual(getSubmissionAttentionReasons(emailSaveFailureRecord, emailSaveErrors), []);
+    assert.equal(getSubmissionDeliveryState(emailSaveFailureRecord, emailSaveErrors), "submitted");
+
+    const actualResendFailure: SubmissionRecord = {
+      ...emailSaveFailureRecord,
+      emailDelivery: [
+        {
+          kind: "couple",
+          recipient: "couple@example.com",
+          status: "failed",
+          attemptedAt: "2026-11-21T10:06:00.000Z",
+          attempts: 3,
+          httpStatus: 403,
+          error: "Resend error 403: Invalid API key",
+          runId: "run_1",
+        },
+      ],
+    };
+    assert.deepEqual(
+      getSubmissionAttentionReasons(actualResendFailure, emailSaveErrors),
+      ["Couple receipt: Resend error 403"],
+    );
+    assert.equal(getSubmissionDeliveryState(actualResendFailure, emailSaveErrors), "needs_attention");
 
     // Resume token lookup works from either record.resumeToken or drafts fallback
     const token = generateResumeToken();
@@ -1267,8 +1304,6 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
     });
 
     let notifyBody: Record<string, unknown> | null = null;
-    const emailStatusUpdates: string[] = [];
-
     const result = await executeBulletproofSubmit(
       {
         submissionId: "sub_17",
@@ -1283,9 +1318,6 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
         writeSubmissionDoc: async () => {},
         notifyStudioAndCouple: async (payload) => {
           notifyBody = payload;
-        },
-        updateEmailStatus: async (_id, st) => {
-          emailStatusUpdates.push(st);
         },
         retryDelaysMs: [1],
       }
@@ -1302,7 +1334,7 @@ describe("Bulletproof Couple Questionnaire Reliability Suite", () => {
     assert.equal((notifyBody as any).failedPhotoCount, 0);
     assert.equal((notifyBody as any).uploadingPhotoCount, 1);
     assert.equal((notifyBody as any).totalPhotoCount, 2);
-    assert.deepEqual(emailStatusUpdates, ["sent"]);
+    assert.ok(notifyBody, "Email delivery must use the server endpoint only");
   });
 
   // Scenario 18: #022 Boss & Queen legacy photo/not-uploaded + duplicates MUST show clean Submitted & zero false failures

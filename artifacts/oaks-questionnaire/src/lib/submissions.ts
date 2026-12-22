@@ -453,13 +453,6 @@ export function getSubmissionAttentionReasons(
     reasons.push("Missing status");
   }
 
-  const hasLoggedEmailError = Boolean(
-    record.id &&
-      Array.isArray(submissionErrors) &&
-      submissionErrors.some(
-        (err) => err.submissionId === record.id && err.step === "post_save_notify_email"
-      )
-  );
   const clearedAt = Date.parse(record.emailWarningClearedAt || "");
   const latestEmailFailureAt = Math.max(
     Date.parse(record.emailNotificationUpdatedAt || "") || 0,
@@ -480,40 +473,22 @@ export function getSubmissionAttentionReasons(
     Number.isFinite(clearedAt) &&
     clearedAt > 0 &&
     latestEmailFailureAt <= clearedAt;
-  if (
-    !emailWarningWasCleared &&
-    record.emailNotificationStatus !== "sent" &&
-    (record.emailNotificationStatus === "failed" || hasLoggedEmailError)
-  ) {
-    const deliveryFailures = Array.isArray(record.emailDelivery)
-      ? record.emailDelivery.filter((entry) =>
-          entry.status === "failed" || entry.status === "skipped" || entry.status === "bounced"
-        )
-      : [];
-    const detailedReasons = deliveryFailures.map((entry) => {
+  // Only a saved Resend delivery result proves an email actually failed.
+  // Client-side permission errors, HTTP save errors, stale status fields, and
+  // failures to write an email-result note are diagnostics, not delivery failures.
+  const deliveryFailures = Array.isArray(record.emailDelivery)
+    ? record.emailDelivery.filter((entry) =>
+        entry.status === "failed" || entry.status === "bounced"
+      )
+    : [];
+  if (!emailWarningWasCleared) {
+    const deliveryReasons = deliveryFailures.map((entry) => {
       const label = entry.kind === "studio" ? "Studio alert" : "Couple receipt";
       if (entry.status === "bounced") return `${label}: bounced`;
-      if (entry.status === "skipped") {
-        return `${label}: ${entry.error?.toLowerCase().includes("missing")
-          ? "email missing"
-          : "email invalid"}`;
-      }
       if (entry.httpStatus) return `${label}: Resend error ${entry.httpStatus}`;
       return `${label}: ${entry.error || "send failed"}`;
     });
-    const loggedReasons = Array.isArray(submissionErrors)
-      ? submissionErrors
-          .filter((entry) => entry.submissionId === record.id && entry.step === "post_save_notify_email")
-          .map((entry) => {
-            const label = entry.question || "Email";
-            const message = entry.message || entry.errorCode || "send failed";
-            return `${label}: ${message}`;
-          })
-      : [];
-    const uniqueDetails = Array.from(
-      new Set(detailedReasons.length > 0 ? detailedReasons : loggedReasons)
-    );
-    reasons.push(...(uniqueDetails.length > 0 ? uniqueDetails : ["Email not sent"]));
+    reasons.push(...Array.from(new Set(deliveryReasons)));
   }
 
   const blockedSendError =
@@ -890,7 +865,6 @@ export interface CoreSubmitDeps {
   assignDisplayNumber?: (submissionId: string) => Promise<{ sequenceNumber: number; displayId: string } | null>;
   markDraftDone?: (resumeToken: string | undefined, submissionId: string, submittedAt: string) => Promise<void>;
   notifyStudioAndCouple?: (payload: Record<string, unknown>) => Promise<void>;
-  updateEmailStatus?: (submissionId: string, status: "sent" | "failed") => Promise<void>;
   finalizeSubmission?: (submissionId: string) => Promise<void>;
   completeSubmission?: (
     resumeToken: string | undefined,
@@ -1235,16 +1209,6 @@ export async function executeBulletproofSubmit(
             submissionId,
             sanitized.totalCount
           );
-          try {
-            await deps.updateEmailStatus?.(submissionId, "failed");
-          } catch (statusError) {
-            await deps.logError?.(
-              "post_save_notify_email",
-              statusError,
-              submissionId,
-              sanitized.totalCount
-            );
-          }
           return;
         }
         const notificationRetryDelays = deps.notificationRetryDelaysMs ?? [1000, 2200];
@@ -1253,16 +1217,6 @@ export async function executeBulletproofSubmit(
           try {
             await deps.notifyStudioAndCouple!(notifyPayload);
             notificationError = null;
-            try {
-              await deps.updateEmailStatus?.(submissionId, "sent");
-            } catch (statusError) {
-              await deps.logError?.(
-                "post_save_notify_email",
-                statusError,
-                submissionId,
-                sanitized.totalCount
-              );
-            }
             break;
           } catch (err) {
             notificationError = err;
@@ -1282,16 +1236,6 @@ export async function executeBulletproofSubmit(
             submissionId,
             sanitized.totalCount
           );
-          try {
-            await deps.updateEmailStatus?.(submissionId, "failed");
-          } catch (statusError) {
-            await deps.logError?.(
-              "post_save_notify_email",
-              statusError,
-              submissionId,
-              sanitized.totalCount
-            );
-          }
         }
       })();
       void emailTask.catch(() => {});

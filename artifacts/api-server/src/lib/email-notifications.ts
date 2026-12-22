@@ -76,6 +76,10 @@ interface HandlerDependencies {
     results: EmailDeliveryResult[],
     activePartner?: string,
   ) => Promise<void>;
+  logResultSaveFailure?: (
+    submissionId: string,
+    message: string,
+  ) => Promise<void>;
   send?: (options: SendOptions) => Promise<NotifyResponseBody>;
 }
 
@@ -601,6 +605,25 @@ async function persistEmailResults(
   }
 }
 
+async function logEmailResultSaveFailure(
+  submissionId: string,
+  message: string,
+): Promise<void> {
+  const db = getEmailAdminFirestore();
+  await db.collection("submissionErrors").add({
+    step: "email_result_persist",
+    question: "Email delivery result",
+    errorCode: "email/result-save-failed",
+    message: `Email delivery results could not be saved after automatic retries: ${trimText(message, 400) || "Unknown Firestore error."}`,
+    deviceBrowser: "server",
+    timestamp: new Date().toISOString(),
+    photoCount: 0,
+    submissionId,
+    ownerUid: null,
+    attempts: MAX_ATTEMPTS,
+  });
+}
+
 async function loadSubmission(submissionId: string): Promise<SubmissionForEmail | null> {
   const snap = await getEmailAdminFirestore().collection("submissions").doc(submissionId).get();
   return snap.exists ? { id: snap.id, ...snap.data() } as SubmissionForEmail : null;
@@ -627,6 +650,7 @@ export function createNotifyHandler(dependencies: HandlerDependencies = {}) {
   const authorizeAdmin = dependencies.authorizeAdmin || isStudioAdmin;
   const load = dependencies.loadSubmission || loadSubmission;
   const persist = dependencies.persistResults || persistEmailResults;
+  const logResultSaveFailure = dependencies.logResultSaveFailure || logEmailResultSaveFailure;
   const send = dependencies.send || sendOaksEmails;
 
   return async function notifyHandler(req: any, res: any) {
@@ -723,6 +747,17 @@ export function createNotifyHandler(dependencies: HandlerDependencies = {}) {
       trimText(body.activePartner, 24) || undefined,
     );
     if (!saveOutcome.saved) {
+      try {
+        await logResultSaveFailure(
+          submissionId,
+          saveOutcome.error || "Unknown Firestore error.",
+        );
+      } catch (logError) {
+        console.error(
+          "Could not log an email-result persistence failure.",
+          logError instanceof Error ? logError.message : "Unknown logging error",
+        );
+      }
       // Emails were already attempted (and may have succeeded). Do not convert a successful
       // send into a false "Needs attention" email failure — return a neutral warning instead.
       const status = result.success ? 200 : 207;

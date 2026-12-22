@@ -28,6 +28,7 @@ import {
   RotateCcw,
   RotateCw,
   Send,
+  AlertTriangle,
 } from "lucide-react";
 import { ShareLinkMenu } from "../components/ShareLinkMenu.tsx";
 import { DeleteSubmissionDialog } from "../components/DeleteSubmissionDialog.tsx";
@@ -106,7 +107,7 @@ interface AdminDashboardProps {
   onSignOut: () => void;
 }
 
-type DashboardView = "submissions" | "unfinished";
+type DashboardView = "submissions" | "unfinished" | "errors";
 type ExtendedStatusFilter =
   | "all"
   | SubmissionStatus
@@ -226,8 +227,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  // Background error log records (used only to flag "Email not sent" on Needs attention badges)
+  // Admin-only diagnostics. Email-result save failures stay here, never on submission badges.
   const [errorLogs, setErrorLogs] = useState<SubmissionErrorRecord[]>([]);
+  const [errorsRefreshing, setErrorsRefreshing] = useState(false);
   const [recoveryNotice, setRecoveryNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -833,6 +835,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     [drafts]
   );
 
+  const handleRefreshErrors = async () => {
+    setErrorsRefreshing(true);
+    try {
+      setErrorLogs(await getSubmissionErrors(100));
+    } finally {
+      setErrorsRefreshing(false);
+    }
+  };
+
   const missingNumberCount = useMemo(
     () =>
       submissions.filter(
@@ -1055,6 +1066,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   {completedDraftsCount} ready
                 </span>
               )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveView("errors")}
+              className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+                activeView === "errors"
+                  ? "bg-white text-[#1A1A1A] shadow-2xs"
+                  : "text-[#6A655D] hover:text-[#1A1A1A]"
+              }`}
+            >
+              <AlertTriangle className="w-3.5 h-3.5 text-[#8C7043]" />
+              <span>Errors</span>
+              <span className="text-[11px] font-normal text-[#8C7043] tabular-nums">
+                ({errorLogs.length})
+              </span>
             </button>
           </div>
         </div>
@@ -1950,6 +1977,66 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
             )}
           </div>
+        )}
+
+        {activeView === "errors" && (
+          <section className="space-y-4" aria-labelledby="admin-errors-title">
+            <div className="bg-white border border-[#E5DDD2] rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 id="admin-errors-title" className="font-cormorant text-2xl font-semibold text-[#1A1A1A]">
+                  Errors
+                </h2>
+                <p className="text-xs text-[#6A655D] mt-0.5">
+                  Technical delivery and save diagnostics. Email-result save problems do not affect submission badges.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleRefreshErrors()}
+                disabled={errorsRefreshing}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-[#1A1A1A] bg-[#FAF8F5] hover:bg-[#F2ECE1] border border-[#E5DDD2] cursor-pointer shrink-0 disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${errorsRefreshing ? "animate-spin" : ""}`} />
+                <span>{errorsRefreshing ? "Refreshing…" : "Refresh"}</span>
+              </button>
+            </div>
+
+            {errorLogs.length === 0 ? (
+              <div className="bg-white border border-[#E5DDD2] rounded-2xl p-10 text-center space-y-2">
+                <h3 className="font-cormorant text-2xl text-[#1A1A1A]">No logged errors</h3>
+                <p className="text-xs text-[#7A756D]">New diagnostics will appear here.</p>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {errorLogs.map((entry) => {
+                  const related = submissions.find((submission) => submission.id === entry.submissionId);
+                  const submissionLabel = related
+                    ? `${related.displayId || "Unnumbered"} — ${related.partner1} & ${related.partner2}`
+                    : entry.submissionId;
+                  return (
+                    <article
+                      key={entry.id}
+                      className="bg-white border border-[#E5DDD2] rounded-2xl p-4 space-y-2"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs font-semibold text-[#1A1A1A]">{submissionLabel}</p>
+                        <time className="text-[11px] text-[#7A756D]">
+                          {formatDateTimeShort(entry.timestamp)}
+                        </time>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className="rounded-full border border-[#E5DDD2] bg-[#FAF7F2] px-2 py-0.5 font-medium text-[#5F5F5F]">
+                          {entry.step}
+                        </span>
+                        <span className="text-[#8C7043]">{entry.errorCode}</span>
+                      </div>
+                      <p className="break-words text-xs text-[#4A453E]">{entry.message}</p>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
         )}
 
         <DeleteSubmissionDialog

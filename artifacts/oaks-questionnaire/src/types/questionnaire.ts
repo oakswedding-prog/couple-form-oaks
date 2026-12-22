@@ -152,8 +152,11 @@ export interface EmailDeliveryRecord {
 export interface EmailWarningClearAudit {
   submissionId: string;
   clearedAt: string;
-  clearedByEmail: string;
+  clearedByEmail?: string;
+  clearedBy?: string;
   clearedReasons?: string[];
+  displayId?: string;
+  note?: string;
 }
 
 export interface AdminMetaRecord {
@@ -162,6 +165,7 @@ export interface AdminMetaRecord {
   emailDelivery?: EmailDeliveryRecord[];
   emailWarningClearedAt?: string;
   emailWarningClearedByEmail?: string;
+  emailWarningClearedBy?: string;
   emailWarningClearAudit?: EmailWarningClearAudit[];
   updatedAt: string;
   updatedByEmail?: string;
@@ -469,6 +473,7 @@ export interface SubmissionRecord {
   emailDelivery?: EmailDeliveryRecord[];
   emailWarningClearedAt?: string;
   emailWarningClearedByEmail?: string;
+  emailWarningClearedBy?: string;
   finalized?: boolean;
   submissionState?: SubmissionDeliveryState;
   photoStatuses?: Record<string, PhotoStatusEntry>;

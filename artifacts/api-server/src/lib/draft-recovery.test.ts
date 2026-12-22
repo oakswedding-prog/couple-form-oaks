@@ -371,6 +371,7 @@ test("persistEmailResultsWithRetry retries transient errors and strips undefined
 });
 
 test("sent email whose receipt could not be saved returns HTTP 200 neutral warning instead of false email failure", async () => {
+  let loggedSaveFailure: { submissionId: string; message: string } | null = null;
   const handler = createNotifyHandler({
     verifyToken: async () => ({ sub: "couple_uid_1" }),
     authorizeAdmin: async () => false,
@@ -404,6 +405,9 @@ test("sent email whose receipt could not be saved returns HTTP 200 neutral warni
     persistResults: async () => {
       throw new Error("Firestore temporarily unavailable");
     },
+    logResultSaveFailure: async (submissionId, message) => {
+      loggedSaveFailure = { submissionId, message };
+    },
   });
 
   let statusCode = 0;
@@ -431,4 +435,8 @@ test("sent email whose receipt could not be saved returns HTTP 200 neutral warni
   assert.equal(body.notified, true);
   assert.equal(body.resultSaved, false);
   assert.match(body.resultSaveWarning || "", /delivery receipt could not be saved/i);
+  assert.deepEqual(loggedSaveFailure, {
+    submissionId: "sub_025_test",
+    message: "Firestore temporarily unavailable",
+  });
 });

@@ -46,6 +46,9 @@ export function mergeAdminMetaIntoSubmission(
     ...(adminMeta.emailWarningClearedByEmail
       ? { emailWarningClearedByEmail: adminMeta.emailWarningClearedByEmail }
       : {}),
+    ...(adminMeta.emailWarningClearedBy
+      ? { emailWarningClearedBy: adminMeta.emailWarningClearedBy }
+      : {}),
   };
 }
 
@@ -69,7 +72,10 @@ export async function clearSubmissionEmailWarning(
       {
         submissionId,
         clearedAt,
-        clearedByEmail,
+        clearedBy: clearedByEmail,
+        ...(auth.currentUser?.email?.trim()
+          ? { clearedByEmail: auth.currentUser.email.trim() }
+          : {}),
         ...(Array.isArray(clearedReasons) && clearedReasons.length > 0
           ? { clearedReasons }
           : {}),
@@ -80,6 +86,7 @@ export async function clearSubmissionEmailWarning(
       {
         emailWarningClearedAt: clearedAt,
         emailWarningClearedByEmail: clearedByEmail,
+        emailWarningClearedBy: clearedByEmail,
         emailWarningClearAudit,
         updatedAt: clearedAt,
         updatedByEmail: clearedByEmail,
