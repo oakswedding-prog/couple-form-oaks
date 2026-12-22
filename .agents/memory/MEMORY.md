@@ -2,6 +2,7 @@
 - [Wedding moodboard intent](wedding-moodboard-intent.md) — retain the supplied visual sequence, not the alternate design or long discussion-summary prose
 - [Local Firebase emulators](firebase-emulator-testing.md) — use JDK 21 and non-default ports for isolated admin/export checks in this Replit workspace
 - [Vercel email settings drift](vercel-email-config.md) — live site has its own email key/sender; test live /api/notify, not just Replit
+- [Email warning classification](email-warning-classification.md) — only persisted provider delivery failures make a submission red; result-save diagnostics stay separate
 - [Submission numbering safety](submission-numbering-safety.md) — labels remain mutable; Vercel needs compiled service output and runtime checks beyond a “Ready” build
 - [Draft resume-link policy](draft-resume-link-policy.md) — unfinished links last 90 days after activity; expired links can be renewed without losing the draft
 - [Photo status slot mapping](photo-status-slot-mapping.md) — persisted failures need exact photo-slot targets; categories alone cannot safely identify a VIP member or event
