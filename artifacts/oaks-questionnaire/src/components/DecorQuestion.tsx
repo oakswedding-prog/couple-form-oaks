@@ -507,8 +507,8 @@ export const DecorQuestion: React.FC<DecorQuestionProps> = ({
       {/* Short Helper Line Under the Switcher */}
       <p className="text-sm text-[#6B655D] leading-relaxed">
         {updatedRequirements
-          ? "Add at least one link and 3 photos for each event to continue."
-          : "Add ideas for each function separately. Tap an event to switch, or add another event with +."}
+          ? "Add any decor links, images, or notes you would like for each event. All details are optional."
+          : "Add any ideas for each function. Every link, image, and note is optional."}
       </p>
 
       {requireMinimums && (updatedRequirements || activeIsWedding) && (

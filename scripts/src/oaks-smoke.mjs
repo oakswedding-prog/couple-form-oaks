@@ -46,13 +46,19 @@ try {
   await page.getByRole("button", { name: "Together" }).click();
   await page.getByRole("button").filter({ hasText: "Fill separately on own phones" }).click();
   await page.getByRole("button", { name: "MigrationTest", exact: true }).waitFor();
-  // Phase 2 adds song preferences and vendor form; new drafts show 24 questions and only require the shared couple photo on Q1.
+  // Phase 2 adds song preferences and vendor form; new drafts show 24 optional questions.
   await page.getByText("1 of 24").first().waitFor();
   assert.equal(await page.getByPlaceholder("e.g. Honey, Meeru").count(), 0);
   assert.equal(await page.getByPlaceholder("e.g. Captain, Aaru").count(), 0);
-  // New drafts also need the couple photo, so Continue stays disabled and says why.
-  await page.getByText("Please add a photo of the two of you to continue").first().waitFor();
+  const continueButton = page.getByRole("button", { name: /continue/i }).last();
+  assert.equal(
+    await continueButton.isEnabled(),
+    true,
+    "Couples can continue without answering Q1 or uploading a couple photo"
+  );
   await page.screenshot({ path: `${output}/question-one-mobile.jpg`, fullPage: true });
+  await continueButton.click();
+  await page.getByText("2 of 24").first().waitFor();
   // Share menu: WhatsApp/Email links carry the message and a public (non-preview) link.
   await page.getByRole("button", { name: /^Invite PreviewOnly$/ }).first().click();
   await page.getByLabel("Share link").waitFor();
@@ -73,12 +79,12 @@ try {
   if (await resume.isVisible().catch(() => false)) await resume.click();
   await page.getByRole("button", { name: "MigrationTest", exact: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: "Together" }).count(), 0);
-  await page.getByText("1 of 24").first().waitFor();
+  await page.getByText("2 of 24").first().waitFor();
   await page.goto(`${origin}/admin`, { waitUntil: "networkidle" });
   await page.locator('input[type="password"]').waitFor();
   await page.screenshot({ path: `${output}/admin-login-mobile.jpg`, fullPage: true });
   assert.deepEqual(errors, [], "No uncaught browser errors");
-  console.log("PASS: mobile welcome, start, 24-question flow without removed Q1 nicknames, required couple photo, mode survives reload, admin sign-in gate.");
+  console.log("PASS: mobile welcome, start, Q1 continuation without answers/photos, mode survives reload, admin sign-in gate.");
   console.log("Cloud requests deliberately blocked: no live Firebase records, emails, or uploads created.");
 } finally {
   await context.close();

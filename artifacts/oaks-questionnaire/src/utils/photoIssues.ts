@@ -12,12 +12,7 @@ import type {
 } from "../types/questionnaire.ts";
 import {
   MIN_DECOR_PHOTOS_PER_EVENT,
-  MIN_REFERENCE_PHOTOS,
-  MIN_VIP_PER_SIDE,
-  MIN_WARDROBE_PHOTOS,
-  REQUIRE_COUPLE_PHOTO,
   usesLatestRequirements,
-  usesNewRequirements,
 } from "../config/questionnaireRequirements.ts";
 import {
   getPhotoCategoryLabel,
@@ -28,8 +23,7 @@ import {
   type PhotoUploadEntry,
 } from "../lib/photoUploadManager.ts";
 import { getGroupedQ10People } from "./familyPeople.ts";
-import { getGroupedWardrobe, getWardrobeEventPhotos } from "./wardrobe.ts";
-import { isPhaseTwoQuestionnaire } from "../config/questionnaireContent.ts";
+import { getGroupedWardrobe } from "./wardrobe.ts";
 import { mergeAllSplitDecorEvents, sanitizeDecorEvents } from "./decorEvents.ts";
 import { isRequirementPhotoCountable, partnerName } from "./requirements.ts";
 
@@ -441,7 +435,7 @@ export function enrichLegacyPhotoStatusTargets(
  * - "failed": upload error in photoUploadManager
  * - "lost": pending_photo token no longer in memory/IndexedDB, or failed/pending in savedPhotoStatuses
  * - "uploading": currently preparing, queued, or uploading
- * - "missing_required": required photo minimum not yet met (Q1, Q10, Q12, Q13, Q14)
+ * Questionnaire photo counts are optional and do not create missing-required issues.
  */
 export function getPhotoIssues(
   answers: QuestionnaireAnswers,
@@ -866,210 +860,6 @@ export function getPhotoIssues(
         canReplace: canManage,
         canRemove: canManage,
       });
-    });
-  }
-
-  // 8. Required photo minimums (for drafts using new requirements)
-  if (usesNewRequirements(answers)) {
-    const addMissingRequired = (params: {
-      id: string;
-      stepNumber: number;
-      questionLabel: string;
-      label: string;
-      missingCount: number;
-      unitOne?: string;
-      unitMany?: string;
-      owner: "shared" | PartnerSlot;
-      target: PhotoIssueTarget;
-    }) => {
-      if (params.missingCount <= 0) return;
-      const blocks = isOwnerBlocking(params.owner, mode, activePartner);
-      const waitingFor = getWaitingPartnerName(
-        params.owner,
-        mode,
-        activePartner,
-        answers
-      );
-      const one = params.unitOne || "photo";
-      const many = params.unitMany || "photos";
-      const reason =
-        params.missingCount === 1
-          ? `Please add 1 more ${one} here.`
-          : `Please add ${params.missingCount} more ${many} here.`;
-      issues.push({
-        id: params.id,
-        stepNumber: params.stepNumber,
-        questionLabel: params.questionLabel,
-        label: params.label,
-        reason,
-        reasonCode: "photo/missing-required",
-        type: "missing_required",
-        target: params.target,
-        owner: params.owner,
-        blocksActivePartner: blocks,
-        waitingForPartnerName: waitingFor,
-        canRetry: false,
-        canReplace: false,
-        canRemove: false,
-      });
-    };
-
-    // Q1 couple photo minimum
-    if (REQUIRE_COUPLE_PHOTO) {
-      const hasUsableCouplePhoto = isRequirementPhotoCountable(
-        answers.couplePhotoUrl,
-        statusLookup
-      );
-      if (!hasUsableCouplePhoto) {
-        addMissingRequired({
-          id: "req_q1_couple_photo",
-          stepNumber: 1,
-          questionLabel: "Q1 · Couple Photo",
-          label: "Couple photo",
-          missingCount: 1,
-          owner: "shared",
-          target: { stepNumber: 1, kind: "couple_photo" },
-        });
-      }
-    }
-
-    // Q10 VIP minimum (5 people with usable photos per side)
-    const countUsableVips = (members: typeof groupedQ10.bride.members) =>
-      members.filter(
-        (m) =>
-          Boolean(m.name?.trim()) &&
-          Boolean(m.relationship?.trim()) &&
-          isRequirementPhotoCountable(m.photoUrl, statusLookup)
-      ).length;
-
-    const brideVipMissing = Math.max(
-      0,
-      MIN_VIP_PER_SIDE - countUsableVips(groupedQ10.bride.members)
-    );
-    if (brideVipMissing > 0) {
-      addMissingRequired({
-        id: "req_q10_bride_vip",
-        stepNumber: 10,
-        questionLabel: "Q10 · Important People",
-        label: `Family (${p1Label}'s side)`,
-        missingCount: brideVipMissing,
-        unitOne: "person with a photo",
-        unitMany: "people with photos",
-        owner: "partnerA",
-        target: { stepNumber: 10, kind: "q10_vip", side: "bride" },
-      });
-    }
-
-    const groomVipMissing = Math.max(
-      0,
-      MIN_VIP_PER_SIDE - countUsableVips(groupedQ10.groom.members)
-    );
-    if (groomVipMissing > 0) {
-      addMissingRequired({
-        id: "req_q10_groom_vip",
-        stepNumber: 10,
-        questionLabel: "Q10 · Important People",
-        label: `Family (${p2Label}'s side)`,
-        missingCount: groomVipMissing,
-        unitOne: "person with a photo",
-        unitMany: "people with photos",
-        owner: "partnerB",
-        target: { stepNumber: 10, kind: "q10_vip", side: "groom" },
-      });
-    }
-
-    // Q12 Reference photos minimum (3 photos)
-    const usableRefPhotos = (answers.q12_references?.images || []).filter((p) =>
-      isRequirementPhotoCountable(p, statusLookup)
-    ).length;
-    if (usableRefPhotos < MIN_REFERENCE_PHOTOS) {
-      addMissingRequired({
-        id: "req_q12_references",
-        stepNumber: 12,
-        questionLabel: "Q12 · Visual References",
-        label: "Visual references",
-        missingCount: MIN_REFERENCE_PHOTOS - usableRefPhotos,
-        owner: "shared",
-        target: { stepNumber: 12, kind: "q12_reference" },
-      });
-    }
-
-    if (isPhaseTwoQuestionnaire(answers)) {
-      for (const [side, owner, name] of [
-        ["bride", "partnerA", p1Label],
-        ["groom", "partnerB", p2Label],
-      ] as const) {
-        const events = answers.wardrobeEvents?.length
-          ? answers.wardrobeEvents
-          : [{ id: "missing_event", name: "Add an event" }];
-        for (const event of events) {
-          const hasPhoto = getWardrobeEventPhotos(groupedWardrobe[side], event.name)
-            .some((photo) => isRequirementPhotoCountable(photo, statusLookup));
-          if (!hasPhoto) addMissingRequired({
-            id: `req_q13_${side}_${event.id}`,
-            stepNumber: 13,
-            questionLabel: "Q10 · Wedding Outfits",
-            label: `Wardrobe (${name}) — ${event.name}`,
-            missingCount: 1,
-            owner,
-            target: { stepNumber: 13, kind: "q13_wardrobe", side },
-          });
-        }
-      }
-    } else {
-    // Older questionnaires retain their three-photo minimum per side.
-    const usableBrideWardrobe = groupedWardrobe.bride.photos.filter((p) =>
-      isRequirementPhotoCountable(p, statusLookup)
-    ).length;
-    if (usableBrideWardrobe < MIN_WARDROBE_PHOTOS) {
-      addMissingRequired({
-        id: "req_q13_bride",
-        stepNumber: 13,
-        questionLabel: "Q13 · Wedding Outfits",
-        label: `Wardrobe (${p1Label})`,
-        missingCount: MIN_WARDROBE_PHOTOS - usableBrideWardrobe,
-        owner: "partnerA",
-        target: { stepNumber: 13, kind: "q13_wardrobe", side: "bride" },
-      });
-    }
-
-    const usableGroomWardrobe = groupedWardrobe.groom.photos.filter((p) =>
-      isRequirementPhotoCountable(p, statusLookup)
-    ).length;
-    if (usableGroomWardrobe < MIN_WARDROBE_PHOTOS) {
-      addMissingRequired({
-        id: "req_q13_groom",
-        stepNumber: 13,
-        questionLabel: "Q13 · Wedding Outfits",
-        label: `Wardrobe (${p2Label})`,
-        missingCount: MIN_WARDROBE_PHOTOS - usableGroomWardrobe,
-        owner: "partnerB",
-        target: { stepNumber: 13, kind: "q13_wardrobe", side: "groom" },
-      });
-    }
-
-    }
-
-    // Q14 Decor photos minimum (3 per active event in v3; Wedding only in v2)
-    const requiredDecorEvents = usesLatestRequirements(answers)
-      ? decorEvents
-      : decorEvents.filter((ev) => ev.id === "wedding" || ev.isLocked);
-
-    requiredDecorEvents.forEach((ev) => {
-      const usableEventPhotos = (ev.images || []).filter((p) =>
-        isRequirementPhotoCountable(p, statusLookup)
-      ).length;
-      if (usableEventPhotos < MIN_DECOR_PHOTOS_PER_EVENT) {
-        addMissingRequired({
-          id: `req_q14_decor_${ev.id}`,
-          stepNumber: 14,
-          questionLabel: "Q14 · Decor Mood Board",
-          label: `Decor (${ev.name || "Event"})`,
-          missingCount: MIN_DECOR_PHOTOS_PER_EVENT - usableEventPhotos,
-          owner: "shared",
-          target: { stepNumber: 14, kind: "q14_decor", eventId: ev.id },
-        });
-      }
     });
   }
 

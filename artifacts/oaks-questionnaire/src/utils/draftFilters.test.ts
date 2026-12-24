@@ -130,7 +130,7 @@ function makeDraft(
 }
 
 describe("Admin unfinished draft missing-detail filters", () => {
-  test("counts and filters drafts across all missing requirement categories", () => {
+  test("unanswered optional details do not keep a draft from being ready to recover", () => {
     const readyDraft = makeDraft({ id: "ready", mandatoryRemaining: 0 });
     const missingCouplePhoto = makeDraft({
       id: "no_photo",
@@ -208,7 +208,7 @@ describe("Admin unfinished draft missing-detail filters", () => {
     assert.equal(matchesDraftMissingFilter(missingRefsAndDecor, "decor"), true);
   });
 
-  test("identifies which partner is missing VIP family or wardrobe in Separate mode", () => {
+  test("unanswered partner-owned details do not block either partner", () => {
     const separateDraft = makeDraft({
       fillMode: "separate",
       mandatoryRemaining: 2,
@@ -226,11 +226,11 @@ describe("Admin unfinished draft missing-detail filters", () => {
 
     assert.equal(
       describeMissingPartnersForFilter(separateDraft, "vip_family"),
-      "Still needed from Leo: VIP family"
+      "Optional details not added by Leo: VIP family"
     );
     assert.equal(
       describeMissingPartnersForFilter(separateDraft, "wardrobe"),
-      "Still needed from Maya & Leo: wardrobe"
+      "Optional details not added by Maya & Leo: wardrobe"
     );
     assert.equal(describeMissingPartnersForFilter(separateDraft, "decor"), null);
     assert.equal(
@@ -277,8 +277,9 @@ describe("Admin unfinished draft missing-detail filters", () => {
     assert.equal(flags.couplePhoto, false);
     assert.equal(flags.vipFamily, false);
     assert.equal(flags.references, true);
-    assert.equal(flags.wardrobe, false);
-    assert.equal(flags.decor, false);
+    assert.equal(flags.wardrobe, true);
+    assert.equal(flags.decor, true);
+    assert.equal(flags.ready, false);
     assert.equal(JSON.stringify(legacyDraft), before);
   });
 });

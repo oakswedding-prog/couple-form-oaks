@@ -1818,7 +1818,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           )}
                           {isAllAnswered && (
                             <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
-                              All questions answered · Never tapped Send
+                              Key details added · Never tapped Send
                             </span>
                           )}
                           <h3 className="font-cormorant text-xl sm:text-2xl font-semibold text-[#1A1A1A]">

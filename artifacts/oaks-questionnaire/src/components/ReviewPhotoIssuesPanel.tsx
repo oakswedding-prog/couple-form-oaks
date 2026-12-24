@@ -337,7 +337,7 @@ export const ReviewPhotoIssuesPanel: React.FC<ReviewPhotoIssuesPanelProps> = ({
           )}
           <span className="font-medium">
             {optionalIssues.length > 0
-              ? "Required photos are ready. Family-tree uploads are optional."
+              ? "No selected photo uploads need attention. Family-tree uploads are optional."
               : "All your photos are ready"}
           </span>
         </div>

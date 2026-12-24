@@ -21,15 +21,8 @@ import {
 } from "./requirements.ts";
 import { isValidWebUrl } from "./webLinks.ts";
 
-export const MANDATORY_QUESTION_STEPS: readonly number[] = [
-  1, 2, 10, 11, 12, 13, 14, 15, 16, 18, 20, 21, 22, 25, 26,
-];
-const LEGACY_MANDATORY_QUESTION_STEPS = [
-  ...MANDATORY_QUESTION_STEPS,
-  3,
-  6,
-  7,
-];
+export const MANDATORY_QUESTION_STEPS: readonly number[] = [];
+const LEGACY_MANDATORY_QUESTION_STEPS: readonly number[] = [];
 
 export const Q11_REQUIRED_SELECTIONS = 3;
 export const Q11_MAX_SELECTIONS = 3;
@@ -38,10 +31,7 @@ export const Q15_MIN_SELECTIONS = 1;
 export const Q15_MAX_SELECTIONS = 3;
 export const MOMENTS_MAX_SELECTIONS = 4;
 
-const PHASE_TWO_MANDATORY_QUESTION_STEPS = [
-  ...MANDATORY_QUESTION_STEPS,
-  30,
-];
+const PHASE_TWO_MANDATORY_QUESTION_STEPS: readonly number[] = [];
 
 function getMandatorySteps(answers: QuestionnaireAnswers): readonly number[] {
   if (isLegacyQuestionnaire(answers)) return LEGACY_MANDATORY_QUESTION_STEPS;
@@ -51,12 +41,10 @@ function getMandatorySteps(answers: QuestionnaireAnswers): readonly number[] {
 }
 
 export function isQuestionMandatory(
-  step: number,
-  answers?: QuestionnaireAnswers,
+  _step: number,
+  _answers?: QuestionnaireAnswers,
 ): boolean {
-  return (
-    (answers ? getMandatorySteps(answers) : MANDATORY_QUESTION_STEPS).includes(step)
-  );
+  return false;
 }
 
 export function isPrimaryContactComplete(
@@ -409,10 +397,7 @@ export function validateQuestionStep(
 }
 
 export function getMissingMandatoryQuestions(
-  answers: QuestionnaireAnswers
+  _answers: QuestionnaireAnswers
 ): number[] {
-  const requiredSteps = getMandatorySteps(answers);
-  return requiredSteps.filter(
-    (step) => !validateQuestionStep(step, answers).isComplete
-  );
+  return [];
 }

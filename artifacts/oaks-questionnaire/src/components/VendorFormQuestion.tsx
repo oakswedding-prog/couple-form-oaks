@@ -16,8 +16,8 @@ interface VendorFormQuestionProps {
   onChange: (value: QuestionnaireAnswers["vendorForm"]) => void;
 }
 
-const VENDORS: { key: VendorKey; label: string; required?: boolean }[] = [
-  { key: "weddingDecorator", label: "Wedding decorator", required: true },
+const VENDORS: { key: VendorKey; label: string }[] = [
+  { key: "weddingDecorator", label: "Wedding decorator" },
   { key: "weddingPlanner", label: "Wedding planner" },
   { key: "makeupArtist", label: "Makeup artist" },
   { key: "dj", label: "DJ" },
@@ -45,10 +45,10 @@ export const VendorFormQuestion: React.FC<VendorFormQuestionProps> = ({
       <div>
         <h2 className="text-lg font-semibold text-[#1A1A1A]">Wedding vendors</h2>
         <p className="mt-1 text-sm text-[#6B655D]">
-          Add contact details for the vendors you have booked. The wedding decorator is required; mark them not applicable if you have not hired one.
+          Add details for any vendors you have booked. You can leave any vendor blank.
         </p>
       </div>
-      {VENDORS.map(({ key, label, required }) => {
+      {VENDORS.map(({ key, label }) => {
         const entry = value?.[key] || {};
         const disabled = Boolean(entry.notApplicable);
         const invalidInstagram = Boolean(
@@ -62,11 +62,8 @@ export const VendorFormQuestion: React.FC<VendorFormQuestionProps> = ({
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 id={`vendor-${key}-heading`} className="font-semibold text-[#1A1A1A]">
-                {label}{required ? <span className="ml-1 text-[#B08D57]">*</span> : null}
+                {label}
               </h3>
-              {required && (
-                <span className="text-xs text-[#8C7043]">Required</span>
-              )}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">

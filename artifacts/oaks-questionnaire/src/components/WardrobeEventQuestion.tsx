@@ -169,7 +169,7 @@ export const WardrobeEventQuestion: React.FC<WardrobeEventQuestionProps> = ({
       <div>
         <h3 className="text-base font-semibold text-[#1A1A1A]">Wedding wardrobe by event</h3>
         <p className="mt-1 text-sm text-[#6B655D]">
-          Add at least one outfit photo per partner for each event. Designer and store details are optional.
+          Add any outfit photos, notes, or designer details you would like for each event. Every detail is optional.
         </p>
       </div>
 

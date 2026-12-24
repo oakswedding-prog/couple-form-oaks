@@ -59,7 +59,6 @@ import {
 } from "../lib/adminAllowlist.ts";
 import { getGroupedQ10People } from "./familyPeople.ts";
 import { getGroupedWardrobe } from "./wardrobe.ts";
-import { CURRENT_REQUIREMENTS_VERSION } from "../config/questionnaireRequirements.ts";
 import {
   getNextVisibleQuestionStep,
   getPreviousVisibleQuestionStep,
@@ -1166,129 +1165,26 @@ function createBlankAnswers(): QuestionnaireAnswers {
   };
 }
 
-test("current questionnaire requires only retained steps and skips removed questions", () => {
-  const expectedMandatory = [1, 2, 10, 11, 12, 13, 14, 15, 16, 18, 20, 21, 22, 25, 26];
-  const expectedOptional = [3, 4, 5, 6, 7, 8, 9, 17, 19, 23, 24, 27];
-
-  assert.deepEqual([...MANDATORY_QUESTION_STEPS], expectedMandatory);
-
+test("all retained questionnaire steps are optional", () => {
   const blank = createBlankAnswers();
-  blank.requirementsVersion = CURRENT_REQUIREMENTS_VERSION;
-  blank.questionnaireVersion = 2;
-  for (const step of expectedMandatory) {
-    assert.equal(isQuestionMandatory(step), true, `Q${step} should be mandatory`);
-    assert.equal(
-      validateQuestionStep(step, blank).isComplete,
-      false,
-      `Blank Q${step} must block Continue`
-    );
-  }
+  assert.deepEqual([...MANDATORY_QUESTION_STEPS], []);
+  assert.deepEqual(getMissingMandatoryQuestions(blank), []);
 
-  for (const step of expectedOptional) {
+  for (let step = 1; step <= 30; step += 1) {
     assert.equal(isQuestionMandatory(step), false, `Q${step} should be optional`);
-    assert.equal(
-      validateQuestionStep(step, blank).isComplete,
-      true,
-      `Optional Q${step} must remain skippable`
-    );
+    assert.equal(validateQuestionStep(step, blank).isComplete, true, `Q${step} can be skipped`);
   }
-
-  assert.deepEqual(getMissingMandatoryQuestions(blank), expectedMandatory);
 });
 
-test("mandatory step validation checks required partner pairs, optional couple photo, multi-part media steps, and complete submission", () => {
-  const answers = createBlankAnswers();
-
-  // Q1 requires both nicknames; couplePhotoUrl stays optional
-  answers.q1_calls = { aCallsB: "Meer", bCallsA: "" };
-  assert.equal(validateQuestionStep(1, answers).isComplete, false);
-  answers.q1_calls = { aCallsB: "Meer", bCallsA: "Aaru" };
-  assert.equal(validateQuestionStep(1, answers).isComplete, true);
-
-  // Q2 and Q7 require both partners
-  answers.q2_workPassion = { partnerA: "Architect", partnerB: "" };
-  assert.equal(validateQuestionStep(2, answers).isComplete, false);
-  answers.q2_workPassion = { partnerA: "Architect", partnerB: "Designer" };
-  assert.equal(validateQuestionStep(2, answers).isComplete, true);
-
-  answers.q3_firstMeet = "At an exhibition in Kochi";
-  answers.q6_activities = { selected: [], other: "Late night drives" };
-  answers.q7_loveMost = { partnerA: "Warmth", partnerB: "Calmness" };
-
-  // Q10 now requires five named people with individual photos on both sides.
-  answers.q10_people = {
-    familyMembers: [],
-    brideSide: {
-      photos: [{ id: "bp1", url: "https://example.com/bride-tree.jpg", caption: "Bride family tree" }],
-      notes: "",
-    },
-    groomSide: { photos: [], notes: "" },
-    treeNotes: "",
-  };
-  assert.equal(validateQuestionStep(10, answers).isComplete, false);
-
-  answers.q10_people = {
-    familyMembers: [],
-    brideSide: { photos: [], notes: "" },
-    groomSide: { photos: [], notes: "Groom's parents & sister" },
-    treeNotes: "",
-  };
-  assert.equal(validateQuestionStep(10, answers).isComplete, false);
-
-  answers.q10_people = {
-    familyMembers: [],
-    brideSide: {
-      photos: [{ id: "bp1", url: "https://example.com/bride-tree.jpg", caption: "Bride family tree" }],
-      notes: "",
-    },
-    groomSide: { photos: [], notes: "Groom's parents & sister" },
-    treeNotes: "",
-  };
-  assert.equal(validateQuestionStep(10, answers).isComplete, false);
-  answers.q10_people.familyMembers = (["bride", "groom"] as const).flatMap(side =>
-    Array.from({ length: 5 }, (_, i) => ({
-      id: `${side}-${i}`, name: `Person ${i + 1}`, relationship: "Close friend", side,
-      mustCapture: false, photoUrl: `https://example.com/${side}-${i}.jpg`,
-    }))
-  );
-  assert.equal(validateQuestionStep(10, answers).isComplete, true);
-
-  // Q11 requires exact 3
-  answers.q11_filmFeel = { selected: ["Natural and candid", "Warm and nostalgic"], other: "" };
-  assert.equal(validateQuestionStep(11, answers).isComplete, false);
-  answers.q11_filmFeel = {
-    selected: ["Natural and candid", "Warm and nostalgic", "Cinematic and dramatic"],
-    other: "",
-  };
-  assert.equal(validateQuestionStep(11, answers).isComplete, true);
-
-  // Q12, Q13, Q14 accept link, image, OR notes
-  answers.q12_references = { links: ["https://pinterest.com/board"], images: [], notes: "" };
-  answers.weddingOutfits = { links: [], images: [], notes: "Ivory silk saree and tuxedo" };
-  answers.decorMoodBoard = { links: [], images: ["https://example.com/decor.jpg"], notes: "" };
-
-  // Q15 allows 1 to 3
-  answers.q13_tone = { selected: ["Romantic & Intimate"], other: "" };
-  assert.equal(validateQuestionStep(15, answers).isComplete, true);
-
-  answers.q14_moments = { selected: ["Ceremony and vows"], other: "" };
-  answers.q16_nonNegotiables = "Clear vows audio";
-  answers.q18_cameraVersatility = "Pretty comfortable";
-  answers.choosingOaks = "Timeless documentary films";
-  answers.q20_guidanceComfort = "Happy with gentle guidance";
-  answers.primaryContact = {
-    role: "Someone else",
-    side: "Bride's side",
-    designation: "Auntie",
-    name: "Ananya",
-    phone: "+91 98765 43210",
-  };
-  answers.loveStoryNarrative = "Best friends since college who grew up side by side.";
-
-  assert.deepEqual(getMissingMandatoryQuestions(answers), []);
+test("blank family tree and media answers do not block Continue or Send", () => {
+  const blank = createBlankAnswers();
+  for (const step of [1, 10, 11, 12, 13, 14, 15, 25, 26, 30]) {
+    assert.equal(validateQuestionStep(step, blank).isComplete, true, `Q${step} can be skipped`);
+  }
+  assert.deepEqual(getMissingMandatoryQuestions(blank), []);
 });
 
-test("Q11 and Q15 enforce max 3 selection cap where users must uncheck one option before selecting another", () => {
+test("Q11 and Q15 keep their selection caps without making either answer mandatory", () => {
   // Select 3 styles on Q11
   let q11 = toggleMultiSelectWithMax([], "Natural and candid", Q11_MAX_SELECTIONS);
   q11 = toggleMultiSelectWithMax(q11, "Emotional and intimate", Q11_MAX_SELECTIONS);
@@ -1314,12 +1210,12 @@ test("Q11 and Q15 enforce max 3 selection cap where users must uncheck one optio
   const q15Blocked = toggleMultiSelectWithMax(q15, "Fun & Vibrant", Q15_MAX_SELECTIONS);
   assert.deepEqual(q15Blocked, q15);
 
-  // Legacy answers with > 3 items fail validation until unchecked back to <= 3
+  // Legacy over-cap answers do not become a reason to block Continue.
   const oversized = createBlankAnswers();
   oversized.q11_filmFeel.selected = ["A", "B", "C", "D"];
   oversized.q13_tone.selected = ["A", "B", "C", "D"];
-  assert.equal(validateQuestionStep(11, oversized).isComplete, false);
-  assert.equal(validateQuestionStep(15, oversized).isComplete, false);
+  assert.equal(validateQuestionStep(11, oversized).isComplete, true);
+  assert.equal(validateQuestionStep(15, oversized).isComplete, true);
 
   // Even when oversized (>3), unchecking an already-selected item still works cleanly
   assert.deepEqual(
@@ -1494,8 +1390,8 @@ test("Q10 helpers, brief summary, and cheat sheet group Bride's Side and Groom's
     ],
     treeNotes: "",
   };
-  // A legacy list of two VIPs still renders, but no longer satisfies the five-per-partner rule.
-  assert.equal(validateQuestionStep(10, vipOnlyAnswers).isComplete, false);
+  // A partial family tree remains valid and does not gate navigation.
+  assert.equal(validateQuestionStep(10, vipOnlyAnswers).isComplete, true);
 
   const answers = createBlankAnswers();
   answers.partner1 = "Anjali";
@@ -1561,11 +1457,11 @@ test("Q13 wardrobe helpers, notes-only validation, brief summary, and editorial 
     "https://example.com/groom-kurta.jpg",
   ]);
 
-  // Validation: empty fails
+  // Empty wardrobe is optional.
   const emptyWardrobe = createBlankAnswers();
-  assert.equal(validateQuestionStep(13, emptyWardrobe).isComplete, false);
+  assert.equal(validateQuestionStep(13, emptyWardrobe).isComplete, true);
 
-  // Validation: links and photos alone (without notes on either side) MUST fail
+  // Links and photos alone also remain optional.
   emptyWardrobe.wardrobe = {
     bride: {
       notes: "   ",
@@ -1578,7 +1474,7 @@ test("Q13 wardrobe helpers, notes-only validation, brief summary, and editorial 
       photos: ["https://example.com/g1.jpg"],
     },
   };
-  assert.equal(validateQuestionStep(13, emptyWardrobe).isComplete, false);
+  assert.equal(validateQuestionStep(13, emptyWardrobe).isComplete, true);
 
   // Validation: notes on Bride alone unlocks Continue
   emptyWardrobe.wardrobe.bride.notes = "Ivory silk saree";
@@ -1682,10 +1578,10 @@ test("Q14 per-event decor helpers lock Wedding, allow renaming/removing Sangeet,
   assert.equal(afterRemove.length, 1);
   assert.equal(afterRemove[0].id, "wedding");
 
-  // Validation: empty default events fail Q14; adding content to ONLY Sangeet passes
+  // Empty event boards and partial event boards are both optional.
   const blankQ14 = createBlankAnswers();
   blankQ14.decorEvents = createDefaultDecorEvents();
-  assert.equal(validateQuestionStep(14, blankQ14).isComplete, false);
+  assert.equal(validateQuestionStep(14, blankQ14).isComplete, true);
 
   const sangeetOnlyAnswers = createBlankAnswers();
   sangeetOnlyAnswers.decorEvents = [

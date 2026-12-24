@@ -454,10 +454,10 @@ describe("Together or Separately Filling + Phase 0 Security Hardening Suite", ()
     assert.equal(cleanField, null);
   });
 
-  test("8. Separate mode validates & counts each partner independently and resumes at first unanswered question", () => {
+  test("8. Separate mode tracks partner answers without blocking on unanswered questions", () => {
     let ans = createBaseAnswers();
     ans.fillMode = "separate";
-    // Partner A filled their side of Q1, Q2, Q7, Q11, Q20; Partner B hasn't filled Q1, Q2, Q11, Q20 yet
+    // Partner A filled several answers; Partner B can still continue with every answer blank.
     ans.q1_calls = { aCallsB: "Lee", bCallsA: "" };
     ans.q2_workPassion = { partnerA: "Architect", partnerB: "" };
     ans = setPartnerOverlayValue(ans, "partnerA", "q11_filmFeel", {
@@ -467,11 +467,11 @@ describe("Together or Separately Filling + Phase 0 Security Hardening Suite", ()
     ans = setPartnerOverlayValue(ans, "partnerA", "q18_cameraVersatility", "Very comfortable");
 
     assert.equal(validateQuestionStepForContext(1, ans, "separate", "partnerA").isComplete, true);
-    assert.equal(validateQuestionStepForContext(1, ans, "separate", "partnerB").isComplete, false);
+    assert.equal(validateQuestionStepForContext(1, ans, "separate", "partnerB").isComplete, true);
     assert.equal(validateQuestionStepForContext(11, ans, "separate", "partnerA").isComplete, true);
-    assert.equal(validateQuestionStepForContext(11, ans, "separate", "partnerB").isComplete, false);
+    assert.equal(validateQuestionStepForContext(11, ans, "separate", "partnerB").isComplete, true);
     assert.equal(validateQuestionStepForContext(20, ans, "separate", "partnerA").isComplete, true);
-    assert.equal(validateQuestionStepForContext(20, ans, "separate", "partnerB").isComplete, false);
+    assert.equal(validateQuestionStepForContext(20, ans, "separate", "partnerB").isComplete, true);
 
     assert.ok(getPartnerAnsweredCount(ans, "partnerA") > getPartnerAnsweredCount(ans, "partnerB"));
     assert.equal(getFirstUnansweredStepForPartner(ans, "partnerB"), 1);

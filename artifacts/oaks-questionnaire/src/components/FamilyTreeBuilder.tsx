@@ -44,7 +44,6 @@ import { logSubmissionError } from "../lib/errorLogger.ts";
 import { toPlainPhotoFailureReason } from "../utils/photoIssues.ts";
 import { getGroupedQ10People } from "../utils/familyPeople.ts";
 import { getPartnerRoleLabel } from "../utils/partnerRoles.ts";
-import { MIN_VIP_PER_SIDE } from "../config/questionnaireRequirements.ts";
 import { checkVipSide, isVipMemberComplete } from "../utils/requirements.ts";
 import { VoiceTextarea } from "./VoiceTextarea.tsx";
 
@@ -227,7 +226,7 @@ export const FamilyTreeBuilder: React.FC<FamilyTreeBuilderProps> = ({
             <span>
               {brideLabel}:{" "}
               <span className={brideDone ? "text-emerald-800 font-semibold" : "text-[#8C7043]"}>
-                {requireMinimums ? brideCheck.progress : brideDone ? "Added" : "Required"}
+                {requireMinimums ? brideCheck.progress : brideDone ? "Added" : "Optional"}
               </span>
             </span>
           </span>
@@ -247,7 +246,7 @@ export const FamilyTreeBuilder: React.FC<FamilyTreeBuilderProps> = ({
             <span>
               {groomLabel}:{" "}
               <span className={groomDone ? "text-emerald-800 font-semibold" : "text-[#8C7043]"}>
-                {requireMinimums ? groomCheck.progress : groomDone ? "Added" : "Required"}
+                {requireMinimums ? groomCheck.progress : groomDone ? "Added" : "Optional"}
               </span>
             </span>
           </span>
@@ -346,7 +345,7 @@ export const FamilyTreeBuilder: React.FC<FamilyTreeBuilderProps> = ({
             side="bride"
             title={brideLabel}
             roleLabel={`${partnerARole}'s Side`}
-            subtitle={`Add at least ${MIN_VIP_PER_SIDE} important people for ${brideLabel.toLowerCase()}. Each needs a name, a relationship and a photo. Tree uploads and notes are optional extras.`}
+            subtitle={`Add any people, photos, or notes for ${brideLabel.toLowerCase()}. Every detail is optional.`}
             photos={grouped.bride.photos}
             members={grouped.bride.members}
             notes={grouped.bride.notes}
@@ -377,7 +376,7 @@ export const FamilyTreeBuilder: React.FC<FamilyTreeBuilderProps> = ({
             side="groom"
             title={groomLabel}
             roleLabel={`${partnerBRole}'s Side`}
-            subtitle={`Add at least ${MIN_VIP_PER_SIDE} important people for ${groomLabel.toLowerCase()}. Each needs a name, a relationship and a photo. Tree uploads and notes are optional extras.`}
+            subtitle={`Add any people, photos, or notes for ${groomLabel.toLowerCase()}. Every detail is optional.`}
             photos={grouped.groom.photos}
             members={grouped.groom.members}
             notes={grouped.groom.notes}
@@ -864,7 +863,7 @@ const FamilySideSection: React.FC<FamilySideSectionProps> = ({
 
   // Add Important Person form state
   const [vipName, setVipName] = useState("");
-  const [vipRelationship, setVipRelationship] = useState<string>("Mother");
+  const [vipRelationship, setVipRelationship] = useState<string>("");
   const [vipMustCapture, setVipMustCapture] = useState(false);
   const [vipPhotoUrl, setVipPhotoUrl] = useState<string | undefined>(undefined);
   const [vipPhotoProcessing, setVipPhotoProcessing] = useState(false);
@@ -898,7 +897,7 @@ const FamilySideSection: React.FC<FamilySideSectionProps> = ({
 
   const resetVipForm = () => {
     setVipName("");
-    setVipRelationship("Mother");
+    setVipRelationship("");
     setVipMustCapture(false);
     setVipPhotoUrl(undefined);
     setVipPhotoError(null);
@@ -941,7 +940,10 @@ const FamilySideSection: React.FC<FamilySideSectionProps> = ({
   };
 
   const handleSaveVip = () => {
-    if (!vipName.trim() || vipPhotoProcessing) return;
+    if (
+      (!vipName.trim() && !vipRelationship.trim() && !vipPhotoUrl) ||
+      vipPhotoProcessing
+    ) return;
     if (requireMinimums && !vipPhotoUrl) return;
     onAddMember({
       id: `${side}_vip_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -1158,14 +1160,14 @@ const FamilySideSection: React.FC<FamilySideSectionProps> = ({
       <div className="space-y-1">
         <div className="flex items-center justify-between gap-2">
           <h3 className="font-cormorant text-2xl font-semibold text-[#1A1A1A] leading-tight">
-            {title} <span className="text-[#B08D57]">*</span>
+            {title}
           </h3>
           <span className="text-xs font-medium text-[#7A756D] tabular-nums whitespace-nowrap shrink-0">
             {requireMinimums
               ? progressText
               : isComplete
               ? sideCountSummary || "Ready"
-              : "Add at least 1"}
+              : "Optional"}
           </span>
         </div>
         <p className="text-xs sm:text-sm text-[#5F5F5F] leading-relaxed">
@@ -1475,7 +1477,7 @@ const FamilySideSection: React.FC<FamilySideSectionProps> = ({
                 <button
                   type="button"
                   disabled={
-                    !vipName.trim() ||
+                    (!vipName.trim() && !vipRelationship.trim() && !vipPhotoUrl) ||
                     vipPhotoProcessing ||
                     (requireMinimums && !vipPhotoUrl)
                   }

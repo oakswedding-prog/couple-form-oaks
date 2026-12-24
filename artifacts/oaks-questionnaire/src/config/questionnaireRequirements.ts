@@ -32,9 +32,8 @@ export const CURRENT_REQUIREMENTS_VERSION = 3;
 export const APPLY_NEW_REQUIREMENTS_TO_EXISTING = false;
 
 /**
- * When `false` (default), new drafts cannot be sent while any photo has failed,
- * been lost, is still uploading, or a required photo minimum is missing.
- * If set to `true`, couples can confirm and send anyway, recording missing photos as before.
+ * Legacy compatibility flag. Missing question answers and photo counts no longer block Send;
+ * selected photo upload failures are handled by the photo issue flow.
  */
 export const ALLOW_SEND_WITH_MISSING_PHOTOS = false;
 

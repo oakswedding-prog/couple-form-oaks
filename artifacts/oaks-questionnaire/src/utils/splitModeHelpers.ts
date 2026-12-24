@@ -656,21 +656,85 @@ export function isQuestionAnsweredForPartner(
 ): boolean {
   const cfg = QUESTION_CONFIG.find((q) => q.number === step);
   if (!cfg || !getQuestionSteps(answers).includes(step)) return false;
-  if (isQuestionMandatory(step, answers)) {
-    return validateQuestionStepForContext(step, answers, "separate", slot).isComplete;
+  const overlayKey = getOverlayFieldKeyForStep(step, answers);
+  if (overlayKey) {
+    return !isOverlayValueEmpty(
+      overlayKey,
+      getPartnerOverlayValue(answers, slot, overlayKey)
+    );
   }
 
   switch (step) {
+    case 1:
+      return Boolean(
+        (slot === "partnerA"
+          ? answers.q1_calls?.aCallsB
+          : answers.q1_calls?.bCallsA
+        )?.trim()
+      );
+    case 2:
+      return Boolean(
+        answers.q2_workPassion?.[
+          slot === "partnerA" ? "partnerA" : "partnerB"
+        ]?.trim()
+      );
+    case 3:
+      return Boolean(answers.q3_firstMeet?.trim());
     case 4:
       return slot === "partnerA"
         ? Boolean(answers.q4_firstImpression?.partnerA?.trim())
         : Boolean(answers.q4_firstImpression?.partnerB?.trim());
     case 5:
       return Boolean(answers.q5_threeWords?.some((w) => w.trim().length > 0));
+    case 6:
+      return Boolean(
+        answers.q6_activities?.selected?.length ||
+          answers.q6_activities?.other?.trim()
+      );
+    case 7:
+      return Boolean(
+        answers.q7_loveMost?.[
+          slot === "partnerA" ? "partnerA" : "partnerB"
+        ]?.trim()
+      );
     case 8:
       return Boolean(answers.q8_funnyStory?.trim());
     case 9:
       return answers.q9_proposal?.choice === "na" || Boolean(answers.q9_proposal?.story?.trim());
+    case 10: {
+      const grouped = getGroupedQ10People(answers.q10_people);
+      const side = slot === "partnerA" ? grouped.bride : grouped.groom;
+      return Boolean(
+        side.members.some(
+          (member) =>
+            member.name?.trim() ||
+            member.relationship?.trim() ||
+            member.photoUrl?.trim()
+        ) ||
+          side.photos.length ||
+          side.notes.trim() ||
+          answers.q10_people?.treeNotes?.trim()
+      );
+    }
+    case 12:
+      return Boolean(
+        answers.q12_references?.links?.some((item) => item.trim()) ||
+          answers.q12_references?.videoLinks?.some((item) => item.trim()) ||
+          answers.q12_references?.images?.length ||
+          answers.q12_references?.notes?.trim()
+      );
+    case 13: {
+      const grouped = getGroupedWardrobe(answers);
+      const side = slot === "partnerA" ? grouped.bride : grouped.groom;
+      return Boolean(
+        side.notes.trim() ||
+          side.links.some((item) => item.trim()) ||
+          side.videoLinks?.some((item) => item.trim()) ||
+          side.photos.length
+      );
+    }
+    case 14:
+      return getGroupedDecorEvents(answers).hasAnyContent;
     case 17:
       {
         const key = getOverlayFieldKeyForStep(17, answers);
@@ -688,6 +752,24 @@ export function isQuestionAnsweredForPartner(
       return !isOverlayValueEmpty("q22_futureFeeling", getPartnerOverlayValue(answers, slot, "q22_futureFeeling"));
     case 27:
       return !isOverlayValueEmpty("q23_oneLastThing", getPartnerOverlayValue(answers, slot, "q23_oneLastThing"));
+    case 25:
+      return Boolean(
+        Object.values(answers.primaryContact || {}).some(
+          (value) => typeof value === "string" && value.trim()
+        )
+      );
+    case 26:
+      return Boolean(answers.loveStoryNarrative?.trim());
+    case 30:
+      return Boolean(
+        Object.values(answers.vendorForm || {}).some(
+          (entry) =>
+            entry?.notApplicable ||
+            entry?.businessName?.trim() ||
+            entry?.instagramUrl?.trim() ||
+            entry?.contactNumber?.trim()
+        )
+      );
     default:
       return false;
   }

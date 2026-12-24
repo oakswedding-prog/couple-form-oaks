@@ -134,7 +134,7 @@ describe("Phase 2 (v3) questionnaire flow and backward compatibility", () => {
     assert.equal(getNextVisibleQuestionStep(30, v3), 28);
   });
 
-  test("v3 enforces 4-moment cap on step 16 and required decorator on step 30 without affecting v2/v1", () => {
+  test("v3 keeps moment selection limits but allows empty answers on steps 16 and 30", () => {
     const v3TooManyMoments = createPhaseTwoSampleAnswers({
       q14_moments: {
         selected: ["A", "B", "C", "D", "E"],
@@ -142,12 +142,12 @@ describe("Phase 2 (v3) questionnaire flow and backward compatibility", () => {
       },
     });
     assert.equal(MOMENTS_MAX_SELECTIONS, 4);
-    assert.equal(validateQuestionStep(16, v3TooManyMoments).isComplete, false);
+    assert.equal(validateQuestionStep(16, v3TooManyMoments).isComplete, true);
 
     const v3FourMoments = createPhaseTwoSampleAnswers();
     assert.equal(validateQuestionStep(16, v3FourMoments).isComplete, true);
 
-    // v2 does not enforce the 4-moment cap or vendor form requirement
+    // Version history does not change optionality.
     const v2Draft = createPhaseTwoSampleAnswers({
       questionnaireVersion: PHASE_ONE_QUESTIONNAIRE_VERSION,
       q14_moments: { selected: ["A", "B", "C", "D", "E"], other: "" },
@@ -157,10 +157,10 @@ describe("Phase 2 (v3) questionnaire flow and backward compatibility", () => {
     assert.equal(isQuestionMandatory(30, v2Draft), false);
     assert.equal(validateQuestionStep(30, v2Draft).isComplete, true);
 
-    // v3 requires decorator details or Not Applicable
+    // Vendor details and the decorator response are optional in v3 too.
     const v3MissingDecorator = createPhaseTwoSampleAnswers({ vendorForm: {} });
-    assert.equal(isQuestionMandatory(30, v3MissingDecorator), true);
-    assert.equal(validateQuestionStep(30, v3MissingDecorator).isComplete, false);
+    assert.equal(isQuestionMandatory(30, v3MissingDecorator), false);
+    assert.equal(validateQuestionStep(30, v3MissingDecorator).isComplete, true);
 
     const v3NotApplicableDecorator = createPhaseTwoSampleAnswers({
       vendorForm: {

@@ -6,14 +6,15 @@
 import type { DraftRecord, PartnerSlot } from "../types/questionnaire.ts";
 import { usesNewRequirements } from "../config/questionnaireRequirements.ts";
 import { PHASE_ONE_QUESTIONNAIRE_VERSION } from "../config/questionnaireContent.ts";
-import { checkCouplePhoto, checkVipSide } from "./requirements.ts";
 import {
-  getMissingMandatoryQuestions,
-  validateQuestionStep,
-} from "./questionnaireValidation.ts";
+  checkCouplePhoto,
+  checkDecorEvents,
+  checkReferences,
+  checkVipSide,
+  checkWardrobeSide,
+} from "./requirements.ts";
 import {
   getPartnerDisplayName,
-  validateQuestionStepForContext,
 } from "./splitModeHelpers.ts";
 
 export type DraftMissingFilter =
@@ -51,8 +52,8 @@ export interface DraftMissingFlags {
 }
 
 /**
- * Pure read-only inspection of which requirement categories an unfinished draft
- * is still missing. Never modifies the draft or its answers.
+ * Read-only completeness hints for the studio. These flags never block couples
+ * from continuing or submitting their optional answers.
  */
 export function getDraftMissingFlags(
   draft: Pick<DraftRecord, "answers" | "mandatoryRemaining">
@@ -64,13 +65,18 @@ export function getDraftMissingFlags(
   };
   const couplePhoto =
     usesNewRequirements(answers) && !checkCouplePhoto(answers).complete;
-  const vipFamily = !validateQuestionStep(10, answers).isComplete;
-  const references = !validateQuestionStep(12, answers).isComplete;
-  const wardrobe = !validateQuestionStep(13, answers).isComplete;
-  const decor = !validateQuestionStep(14, answers).isComplete;
+  const vipFamily =
+    !checkVipSide(answers, "partnerA").complete ||
+    !checkVipSide(answers, "partnerB").complete;
+  const references = !checkReferences(answers).complete;
+  const wardrobe =
+    !checkWardrobeSide(answers, "partnerA").complete ||
+    !checkWardrobeSide(answers, "partnerB").complete;
+  const decor = !checkDecorEvents(answers).complete;
+  const ready = !couplePhoto && !vipFamily && !references && !wardrobe && !decor;
 
   return {
-    ready: getMissingMandatoryQuestions(answers).length === 0,
+    ready,
     couplePhoto,
     vipFamily,
     references,
@@ -142,16 +148,11 @@ export function describeMissingPartnersForFilter(
       if (filter === "vip_family") {
         return !checkVipSide(draft.answers, slot).complete;
       }
-      return !validateQuestionStepForContext(
-        13,
-        draft.answers,
-        "separate",
-        slot
-      ).isComplete;
+      return !checkWardrobeSide(draft.answers, slot).complete;
     })
     .map((slot) => getPartnerDisplayName(draft.answers, slot));
 
   if (missingNames.length === 0) return null;
   const itemLabel = filter === "vip_family" ? "VIP family" : "wardrobe";
-  return `Still needed from ${missingNames.join(" & ")}: ${itemLabel}`;
+  return `Optional details not added by ${missingNames.join(" & ")}: ${itemLabel}`;
 }

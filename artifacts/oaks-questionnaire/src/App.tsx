@@ -37,7 +37,6 @@ import { useAdminAuth } from "./lib/auth.ts";
 import { INITIAL_ANSWERS, sanitizeAnswers } from "./utils/answerSanitization.ts";
 import {
   Q11_MAX_SELECTIONS,
-  Q11_REQUIRED_SELECTIONS,
   Q15_MAX_SELECTIONS,
   MOMENTS_MAX_SELECTIONS,
   isQuestionMandatory,
@@ -71,10 +70,6 @@ import {
   usesLatestRequirements,
   usesNewRequirements,
 } from "./config/questionnaireRequirements.ts";
-import {
-  countRequirementPhotos,
-  countValidWebLinks,
-} from "./utils/requirements.ts";
 import { INVALID_WEB_LINK_MESSAGE, normalizeWebUrl } from "./utils/webLinks.ts";
 import {
   buildPartnerProgressSnapshot,
@@ -126,7 +121,6 @@ import {
   watchPendingPhotosAfterSubmit,
 } from "./lib/submissions.ts";
 import { logSubmissionError } from "./lib/errorLogger.ts";
-import { usesPhotoSendGate } from "./config/questionnaireRequirements.ts";
 import {
   enrichLegacyPhotoStatusTargets,
   getPhotoIssues,
@@ -1823,8 +1817,7 @@ export default function App() {
                 <>
               <QuestionHeader
                 title="What do you call each other?"
-                helper="Nicknames, pet names, or whatever makes you both smile."
-                required
+                helper="Share any nicknames or pet names you like, or continue without answering."
               />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {lockedSlot === "partnerA" ? (
@@ -1836,7 +1829,7 @@ export default function App() {
                 ) : (
                 <div className="space-y-2">
                   <label htmlFor="q1-calls-a2b" className="block text-base font-medium text-[#1A1A1A] cursor-pointer">
-                    {p1} calls {p2} <span className="text-[#B08D57]">*</span>
+                    {p1} calls {p2}
                   </label>
                   <input
                     id="q1-calls-a2b"
@@ -1868,7 +1861,7 @@ export default function App() {
                 ) : (
                 <div className="space-y-2">
                   <label htmlFor="q1-calls-b2a" className="block text-base font-medium text-[#1A1A1A] cursor-pointer">
-                    {p2} calls {p1} <span className="text-[#B08D57]">*</span>
+                    {p2} calls {p1}
                   </label>
                   <input
                     id="q1-calls-b2a"
@@ -1896,8 +1889,7 @@ export default function App() {
               ) : (
                 <QuestionHeader
                   title="Share a photo of the two of you"
-                  helper="A favourite photo together so our team can put faces to your story right away."
-                  required={usesNewRequirements(answers)}
+                  helper="Add a favourite photo together if you would like."
                 />
               )}
 
@@ -1905,9 +1897,7 @@ export default function App() {
               <div className="p-4 sm:p-5 bg-[#FAFAFA] border border-[#E8E8E8] rounded-2xl space-y-2">
                 <div className="space-y-0.5">
                   <label className="block text-sm font-semibold text-[#1A1A1A]">
-                    {usesNewRequirements(answers)
-                      ? "Upload a photo of the two of you (required, one photo for the couple)"
-                      : "Upload a photo of the two of you (optional)"}
+                    Upload a photo of the two of you (optional)
                   </label>
                   <p className="text-xs text-[#5F5F5F]">
                     Share a favourite photo together so our team can put faces to your story right away.
@@ -1992,7 +1982,6 @@ export default function App() {
               <QuestionHeader
                 title="What do you both do for living and what are you truly passionate about doing?"
                 helper="Type, speak, or both. One box for each of you."
-                required
               />
               <div className="space-y-6">
                 {lockedSlot === "partnerA" ? (
@@ -2053,7 +2042,6 @@ export default function App() {
               <QuestionHeader
                 title="How did you first meet?"
                 helper="Tell the unedited story — who saw whom first, where, and when."
-                required
               />
               <VoiceTextarea
                 id="q3-first-meet"
@@ -2174,7 +2162,6 @@ export default function App() {
               <QuestionHeader
                 title="What do you enjoy doing together?"
                 helper="Select all that apply, or type anything else you love."
-                required
               />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {[
@@ -2241,7 +2228,6 @@ export default function App() {
               <QuestionHeader
                 title="What do you love most about each other?"
                 helper="Speak from the heart — the little quirks, kindnesses, or strengths."
-                required
               />
               <div className="space-y-6">
                 {lockedSlot === "partnerA" ? (
@@ -2374,8 +2360,7 @@ export default function App() {
             <div className="space-y-6">
               <QuestionHeader
                 title="Who are the most important people you want us to capture?"
-                helper="Add at least 5 important people for each partner. Add and save each person individually with their name, relationship and one photo."
-                required
+                helper="Add any people, names, relationships, or photos you would like to share. You can leave this question empty."
               />
               <React.Suspense fallback={<ScreenSkeleton />}>
                 <FamilyTreeBuilder
@@ -2387,7 +2372,7 @@ export default function App() {
                   splitModeEnabled={splitModeEnabled}
                   fillMode={fillMode}
                   activePartner={activePartner}
-                  requireMinimums
+                  requireMinimums={false}
                   focusTarget={
                     reviewDeepLink?.stepNumber === 10
                       ? {
@@ -2418,45 +2403,14 @@ export default function App() {
           {/* QUESTION 11 */}
           {currentStep === 11 && (() => {
             const q11Val = readOverlayField(11, "q11_filmFeel") || { selected: [], other: "" };
-            const selectedCount = q11Val.selected?.length || 0;
             return (
               <div className="space-y-6">
                 <div>
                   <QuestionHeader
                     title="How do you want your wedding photographs and films to feel?"
-                    helper="Choose 3 styles that resonate with you both. Uncheck one if you'd like to swap."
-                    required
+                    helper="Choose up to 3 styles that resonate with you, or continue without choosing any."
                   />
                   {renderPerPersonControls(11)}
-                  {/* Exact 3 Counter Indicator */}
-                  <div className="mt-3 flex items-center gap-2">
-                    <span
-                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium transition-colors border ${
-                        selectedCount === Q11_REQUIRED_SELECTIONS
-                          ? "bg-emerald-50 text-emerald-800 border-emerald-200 font-semibold"
-                          : selectedCount > Q11_MAX_SELECTIONS
-                          ? "bg-amber-50 text-amber-800 border-amber-200 font-semibold"
-                          : "bg-[#FAF7F2] text-[#8C7043] border-[#E8DFD3]"
-                      }`}
-                    >
-                      {selectedCount === Q11_REQUIRED_SELECTIONS ? (
-                        <span>
-                          ✓ 3 of 3 styles selected · Uncheck one to choose another
-                        </span>
-                      ) : selectedCount > Q11_MAX_SELECTIONS ? (
-                        <span>
-                          Select only {Q11_MAX_SELECTIONS} styles — please uncheck{" "}
-                          {selectedCount - Q11_MAX_SELECTIONS}
-                        </span>
-                      ) : (
-                        <span>
-                          Choose {Q11_REQUIRED_SELECTIONS} styles ·{" "}
-                          {Q11_REQUIRED_SELECTIONS - selectedCount} more needed ({selectedCount} of{" "}
-                          {Q11_REQUIRED_SELECTIONS} selected)
-                        </span>
-                      )}
-                    </span>
-                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2540,31 +2494,8 @@ export default function App() {
             <div className="space-y-6">
               <QuestionHeader
                 title="Are there any photographers, films, or Pinterest references you love?"
-                helper={
-                  !isLegacyQuestionnaire(answers)
-                    ? usesLatestRequirements(answers)
-                      ? "Add at least one link and 3 photos to continue."
-                      : usesNewRequirements(answers)
-                      ? "Add at least 1 link (Pinterest, Instagram or video) and at least 3 reference photos."
-                      : "Paste links or upload screenshots — share at least one reference below to continue."
-                    : usesLatestRequirements(answers)
-                    ? "Add at least one link and 3 photos to continue. Notes are optional."
-                    : usesNewRequirements(answers)
-                    ? "Add at least 1 link (Pinterest, Instagram or video) and at least 3 reference photos. Notes are optional."
-                    : "Paste links, upload screenshots, or note names — share at least one reference below to continue."
-                }
-                required
+                helper="Add any links, photos, or notes that may help show what you like. You can also skip this question."
               />
-              {usesLatestRequirements(answers) && (
-                <p
-                  className="text-xs font-medium text-[#8C7043]"
-                  data-testid="reference-requirement-progress"
-                >
-                  {countValidWebLinks(answers.q12_references.links)}{" "}
-                  {countValidWebLinks(answers.q12_references.links) === 1 ? "link" : "links"} ·{" "}
-                  {countRequirementPhotos(answers.q12_references.images)} of 3 photos
-                </p>
-              )}
 
               {/* Way A: Paste Links */}
               <div className="space-y-2 p-4 sm:p-5 bg-[#FAFAFA] border border-[#E8E8E8] rounded-2xl">
@@ -2720,8 +2651,7 @@ export default function App() {
             <div className="space-y-4">
               <QuestionHeader
                 title="Have you finalised your wedding wardrobe?"
-                helper="Share your outfit plans, colour preferences, and styling ideas. Knowing these details helps us plan your photography and films more thoughtfully."
-                required
+                helper="Share any outfit plans, colours, designers, or styling ideas you would like."
               />
 
               <React.Suspense fallback={<ScreenSkeleton />}>
@@ -2735,7 +2665,7 @@ export default function App() {
                   splitModeEnabled={splitModeEnabled}
                   fillMode={fillMode}
                   activePartner={activePartner}
-                  requireMinimums={usesNewRequirements(answers)}
+                  requireMinimums={false}
                   updatedRequirements={usesLatestRequirements(answers)}
                   hidePhotoUploader={isPhaseTwoQuestionnaire(answers)}
                   wardrobeEvents={answers.wardrobeEvents}
@@ -2770,7 +2700,7 @@ export default function App() {
                     splitModeEnabled={splitModeEnabled}
                     fillMode={fillMode}
                     activePartner={activePartner}
-                    requireMinimums={usesNewRequirements(answers)}
+                    requireMinimums={false}
                     focusTarget={
                       reviewDeepLink?.stepNumber === 13
                         ? {
@@ -2797,12 +2727,7 @@ export default function App() {
             <div className="space-y-6">
               <QuestionHeader
                 title="Do you have a wedding decor mood board or any visual references for your celebration?"
-                helper={usesLatestRequirements(answers)
-                  ? "Add at least one link and 3 photos for each event to continue."
-                  : usesNewRequirements(answers)
-                    ? "The Wedding event needs at least 1 link and 3 images. Other events are optional, and each can be shared or split by side."
-                    : "Share Pinterest boards, reference images, colour palettes or decor ideas below (add at least one item to continue)."}
-                required
+                helper="Add any decor links, images, or notes for the events you want to share. This question is optional."
               />
 
               <React.Suspense fallback={<ScreenSkeleton />}>
@@ -2811,7 +2736,7 @@ export default function App() {
                   partner2={answers.partner2}
                   fillMode={splitModeEnabled ? fillMode : "together"}
                   activePartner={activePartner}
-                  requireMinimums={usesNewRequirements(answers)}
+                  requireMinimums={false}
                   updatedRequirements={usesLatestRequirements(answers)}
                   focusTarget={
                     reviewDeepLink?.stepNumber === 14
@@ -2880,8 +2805,7 @@ export default function App() {
                 <div className="space-y-3">
                   <QuestionHeader
                     title="What tone are you expecting to set for your wedding day"
-                    helper="Select up to 3 tones that capture your wedding day (at least 1 required · uncheck one to choose another)."
-                    required
+                    helper="Select up to 3 tones that capture your wedding day, or continue without selecting any."
                   />
                   {renderPerPersonControls(15)}
                   <div className="flex items-center gap-2">
@@ -2889,8 +2813,6 @@ export default function App() {
                       className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium transition-colors border ${
                         selectedCount > Q15_MAX_SELECTIONS
                           ? "bg-amber-50 text-amber-800 border-amber-200 font-semibold"
-                          : selectedCount === Q15_MAX_SELECTIONS
-                          ? "bg-emerald-50 text-emerald-800 border-emerald-200 font-semibold"
                           : "bg-[#FAF7F2] text-[#8C7043] border-[#E8DFD3]"
                       }`}
                     >
@@ -2899,17 +2821,13 @@ export default function App() {
                           Select at most {Q15_MAX_SELECTIONS} tones — please uncheck{" "}
                           {selectedCount - Q15_MAX_SELECTIONS}
                         </span>
-                      ) : selectedCount === Q15_MAX_SELECTIONS ? (
-                        <span>
-                          ✓ 3 of 3 tones selected · Uncheck one to choose another
-                        </span>
                       ) : selectedCount >= 1 ? (
                         <span>
-                          ✓ {selectedCount} of {Q15_MAX_SELECTIONS} tones selected · ready to continue
+                          {selectedCount} of {Q15_MAX_SELECTIONS} tones selected
                         </span>
                       ) : (
                         <span>
-                          Choose 1 to {Q15_MAX_SELECTIONS} tones (0 of {Q15_MAX_SELECTIONS} selected)
+                          Optional · Choose up to {Q15_MAX_SELECTIONS}
                         </span>
                       )}
                     </span>
@@ -2979,8 +2897,7 @@ export default function App() {
               <div className="space-y-6">
                 <QuestionHeader
                   title="What are the moments you are most looking forward to during your wedding?"
-                  helper="Select all that apply, or enter anything unique you have planned."
-                  required
+                  helper="Choose any moments you are looking forward to, or continue without answering."
                 />
                 {renderPerPersonControls(16)}
                 {isPhaseTwoQuestionnaire(answers) && (
@@ -3130,7 +3047,6 @@ export default function App() {
                 <QuestionHeader
                   title="Please mention your non negotiables in your films and photographs?"
                   helper="Things that are absolutely sacred to you on this day."
-                  required
                 />
                 {renderPerPersonControls(18)}
                 <VoiceTextarea
@@ -3196,7 +3112,6 @@ export default function App() {
                 <QuestionHeader
                   title="How versatile are you with the camera?"
                   helper="Tap an option to continue."
-                  required
                 />
                 {renderPerPersonControls(20)}
                 <div className="space-y-3">
@@ -3234,7 +3149,6 @@ export default function App() {
                 <QuestionHeader
                   title="What mattered most to you when choosing OAKS Wedding to capture your wedding?"
                   helper="Was it our photography style, storytelling, films, recommendations, or something else that made you choose us?"
-                  required
                 />
                 {renderPerPersonControls(21)}
                 <VoiceTextarea
@@ -3260,7 +3174,6 @@ export default function App() {
                 <QuestionHeader
                   title="How comfortable are you with being guided or directed during portraits and filming?"
                   helper="Tap an option to continue."
-                  required
                 />
                 {renderPerPersonControls(22)}
                 <div className="space-y-3">
@@ -3383,8 +3296,7 @@ export default function App() {
                 </span>
                 <QuestionHeader
                   title="Who should be our primary point of contact for wedding-related communication and coordination?"
-                  helper="Select one option below. Name and phone / WhatsApp are required."
-                  required
+                  helper="Share a contact if you would like. You can leave any contact fields blank."
                 />
               </div>
 
@@ -3465,7 +3377,6 @@ export default function App() {
                     <input
                       id="q25-contact-designation"
                       type="text"
-                      required
                       value={answers.primaryContact?.designation ?? ""}
                       onChange={(e) => {
                         const val = e.target.value;
@@ -3522,7 +3433,7 @@ export default function App() {
                 </div>
               )}
 
-              {/* Conditional mandatory contact fields (shown only after an initial option is selected) */}
+              {/* Optional contact fields shown after an initial option is selected */}
               {Boolean(answers.primaryContact?.role) && (
                 <div className="p-4 sm:p-5 bg-[#FAFAFA] border border-[#E8E8E8] rounded-2xl space-y-4 animate-in fade-in duration-150">
                   <div className="space-y-1.5">
@@ -3542,7 +3453,6 @@ export default function App() {
                     <input
                       id="q25-contact-name"
                       type="text"
-                      required
                       value={answers.primaryContact?.name ?? ""}
                       onChange={(e) =>
                         setAnswers((prev) => ({
@@ -3578,7 +3488,6 @@ export default function App() {
                     <input
                       id="q25-contact-phone"
                       type="tel"
-                      required
                       value={answers.primaryContact?.phone ?? ""}
                       onChange={(e) =>
                         setAnswers((prev) => ({
@@ -3611,8 +3520,7 @@ export default function App() {
                 </span>
                 <QuestionHeader
                   title="Last but not least, we'd love to hear your story. How did your journey begin, and what would you love us to know about the two of you?"
-                  helper="Feel free to share anything that makes your relationship special."
-                  required
+                  helper="Share anything that makes your relationship special, or continue without answering."
                 />
               </div>
 
@@ -3692,8 +3600,7 @@ export default function App() {
             <div className="space-y-6">
               <QuestionHeader
                 title="Vendor form"
-                helper="Add details for your wedding vendors. The wedding decorator is required."
-                required
+                helper="Add contact details for any vendors you would like to share. Every vendor is optional."
               />
               <VendorFormQuestion
                 value={answers.vendorForm}
@@ -3715,10 +3622,6 @@ export default function App() {
               activePartner
             );
             const isIncomplete = !stepValidation.isComplete;
-            const step11Val = readOverlayField(11, "q11_filmFeel");
-            const step15Val = readOverlayField(15, "q13_tone");
-            const step11Count = step11Val?.selected?.length || 0;
-            const step15Count = step15Val?.selected?.length || 0;
 
             return (
               <>
@@ -3734,13 +3637,9 @@ export default function App() {
                 >
                   <span>
                     {isIncomplete
-                      ? stepValidation.missingMessage || "Complete required fields to continue"
+                      ? stepValidation.missingMessage || "Continue"
                       : editingFromReview
                       ? "Save & Return to Review"
-                      : currentStep === 11
-                      ? `Continue (${step11Count}/${Q11_REQUIRED_SELECTIONS} selected)`
-                      : currentStep === 15
-                      ? `Continue (${step15Count}/${Q15_MAX_SELECTIONS} selected)`
                       : currentStep === 30 ||
                         (currentStep === 27 && !isPhaseTwoQuestionnaire(answers))
                       ? "Review your answers"
@@ -3786,14 +3685,11 @@ export default function App() {
 const QuestionHeader: React.FC<{
   title: string;
   helper?: string;
-  required?: boolean;
-}> = ({ title, helper, required = false }) => (
+}> = ({ title, helper }) => (
   <div className="space-y-2">
-    {required && (
-      <span className="block text-[11px] uppercase tracking-[0.18em] font-semibold text-[#B08D57]">
-        Required
-      </span>
-    )}
+    <span className="block text-[11px] uppercase tracking-[0.18em] font-semibold text-[#8C7043]">
+      Optional
+    </span>
     <h2 className="font-lora text-[26px] sm:text-[32px] text-[#1A1A1A] font-normal leading-snug">
       {title}
     </h2>

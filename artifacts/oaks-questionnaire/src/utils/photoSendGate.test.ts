@@ -228,7 +228,7 @@ describe("Photo send gate (new drafts only)", () => {
     assert.equal(summary.canSendNow, true);
   });
 
-  it("blocks Send on failed VIP photo and excludes it from the 5-VIP minimum", () => {
+  it("surfaces a chosen failed VIP photo without requiring a minimum family count", () => {
     const answers = buildHealthyNewDraft();
     const failedToken = "pending_photo:sub_test_1:bride_vip_1";
     answers.q10_people.familyMembers[0].photoUrl = failedToken;
@@ -268,7 +268,7 @@ describe("Photo send gate (new drafts only)", () => {
     );
   });
 
-  it("blocks failed required Q12 and Q27 photos but lets failed optional Q10 tree uploads pass", () => {
+  it("requires action for chosen failed Q12 and Q27 photos but skips optional Q10 tree uploads", () => {
     const answers = buildHealthyNewDraft();
     const failedFourth = "pending_photo:sub_test_1:reference_4";
     const failedQ27 = "pending_photo:sub_test_1:one_last_thing_1";
@@ -337,7 +337,7 @@ describe("Photo send gate (new drafts only)", () => {
     assert.equal(lostFromSaved.stepNumber, 12);
   });
 
-  it("lets couples submit without optional Q10 tree uploads but keeps five VIP photos required", () => {
+  it("lets couples submit without family-tree entries or photos", () => {
     const answers = buildHealthyNewDraft();
     const treeToken = "pending_photo:sub_test_1:tree_failed";
     const legacyTreeToken = "pending_photo:sub_test_1:legacy_tree_failed";
@@ -407,10 +407,10 @@ describe("Photo send gate (new drafts only)", () => {
         (issue) => issue.target.kind === "q10_vip" && issue.type === "failed"
       )
     );
-    assert.ok(vipSummary.blockingMissingRequired.length > 0);
+    assert.equal(vipSummary.blockingMissingRequired.length, 0);
   });
 
-  it("blocks lost photos in older drafts without adding newer photo minimums", () => {
+  it("reports a chosen lost photo without generating missing-photo requirements", () => {
     const legacy = sanitizeAnswers({
       partner1: "Legacy",
       partner2: "Couple",
@@ -427,7 +427,7 @@ describe("Photo send gate (new drafts only)", () => {
     assert.equal(
       issues.some((issue) => issue.type === "missing_required"),
       false,
-      "Legacy drafts keep their original minimum-photo rules"
+      "A selected lost photo is an upload issue, not a missing-answer requirement"
     );
 
     const failedIssues = getPhotoIssues(legacy, "together", "partnerA", {

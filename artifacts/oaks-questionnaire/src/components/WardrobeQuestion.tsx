@@ -357,9 +357,7 @@ export const WardrobeQuestion: React.FC<WardrobeQuestionProps> = ({
             {activeTab === "bride"
               ? `${bridePossessive} outfit details, colours, designers, or styling notes`
               : `${groomPossessive} outfit details, colours, designers, or styling notes`}
-            {updatedRequirements && (
-              <span className="ml-1 text-xs font-normal text-[#7A756D]">(optional)</span>
-            )}
+            <span className="ml-1 text-xs font-normal text-[#7A756D]">(optional)</span>
           </label>
           <VoiceTextarea
             id={`q13-wardrobe-notes-${activeTab}`}
